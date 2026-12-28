@@ -5,7 +5,7 @@
 use crate::effect::Effect;
 use crate::gfx::Gfx;
 use smooth_motion::{Animated, Spring};
-use smooth_shapes::color::{Color, Palette};
+use smooth_shapes::color::{Color, GlassPreset, Palette};
 use smooth_shapes::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -41,6 +41,7 @@ pub struct GlassStyle {
     pub backdrop: Backdrop,
     pub shadow: CompositionNineGridBrush,
     pub shadow_reach: f32,
+    scale: f32,
 }
 
 impl GlassStyle {
@@ -55,7 +56,7 @@ impl GlassStyle {
         let nine = gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach })
+        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, scale })
     }
 }
 
@@ -201,21 +202,52 @@ impl Glass {
         Ok(x)
     }
 
+    /// The second reflection follows the same spring as the outer edge, inset by one more pixel.
+    fn inner_rim(&self) -> Result<CompositionSpriteShape> {
+        let shapes = self.rim.Shapes()?;
+        if shapes.Size()? > 1 {
+            return shapes.GetAt(1)?.cast();
+        }
+        let c = &self.gfx.compositor;
+        let line = c.CreateRoundedRectangleGeometry()?;
+        line.StartAnimation(h!("Offset"), &self.expr(h!("Vector2(g.px - g.w * g.ax + 1.5, g.py - g.h * g.ay + 1.5)"))?)?;
+        line.StartAnimation(h!("Size"), &self.expr(h!("Vector2(Max(g.w - 3, 0), Max(g.h - 3, 0))"))?)?;
+        line.StartAnimation(h!("CornerRadius"), &self.expr(h!("Vector2(Max(Min(g.r, g.h / 2) - 1.5, 0), Max(Min(g.r, g.h / 2) - 1.5, 0))"))?)?;
+        let shape = c.CreateSpriteShapeWithGeometry(&line)?;
+        shape.SetStrokeThickness(1.0)?;
+        shapes.Append(&shape)?;
+        Ok(shape)
+    }
+
+    fn reflection(&self, color: Color, stops: &[(f32, f32)]) -> Result<CompositionLinearGradientBrush> {
+        let c = &self.gfx.compositor;
+        let brush = c.CreateLinearGradientBrush()?;
+        brush.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+        brush.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+        for &(at, amount) in stops {
+            brush.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(color.alpha(color.a * amount)))?)?;
+        }
+        Ok(brush)
+    }
+
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
         let c = &self.gfx.compositor;
+        let material = |behind: &CompositionBrush| -> Result<()> {
+            let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
+            let fx = Effect::glass(src.cast()?, p.preset.blur_sigma() * s.scale, p.saturation())?;
+            let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
+            brush.SetSourceParameter(h!("behind"), behind)?;
+            self.backdrop.SetBrush(&brush)
+        };
         match &s.backdrop {
             Backdrop::Live => {
                 if let Ok(behind) = c.CreateHostBackdropBrush() {
-                    // Raw blur washes colours out; put some life back.
-                    let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-                    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
-                    let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
-                    brush.SetSourceParameter(h!("behind"), &behind)?;
-                    self.backdrop.SetBrush(&brush)?;
+                    material(&behind.cast()?)?;
                 } else {
                     self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
                 }
             }
+            Backdrop::Wallpaper(b) if p.preset != GlassPreset::Classic => material(b)?,
             Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
             Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
         }
@@ -247,12 +279,18 @@ impl Glass {
         tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
         self.tint.SetBrush(&tint)?;
 
-        let rim = c.CreateLinearGradientBrush()?;
-        rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
-        self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
+        let shapes = self.rim.Shapes()?;
+        let rim = if p.preset.liquid() {
+            let inner = self.reflection(p.rim, &[(0.0, 0.42), (0.26, 0.06), (0.74, 0.02), (1.0, 0.26)])?;
+            self.inner_rim()?.SetStrokeBrush(&inner)?;
+            self.reflection(p.rim, &[(0.0, 1.0), (0.20, 0.40), (0.62, 0.16), (1.0, 0.52)])?
+        } else {
+            if shapes.Size()? > 1 {
+                shapes.RemoveAt(1)?;
+            }
+            self.reflection(p.rim, &[(0.0, 1.0), (1.0, 0.3)])?
+        };
+        shapes.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
 
         self.shadow.SetBrush(&s.shadow)?;
         let r = s.shadow_reach;
@@ -491,4 +529,32 @@ pub fn scale(v: &impl Interface, from: Option<f32>, to: f32, on: Option<Spring>,
 /// Quick start, long soft landing.
 pub fn ease(c: &Compositor) -> Result<CubicBezierEasingFunction> {
     c.CreateCubicBezierEasingFunction(Vector2 { X: 0.16, Y: 1.0 }, Vector2 { X: 0.3, Y: 1.0 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::WinRT::*;
+
+    #[test]
+    fn compositor_switches_presets_without_stacking_rims() -> Result<()> {
+        let _queue = unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED)?;
+            CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })?
+        };
+        let gfx = Gfx::new()?;
+        let glass = Glass::new(&gfx, (320.0, 180.0))?;
+        glass.over()?;
+        glass.move_to(Shape { rect: rect(10.0, 10.0, 180.0, 48.0), radius: 24.0 }, None)?;
+        let wall = gfx.layer()?;
+        wall.paint(16.0, 16.0, 1.0, |p| p.fill(p.area(), 0.0, Color::WHITE))?;
+        for backdrop in [Backdrop::Live, Backdrop::Wallpaper(wall.brush().cast()?), Backdrop::Solid] {
+            let style = GlassStyle::new(&gfx, backdrop, 1.5, 1.0)?;
+            for preset in GlassPreset::ALL.iter().copied().chain([GlassPreset::Classic]) {
+                glass.style(&style, &Palette::with_preset(true, Color::WHITE, 0.62, preset))?;
+                assert_eq!(glass.rim.Shapes()?.Size()?, if preset.liquid() { 2 } else { 1 });
+            }
+        }
+        Ok(())
+    }
 }

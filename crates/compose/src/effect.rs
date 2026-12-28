@@ -20,6 +20,12 @@ pub struct Effect {
 }
 
 impl Effect {
+    /// Leave the original saturation-only graph intact when no extra blur is needed.
+    pub fn glass(source: IGraphicsEffectSource, sigma: f32, saturation: f32) -> Result<IGraphicsEffect> {
+        let source = if sigma > 0.0 { Self::blur(source, sigma).cast()? } else { source };
+        Ok(Self::saturation(source, saturation))
+    }
+
     pub fn saturation(source: IGraphicsEffectSource, amount: f32) -> IGraphicsEffect {
         Effect { id: CLSID_D2D1Saturation, values: vec![Value::F32(amount)], source }.into()
     }

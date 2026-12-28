@@ -1,5 +1,6 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
 use crate::color::Color;
+pub use crate::color::GlassPreset;
 use crate::feeds::Town;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -50,6 +51,145 @@ choice!(
     DiskShows { Free, Activity }
 );
 choice!(Glass { Live, Wallpaper, Solid });
+choice!(IslandStyle { Floating, Notch });
+choice!(LyricsSource { Qishui, Netease, QqMusic, Kugou, Lrclib });
+choice!(DesktopWidgetKind { Clock, Weather, PerfRings, Music, Calendar, Todo, Countdown });
+choice!(WidgetSize { Small, Medium, Large });
+
+fn enabled() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TopBarCfg {
+    #[serde(default = "enabled")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub all_screens: bool,
+    #[serde(default)]
+    pub reserve_space: bool,
+    #[serde(default = "enabled")]
+    pub hide_in_fullscreen: bool,
+    #[serde(default = "enabled")]
+    pub island_enabled: bool,
+    #[serde(default)]
+    pub island_style: IslandStyle,
+    #[serde(default = "enabled")]
+    pub island_lyrics: bool,
+    #[serde(default = "enabled")]
+    pub privacy_dots: bool,
+    #[serde(default = "enabled")]
+    pub show_search: bool,
+    #[serde(default = "enabled")]
+    pub show_desktop_corner: bool,
+    #[serde(default = "enabled")]
+    pub auto_dedup_bottom_status: bool,
+    #[serde(default = "enabled")]
+    pub route_alerts_to_island: bool,
+}
+
+impl Default for TopBarCfg {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            all_screens: false,
+            reserve_space: false,
+            hide_in_fullscreen: true,
+            island_enabled: true,
+            island_style: IslandStyle::Floating,
+            island_lyrics: true,
+            privacy_dots: true,
+            show_search: true,
+            show_desktop_corner: true,
+            auto_dedup_bottom_status: true,
+            route_alerts_to_island: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LyricsCfg {
+    #[serde(default = "enabled")]
+    pub enabled: bool,
+    #[serde(default = "enabled")]
+    pub bilingual: bool,
+    #[serde(default = "enabled")]
+    pub vinyl_style: bool,
+    #[serde(default = "LyricsCfg::sources")]
+    pub sources: Vec<LyricsSource>,
+    #[serde(default)]
+    pub default_offset_ms: i32,
+    /// Indexed by TrackQuery::cache_key. Positive offsets advance the lyrics.
+    #[serde(default)]
+    pub track_offsets: BTreeMap<String, i32>,
+}
+
+impl LyricsCfg {
+    fn sources() -> Vec<LyricsSource> {
+        LyricsSource::ALL.to_vec()
+    }
+}
+
+impl Default for LyricsCfg {
+    fn default() -> Self {
+        Self { enabled: true, bilingual: true, vinyl_style: true, sources: Self::sources(), default_offset_ms: 0, track_offsets: BTreeMap::new() }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DesktopWidgetPlacement {
+    #[serde(default)]
+    pub kind: DesktopWidgetKind,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub x: f32,
+    #[serde(default)]
+    pub y: f32,
+    #[serde(default)]
+    pub size: WidgetSize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CountdownItem {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    /// Local calendar date in YYYY-MM-DD format.
+    #[serde(default)]
+    pub target_date: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WidgetsCfg {
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default = "WidgetsCfg::placements")]
+    pub items: Vec<DesktopWidgetPlacement>,
+    #[serde(default)]
+    pub countdowns: Vec<CountdownItem>,
+    #[serde(default)]
+    pub clock_analog: bool,
+}
+
+impl WidgetsCfg {
+    fn placements() -> Vec<DesktopWidgetPlacement> {
+        DesktopWidgetKind::ALL.iter().map(|&kind| DesktopWidgetPlacement { kind, ..Default::default() }).collect()
+    }
+}
+
+impl Default for WidgetsCfg {
+    fn default() -> Self {
+        Self { locked: false, items: Self::placements(), countdowns: Vec::new(), clock_analog: false }
+    }
+}
+
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
@@ -196,6 +336,12 @@ pub struct Config {
     pub general: General,
     pub look: Look,
     pub bar: Bar,
+    #[serde(default)]
+    pub top_bar: TopBarCfg,
+    #[serde(default)]
+    pub lyrics: LyricsCfg,
+    #[serde(default)]
+    pub widgets: WidgetsCfg,
     pub home: Home,
     pub weather: WeatherCfg,
     pub search: SearchCfg,
@@ -229,6 +375,8 @@ pub struct General {
 pub struct Look {
     pub theme: Theme,
     pub glass: Glass,
+    #[serde(default)]
+    pub preset: GlassPreset,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
     /// `#rrggbb`; empty follows the wallpaper.
@@ -439,6 +587,7 @@ impl Default for Look {
         Self {
             theme: Theme::Auto,
             glass: Glass::Live,
+            preset: GlassPreset::Classic,
             tint: 0.62,
             accent: String::new(),
             font: String::new(),
@@ -520,6 +669,18 @@ impl Ai {
     }
 }
 impl Config {
+    pub fn show_home_media(&self) -> bool {
+        self.home.media && !(self.top_bar.enabled && self.top_bar.island_enabled)
+    }
+
+    pub fn bottom_status_deduped(&self) -> bool {
+        self.top_bar.enabled && self.top_bar.auto_dedup_bottom_status
+    }
+
+    pub fn alerts_in_top_island(&self) -> bool {
+        self.top_bar.enabled && self.top_bar.island_enabled && self.top_bar.route_alerts_to_island
+    }
+
     /// One bad value must not throw away the whole file, so each section is read on its own.
     pub fn parse(text: &str) -> Config {
         let Ok(t) = text.parse::<toml::Table>() else { return Config::default() };
@@ -543,6 +704,9 @@ impl Config {
             general: section(&t, "general"),
             look: section(&t, "look"),
             bar: section(&t, "bar"),
+            top_bar: section(&t, "top_bar"),
+            lyrics: section(&t, "lyrics"),
+            widgets: section(&t, "widgets"),
             home: section(&t, "home"),
             weather: section(&t, "weather"),
             search: section(&t, "search"),
@@ -624,6 +788,43 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fusion_defaults_keep_legacy_values_and_allow_partial_sections() {
+        let c = Config::parse("[look]\ntint = 0.7\n[home]\nmedia = false");
+        assert_eq!((c.look.preset, c.look.tint, c.home.media), (GlassPreset::Classic, 0.7, false));
+        assert_eq!(c.lyrics.sources, [LyricsSource::Qishui, LyricsSource::Netease, LyricsSource::QqMusic, LyricsSource::Kugou, LyricsSource::Lrclib]);
+        assert_eq!(c.widgets.items.len(), 7);
+        assert!(c.widgets.items.iter().map(|w| w.kind).eq(DesktopWidgetKind::ALL.iter().copied()));
+        assert!(c.widgets.items.iter().all(|w| !w.enabled));
+        let mut partial = Config::parse("[top_bar]\nisland_style = 'notch'\n[lyrics]\nbilingual = false\n[widgets]\nlocked = true");
+        assert_eq!(partial.top_bar, TopBarCfg { island_style: IslandStyle::Notch, ..Default::default() });
+        assert_eq!(partial.lyrics, LyricsCfg { bilingual: false, ..Default::default() });
+        assert_eq!(partial.widgets, WidgetsCfg { locked: true, ..Default::default() });
+        partial.widgets.items[2].enabled = true;
+        partial.widgets.countdowns.push(CountdownItem { id: "1".into(), title: "New year".into(), target_date: "2027-01-01".into() });
+        partial.lyrics.track_offsets.insert("title|artist".into(), -175);
+        for &preset in GlassPreset::ALL {
+            partial.look.preset = preset;
+            assert_eq!(Config::parse(&toml::to_string_pretty(&partial).unwrap()), partial);
+        }
+    }
+
+    #[test]
+    fn top_bar_routing_respects_independent_preferences() {
+        let mut c = Config::default();
+        c.home.media = true;
+        assert!(!c.show_home_media() && c.alerts_in_top_island() && c.bottom_status_deduped());
+        c.top_bar.route_alerts_to_island = false;
+        c.top_bar.auto_dedup_bottom_status = false;
+        assert!(!c.show_home_media() && !c.alerts_in_top_island() && !c.bottom_status_deduped());
+        c.top_bar = TopBarCfg { island_enabled: false, ..Default::default() };
+        assert!(c.show_home_media() && !c.alerts_in_top_island() && c.bottom_status_deduped());
+        c.top_bar = TopBarCfg { enabled: false, ..Default::default() };
+        assert!(c.show_home_media() && !c.alerts_in_top_island() && !c.bottom_status_deduped());
+        c.home.media = false;
+        assert!(!c.show_home_media());
+    }
+
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

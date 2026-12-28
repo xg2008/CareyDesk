@@ -44,6 +44,15 @@ fn feed(seeds: &[&str], mut f: impl FnMut(&str)) {
 }
 
 #[test]
+fn lyrics_and_media_metadata() {
+    feed(&["[offset:-100]\n[00:01.250][01:00]示例", "[ar:artist]\n[00:01]a", "甲 — 示范曲 - 汽水音乐"], |text| {
+        let lines = lyrics::parse_lrc(text);
+        assert!(lines.is_sorted_by_key(|line| line.time_ms));
+        drop(lyrics::clean_track_query("SodaMusic", text, "", 0.0));
+    });
+}
+
+#[test]
 fn calendars() {
     let (from, to) = (Date::new(2026, 12, 1), Date::new(2027, 2, 1));
     feed(

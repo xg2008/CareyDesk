@@ -118,8 +118,37 @@ pub fn readable(mut out: Color) -> Color {
     out
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GlassPreset {
+    #[default]
+    Classic,
+    Dark,
+    GaussianBlur,
+    LiquidGlassDark,
+    LiquidGlassLight,
+}
+
+impl GlassPreset {
+    pub const ALL: &'static [Self] = &[Self::Classic, Self::Dark, Self::GaussianBlur, Self::LiquidGlassDark, Self::LiquidGlassLight];
+
+    pub fn liquid(self) -> bool {
+        matches!(self, Self::LiquidGlassDark | Self::LiquidGlassLight)
+    }
+
+    /// Extra blur in logical pixels, on top of the system or pre-blurred wallpaper.
+    pub fn blur_sigma(self) -> f32 {
+        match self {
+            Self::Classic | Self::Dark => 0.0,
+            Self::GaussianBlur => 24.0,
+            Self::LiquidGlassDark | Self::LiquidGlassLight => 10.0,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
+    pub preset: GlassPreset,
     pub dark: bool,
     pub text: Color,
     pub dim: Color,
@@ -146,6 +175,55 @@ pub struct Palette {
 }
 
 impl Palette {
+    pub fn with_preset(dark: bool, accent: Color, strength: f32, preset: GlassPreset) -> Self {
+        use GlassPreset::*;
+        let dark = match preset {
+            Dark | LiquidGlassDark => true,
+            LiquidGlassLight => false,
+            Classic | GaussianBlur => dark,
+        };
+        let mut p = Self::new(dark, accent, strength);
+        p.preset = preset;
+        let strength = strength.clamp(0.3, 0.95);
+        match preset {
+            Classic => {}
+            Dark => {
+                let a = 0.56 + strength * 0.36;
+                p.tint = (rgb(0x121316).alpha(a), rgb(0x090a0d).alpha(a + 0.05));
+                p.solid = rgb(0x111215);
+                p.rim = Color::WHITE.alpha(0.10);
+            }
+            GaussianBlur => {
+                p.tint.0.a *= 0.78;
+                p.tint.1.a *= 0.80;
+            }
+            LiquidGlassDark => {
+                let a = 0.61 + strength * 0.20;
+                p.tint = (rgb(0x191e29).alpha(a), rgb(0x0b0e16).alpha(a + 0.09));
+                p.rim = Color::WHITE.alpha(0.58);
+                p.dim = Color::WHITE.alpha(0.80);
+            }
+            LiquidGlassLight => {
+                let a = 0.53 + strength * 0.28;
+                p.tint = (rgb(0xfcfeff).alpha(a), rgb(0xeaf1fc).alpha(a + 0.06));
+                p.rim = Color::WHITE.alpha(0.95);
+                p.text = rgb(0x0a1020);
+                p.dim = Color::BLACK.alpha(0.80);
+            }
+        }
+        p
+    }
+
+    pub fn saturation(&self) -> f32 {
+        match self.preset {
+            GlassPreset::LiquidGlassDark => 1.35,
+            GlassPreset::LiquidGlassLight => 1.30,
+            GlassPreset::Dark => 1.0,
+            _ if self.dark => 1.55,
+            _ => 1.35,
+        }
+    }
+
     pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
         let (h, _, _) = accent.hsl();
         let strength = strength.clamp(0.3, 0.95);
@@ -155,6 +233,7 @@ impl Palette {
             let deep = Color::from_hsl(h, 0.20, 0.055);
             Self {
                 dark,
+                preset: GlassPreset::Classic,
                 text: rgb(0xf6f6f8),
                 dim: Color::WHITE.alpha(0.66),
                 faint: Color::WHITE.alpha(0.42),
@@ -183,6 +262,7 @@ impl Palette {
             }
             Self {
                 dark,
+                preset: GlassPreset::Classic,
                 text: rgb(0x16161a),
                 dim: Color::BLACK.alpha(0.62),
                 faint: Color::BLACK.alpha(0.44),
@@ -208,6 +288,32 @@ impl Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn glass_presets_preserve_classic_and_resolve_contrast() {
+        use GlassPreset::*;
+        for dark in [true, false] {
+            let accent = rgb(0x439aff);
+            let palette = |preset| Palette::with_preset(dark, accent, 0.62, preset);
+            let classic = Palette::new(dark, accent, 0.62);
+            assert_eq!(classic, palette(Classic));
+            assert_eq!(classic.saturation(), if dark { 1.55 } else { 1.35 });
+            assert!(palette(Dark).dark && palette(Dark).rim.a < classic.rim.a);
+            assert!(palette(GaussianBlur).tint.0.a < classic.tint.0.a);
+            assert!(GaussianBlur.blur_sigma() > LiquidGlassLight.blur_sigma());
+            for preset in [LiquidGlassDark, LiquidGlassLight] {
+                for strength in [0.3, 0.62, 0.95] {
+                    let p = Palette::with_preset(dark, accent, strength, preset);
+                    assert_eq!(p.dark, preset == LiquidGlassDark);
+                    assert!(p.rim.a > 0.5 && p.preset.liquid());
+                    let behind = if p.dark { Color::WHITE } else { Color::BLACK };
+                    for tint in [p.tint.0, p.tint.1] {
+                        assert!(p.text.contrast(behind.mix(tint, tint.a)) >= 4.5, "{preset:?} at {strength}");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn hsl_round_trip() {
         for c in [0x336699, 0xffcc00, 0x10ff80, 0x7f7f7f, 0xd76689] {

@@ -216,6 +216,18 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Look => {
             l.section(tr("Glass"));
+            let presets = [
+                (tr("Classic"), GlassPreset::Classic),
+                (tr("Dark"), GlassPreset::Dark),
+                (tr("Gaussian blur"), GlassPreset::GaussianBlur),
+                (tr("Liquid dark"), GlassPreset::LiquidGlassDark),
+                (tr("Liquid light"), GlassPreset::LiquidGlassLight),
+            ];
+            let row = l.a.cut_top(44.0);
+            if !l.dry {
+                let options = presets.map(|(label, preset)| (label.to_owned(), cfg.look.preset == preset, Act::Set(Rc::new(move |c| c.look.preset = preset))));
+                l.ui.segments(row.inset(0.0, 5.0), &options);
+            }
             l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
             l.pick(
                 tr("Background"),

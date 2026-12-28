@@ -271,6 +271,9 @@ mod tests {
             for enabled in [true, false] {
                 st.cfg.home.media = enabled;
                 assert_eq!(st.pill(), Pill::Idle);
+                st.cfg.top_bar.island_enabled = true;
+                assert_eq!(home::size(&st, ctx).1, without_player);
+                st.cfg.top_bar.island_enabled = false;
                 assert_eq!(home::size(&st, ctx).1 > without_player, enabled);
             }
         }

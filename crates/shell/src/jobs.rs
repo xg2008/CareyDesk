@@ -25,7 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 pub enum Msg {
     ExitFailed,
     Key(os::keys::Key),
-    Lyrics(String, Option<SyncedLyrics>),
+    Lyrics(String, Vec<LyricsSource>, Option<SyncedLyrics>),
     LyricsImported(String, Result<SyncedLyrics, String>),
     Track(Option<os::media::Track>),
     Players(Vec<os::media::Player>),
@@ -119,19 +119,20 @@ fn lyrics_cache() -> PathBuf {
     data_dir().join("lyrics_cache")
 }
 
-pub fn fetch_lyrics(link: &Link, query: TrackQuery, sources: Vec<LyricsSource>) {
+pub fn fetch_lyrics(link: &Link, query: TrackQuery, sources: Vec<LyricsSource>, refresh: bool) {
     let link = link.clone();
     thread("lyrics", move || {
-        let lyrics = os::lyrics::fetch_for_track(&lyrics_cache(), &query, &sources);
-        link.send(Msg::Lyrics(query.cache_key, lyrics));
+        let lookup = if refresh { os::lyrics::refetch_for_track } else { os::lyrics::fetch_for_track };
+        let lyrics = lookup(&lyrics_cache(), &query, &sources);
+        link.send(Msg::Lyrics(query.cache_key, sources, lyrics));
     });
 }
 
-pub fn import_qishui_share(link: &Link, share_url: String, fallback_query: TrackQuery) {
+pub fn import_qishui_share(link: &Link, share_url: String, fallback_query: Option<TrackQuery>) {
     let link = link.clone();
     thread("lyrics-share", move || {
-        let result = os::lyrics::import_qishui_share_url(&lyrics_cache(), &share_url, Some(&fallback_query));
-        link.send(Msg::LyricsImported(fallback_query.cache_key, result));
+        let result = os::lyrics::import_qishui_share_url(&lyrics_cache(), &share_url, fallback_query.as_ref());
+        link.send(Msg::LyricsImported(fallback_query.map_or(String::new(), |q| q.cache_key), result));
     });
 }
 

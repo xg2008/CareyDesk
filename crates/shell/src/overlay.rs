@@ -147,7 +147,7 @@ pub struct Overlay {
     top_strip: Option<Strip>,
     panels: ContainerVisual,
     touch: Touch,
-    style: GlassStyle,
+    pub(crate) style: GlassStyle,
     wall: Option<Layer>,
     lens: Lens,
     thumbs: Thumbs,

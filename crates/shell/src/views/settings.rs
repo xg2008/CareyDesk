@@ -18,6 +18,9 @@ const ROW_RADIUS: f32 = 14.0;
 
 fn page(p: Page) -> (char, &'static str) {
     match p {
+        Page::TopBar => (g::WINDOW, "顶栏与灵动岛"),
+        Page::Player => (g::HEADPHONES, "播放器与歌词"),
+        Page::Widgets => (g::APPS, "桌面小组件"),
         Page::General => (g::SETTINGS, tr("General")),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
@@ -43,8 +46,9 @@ pub fn draw(ui: &mut Ui, p: Page) {
     top.cut_left(10.0);
     ui.text(smooth_core::APP, top, 15.0, 600, c.text);
     nav.cut_top(6.0);
+    let step = nav.h / Page::ALL.len() as f32;
     for x in Page::ALL {
-        let r = nav.cut_top(40.0).inset(0.0, 1.5);
+        let r = nav.cut_top(step).inset(0.0, 1.5);
         let on = x == p;
         let (gl, name) = page(x);
         if on {
@@ -202,6 +206,116 @@ fn rows(l: &mut List, p: Page) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     match p {
+        Page::TopBar => {
+            let t = &cfg.top_bar;
+            macro_rules! option {
+                ($label:literal,$key:ident) => {
+                    l.toggle($label, "", t.$key, |c| c.top_bar.$key ^= true)
+                };
+            }
+            l.section("顶栏");
+            option!("显示顶栏", enabled);
+            option!("在所有显示器上显示", all_screens);
+            option!("预留屏幕顶部空间", reserve_space);
+            option!("全屏时自动隐藏", hide_in_fullscreen);
+            l.section("灵动岛");
+            option!("显示灵动岛", island_enabled);
+            l.pick("外观形态", "", picks!(t.island_style,top_bar.island_style;"悬浮灵动岛"=>IslandStyle::Floating,"贴顶刘海"=>IslandStyle::Notch));
+            option!("显示单行歌词", island_lyrics);
+            l.section("状态与快捷操作");
+            option!("隐私指示灯", privacy_dots);
+            option!("搜索按钮", show_search);
+            option!("点击最右角显示桌面", show_desktop_corner);
+            l.section("顶栏与底栏联动");
+            option!("开启顶栏时隐藏底栏重复状态", auto_dedup_bottom_status);
+            option!("将动态提醒送到顶部灵动岛", route_alerts_to_island);
+        }
+        Page::Player => {
+            let lyrics = &cfg.lyrics;
+            l.toggle("启用同步歌词", "", lyrics.enabled, |c| c.lyrics.enabled ^= true);
+            l.toggle("旋转黑胶唱片", "", lyrics.vinyl_style, |c| c.lyrics.vinyl_style ^= true);
+            l.toggle("双语歌词翻译", "", lyrics.bilingual, |c| c.lyrics.bilingual ^= true);
+            l.section("歌词源优先级");
+            for (idx, &src) in lyrics.sources.iter().enumerate() {
+                if let Some(mut row) = l.row(&format!("{}    {}", idx + 1, super::player::source(src)), "", 80.0) {
+                    for (up, glyph, label) in [(false, g::DOWN, "下移"), (true, g::UP, "上移")] {
+                        let b = row.cut_right(40.0).center(32.0, 32.0);
+                        if (up && idx > 0) || (!up && idx + 1 < lyrics.sources.len()) {
+                            l.ui.icon_button(b, glyph, label, Act::Set(Rc::new(move |c| c.lyrics.move_source(idx, up))));
+                        } else {
+                            l.ui.p.icon(glyph, b, 15.0, st.pal.faint);
+                        }
+                    }
+                }
+            }
+            if let Some(mut row) = l.row("默认歌词偏移", "正值提前显示，点击数值归零", 230.0) {
+                super::player::offset(l.ui, row.cut_right(230.0).center(230.0, 32.0), lyrics.default_offset_ms, true);
+            }
+            l.section("汽水音乐");
+            let mut row = l.a.cut_top(42.0).inset(0.0, 4.0);
+            if !l.dry {
+                l.ui.button(row.cut_right(138.0), None, "导入并缓存歌词", Kind::Primary, Act::Submit(Field::QishuiShare));
+                row.cut_right(8.0);
+                l.ui.field(row, Field::QishuiShare, "分享文本或链接，留空读取剪贴板", Some(g::LINK), 13.0);
+            }
+            l.note(st.lyrics_notice.as_deref().unwrap_or(if st.lyrics_loading { "正在获取歌词…" } else { "有歌曲播放时，导入的歌词也会关联到当前歌曲。" }));
+            l.button("本地歌词", "", "粘贴 LRC", Act::ImportLrc);
+            l.button("播放器", "", "打开黑胶播放器", Act::Open(What::Player { fullscreen: false }));
+            l.button("沉浸模式", "", "进入全屏歌词", Act::Open(What::Player { fullscreen: true }));
+        }
+        Page::Widgets => {
+            let w = &cfg.widgets;
+            l.toggle("锁定小组件位置", "", w.locked, |c| c.widgets.locked ^= true);
+            l.toggle("模拟表盘时钟", "", w.clock_analog, |c| c.widgets.clock_analog ^= true);
+            l.button(
+                "布局",
+                "保留已启用的小组件和倒计时",
+                "重置默认布局",
+                Act::Set(Rc::new(|c| {
+                    for item in &mut c.widgets.items {
+                        item.placed = false;
+                        item.x = 0.0;
+                        item.y = 0.0;
+                        item.size = WidgetSize::Small;
+                    }
+                })),
+            );
+            l.section("桌面小组件");
+            for item in &w.items {
+                let kind = item.kind;
+                let label = super::desktop_widgets::name(kind);
+                if let Some(mut row) = l.card(label, "", 236.0) {
+                    l.ui.toggle(row.cut_right(72.0), ROW_PAD, ROW_RADIUS, item.enabled, label, super::desktop_widgets::change(kind, |w| w.enabled ^= true));
+                    let options = [("小", WidgetSize::Small), ("中", WidgetSize::Medium), ("大", WidgetSize::Large)]
+                        .map(|(s, size)| (s.into(), item.size == size, super::desktop_widgets::change(kind, move |w| w.size = size)));
+                    l.ui.segments(row.cut_right(156.0).center(156.0, 32.0), &options);
+                }
+            }
+            l.section("倒计时");
+            let mut row = l.a.cut_top(42.0).inset(0.0, 4.0);
+            if !l.dry {
+                l.ui.button(row.cut_right(82.0), Some(g::ADD), "添加", Kind::Primary, Act::Submit(Field::CountdownDate));
+                row.cut_right(8.0);
+                l.ui.field(row.cut_right(170.0), Field::CountdownDate, "2027-01-01", Some(g::CALENDAR), 13.0);
+                row.cut_right(8.0);
+                l.ui.field(row, Field::CountdownTitle, "倒计时标题", None, 13.0);
+            }
+            if let Some(msg) = st.countdown_error {
+                l.note(msg);
+            }
+            for (idx, item) in w.countdowns.iter().enumerate() {
+                l.button(
+                    &item.title,
+                    &item.target_date,
+                    "删除",
+                    Act::Set(Rc::new(move |c| {
+                        if idx < c.widgets.countdowns.len() {
+                            c.widgets.countdowns.remove(idx);
+                        }
+                    })),
+                );
+            }
+        }
         Page::General => {
             l.section(tr("Basics"));
             l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "中文" => Lang::Zh, "English" => Lang::En, "Polski" => Lang::Pl));

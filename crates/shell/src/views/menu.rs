@@ -31,6 +31,22 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
     match m {
+        Menu::DesktopWidget(kind) => {
+            use super::desktop_widgets::change;
+            use smooth_core::config::WidgetSize::*;
+            let mut items = Vec::new();
+            for (s, label) in [(Small, "小尺寸"), (Medium, "中尺寸"), (Large, "大尺寸")] {
+                let on = st.cfg.widgets.items.iter().any(|w| w.kind == *kind && w.size == s);
+                items.push(i(if on { g::CHECK } else { g::WINDOW }, label, change(*kind, move |w| w.size = s)));
+            }
+            items.extend([
+                None,
+                i(g::LOCK, if st.cfg.widgets.locked { "解锁位置" } else { "锁定位置" }, Act::Set(std::rc::Rc::new(|c| c.widgets.locked ^= true))),
+                i(g::HIDE, "隐藏此小组件", change(*kind, |w| w.enabled = false)),
+                i(g::SETTINGS, "小组件设置", Act::Open(What::Settings(Page::Widgets))),
+            ]);
+            items
+        }
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
             let windows = st.windows_on(id, monitor).len();

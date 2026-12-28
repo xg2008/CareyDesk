@@ -1,8 +1,10 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
 pub mod clips;
+pub mod desktop_widgets;
 pub mod home;
 pub mod menu;
+pub mod player;
 pub mod quick;
 pub mod settings;
 pub mod start;
@@ -44,6 +46,7 @@ pub mod topic {
     pub const UPDATE: u32 = 1 << 23;
     pub const PLAYERS: u32 = 1 << 24;
     pub const LYRICS: u32 = 1 << 25;
+    pub const PLAYER_FRAME: u32 = 1 << 26;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -82,7 +85,9 @@ pub fn topics(w: &What) -> u32 {
     match w {
         What::TopBar => CLOCK | APPS | NET | SOUND | POWER | WEATHER | PRIVACY | VIEW,
         What::TopIsland(_) => PILL | TIMER | NOTES | SOUND | MEDIA | ICONS | VIEW | LYRICS,
-        What::IslandMedia | What::Player { .. } => MEDIA | ICONS | VIEW | LYRICS,
+        What::IslandMedia => MEDIA | ICONS | VIEW | LYRICS,
+        What::Player { .. } => MEDIA | SOUND | VIEW | LYRICS | PLAYER_FRAME,
+        What::Settings(Page::Player) => VIEW | EDIT | MEDIA | UPDATE,
         What::TopMenu => VIEW | UPDATE,
         What::Island(I::Pill) => PILL | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
         What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY | LIMITS | VIEW,
@@ -184,7 +189,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::TopMenu => (232.0, 232.0),
         What::IslandMedia => (446.0, 252.0),
         What::Player { fullscreen: true } => (ctx.w, ctx.h),
-        What::Player { fullscreen: false } => (620.0_f32.min(ctx.w - 24.0), 490.0_f32.min(ctx.h - 24.0)),
+        What::Player { fullscreen: false } => (860.0_f32.min(ctx.w - 24.0), 540.0_f32.min(ctx.h - 24.0)),
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Home => home::size(st, ctx),
         What::Start => start::size(st, ctx),
@@ -232,8 +237,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::TopBar => topbar::draw(ui),
         What::TopIsland(_) => topbar::island(ui),
         What::TopMenu => topbar::menu(ui),
-        What::IslandMedia => topbar::media(ui, None),
-        What::Player { fullscreen } => topbar::media(ui, Some(*fullscreen)),
+        What::IslandMedia => topbar::media(ui),
+        What::Player { fullscreen } => player::draw(ui, *fullscreen),
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
         What::Start => start::draw(ui),

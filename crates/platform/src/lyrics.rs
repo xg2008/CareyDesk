@@ -65,7 +65,16 @@ fn make(q: &TrackQuery, source: LyricsSource, lines: Vec<LyricLine>) -> SyncedLy
 /// Call off the UI thread. Unsynced fallback text is a single multiline block at
 /// zero, never cached, so a later source or a manual import can supersede it.
 pub fn fetch_for_track(cache_dir: &Path, query: &TrackQuery, sources: &[LyricsSource]) -> Option<SyncedLyrics> {
-    cascade(cache_dir, query, sources, |source| {
+    lookup_track(cache_dir, query, sources, false)
+}
+
+/// A user-requested refresh skips the initial hit but retains it if providers fail.
+pub fn refetch_for_track(cache_dir: &Path, query: &TrackQuery, sources: &[LyricsSource]) -> Option<SyncedLyrics> {
+    lookup_track(cache_dir, query, sources, true)
+}
+
+fn lookup_track(cache_dir: &Path, query: &TrackQuery, sources: &[LyricsSource], refresh: bool) -> Option<SyncedLyrics> {
+    cascade(cache_dir, query, sources, refresh, |source| {
         let q = query.clone();
         bounded(move |http| match source {
             LyricsSource::Qishui => qishui::search(&http, &q),
@@ -77,9 +86,10 @@ pub fn fetch_for_track(cache_dir: &Path, query: &TrackQuery, sources: &[LyricsSo
     })
 }
 
-fn cascade(dir: &Path, q: &TrackQuery, sources: &[LyricsSource], mut lookup: impl FnMut(LyricsSource) -> Option<Found>) -> Option<SyncedLyrics> {
-    if let Some(hit) = load_cache(dir, &q.cache_key) {
-        return Some(hit);
+fn cascade(dir: &Path, q: &TrackQuery, sources: &[LyricsSource], refresh: bool, mut lookup: impl FnMut(LyricsSource) -> Option<Found>) -> Option<SyncedLyrics> {
+    let previous = load_cache(dir, &q.cache_key);
+    if !refresh && previous.is_some() {
+        return previous;
     }
     if q.title.trim().is_empty() {
         return None;
@@ -89,8 +99,9 @@ fn cascade(dir: &Path, q: &TrackQuery, sources: &[LyricsSource], mut lookup: imp
         let response = lookup(source);
         // A manual import made during a slow search takes precedence.
         let _write = CACHE_WRITE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(hit) = load_cache(dir, &q.cache_key) {
-            return Some(hit);
+        let current = load_cache(dir, &q.cache_key);
+        if current.is_some() && current != previous {
+            return current;
         }
         match response {
             Some(Found::Timed(lines)) if !lines.is_empty() => {
@@ -104,7 +115,7 @@ fn cascade(dir: &Path, q: &TrackQuery, sources: &[LyricsSource], mut lookup: imp
             _ => {}
         }
     }
-    plain
+    previous.or(plain)
 }
 
 pub fn import_lrc_text(cache_dir: &Path, query: &TrackQuery, raw_lrc: &str, source: LyricsSource) -> Result<SyncedLyrics, String> {

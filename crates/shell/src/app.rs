@@ -40,6 +40,7 @@ pub enum Tick {
     Minute,
     Second,
     Lyrics,
+    PlayerFrame,
     Stats,
     /// Something the pill shows has run out.
     Pill,
@@ -154,6 +155,7 @@ pub struct App {
     host: isize,
     pub to: Services,
     pub screens: Vec<Overlay>,
+    pub widgets: crate::desktop_widgets::DesktopWidgets,
     pub shown: Shown,
     pub dirty: u32,
     timers: Vec<(Tick, Instant)>,
@@ -268,6 +270,7 @@ impl App {
             host,
             to,
             screens: vec![],
+            widgets: Default::default(),
             shown: Shown::default(),
             dirty: topic::ALL,
             timers: vec![],
@@ -436,7 +439,22 @@ impl App {
         let lyric_index = self.st.lyric_index();
         let dirty = if self.lyric_index != lyric_index { dirty | topic::LYRICS } else { dirty };
         self.lyric_index = lyric_index;
-        let mut failed = false;
+        let spinning = self.visible && !self.motion.reduced && matches!(self.panel(), Some(What::Player { .. })) && self.st.track.as_ref().is_some_and(|t| t.playing);
+        self.st.vinyl.update(Instant::now(), spinning && self.st.cfg.lyrics.vinyl_style);
+        if spinning && (self.st.cfg.lyrics.vinyl_style || crate::views::player::line_motion(&self.st).is_some()) {
+            self.after(Tick::PlayerFrame, 25);
+        } else {
+            self.cancel(Tick::PlayerFrame);
+        }
+        // Skip bar layout, accessibility publication and service polling between line changes.
+        if dirty == topic::PLAYER_FRAME && spinning {
+            for screen in &mut self.screens {
+                if let Some(Ok(())) = screen.with(&self.st, self.motion, Slot::Sheet, |cx, s| s.update(cx, &s.what.clone(), s.rect, dirty, cx.motion.follow())) {
+                    return;
+                }
+            }
+        }
+        let mut failed = self.widgets.refresh(&self.gfx, &self.st, &self.screens, &self.walls, dirty).is_err();
         for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
         }
@@ -479,7 +497,7 @@ impl App {
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
-        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
+        let stats = self.visible && self.widgets.has(smooth_core::config::DesktopWidgetKind::PerfRings) || widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
             self.after(
@@ -501,7 +519,7 @@ impl App {
         let island =
             self.st.cfg.top_bar.island_lyrics && self.screens.iter().any(|s| s.surface(Slot::TopIsland).is_some()) && crate::views::topbar::content(&self.st) == crate::views::topbar::Content::Media;
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
-        if self.visible && playing && self.st.lyrics.is_some() && (player || island) {
+        if self.visible && playing && self.st.lyrics.is_some() && (player || island || self.widgets.has(smooth_core::config::DesktopWidgetKind::Music)) {
             self.after(Tick::Lyrics, 175);
         } else {
             self.cancel(Tick::Lyrics);
@@ -512,6 +530,8 @@ impl App {
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
         } else if (home || player) && playing && self.visible {
             self.after(Tick::Second, 1000);
+        } else {
+            self.cancel(Tick::Second);
         }
         // When does what the pill shows run out?
         let now = Instant::now();
@@ -551,6 +571,7 @@ impl App {
                 self.screen_time();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
+            Tick::PlayerFrame => self.dirty |= topic::PLAYER_FRAME,
             Tick::Lyrics => {
                 if self.st.lyric_index() != self.lyric_index {
                     self.dirty |= topic::LYRICS;
@@ -603,6 +624,9 @@ impl App {
             }
             Tick::Haul => self.haul(),
             Tick::Look => {
+                if self.visible {
+                    self.widgets.repair();
+                }
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
@@ -707,6 +731,9 @@ impl App {
     // What the system says.
 
     fn event(&mut self, e: Ev) {
+        if self.widget_input(&e) {
+            return;
+        }
         match e {
             Ev::Active(h, on) => {
                 if !self.screens.iter().any(|s| s.input == h) {
@@ -884,7 +911,7 @@ impl App {
 
     pub fn load_lyrics(&mut self, force: bool) {
         if let Some(q) = self.st.begin_lyrics(force) {
-            jobs::fetch_lyrics(&self.link, q, self.st.cfg.lyrics.sources.clone());
+            jobs::fetch_lyrics(&self.link, q, self.st.cfg.lyrics.sources.clone(), force);
         }
         self.dirty |= topic::MEDIA;
     }
@@ -912,10 +939,16 @@ impl App {
                 st.track = t;
                 self.load_lyrics(false);
             }
-            Msg::Lyrics(key, lyrics) => {
+            Msg::Lyrics(key, sources, lyrics) => {
                 if !st.finish_lyrics(&key) {
                     return;
                 }
+                // Several moves during one slow lookup require just one retry with the final order.
+                if sources != st.cfg.lyrics.sources {
+                    self.load_lyrics(true);
+                    return;
+                }
+                st.lyrics_notice = None;
                 st.lyrics = lyrics;
                 self.dirty |= topic::MEDIA;
             }
@@ -925,8 +958,11 @@ impl App {
                 }
                 st.lyrics_notice = Some(match result {
                     Ok(lyrics) => {
-                        st.lyrics = Some(lyrics);
-                        "已导入歌词".into()
+                        let notice = format!("已缓存《{}》的歌词", lyrics.title);
+                        if !key.is_empty() {
+                            st.lyrics = Some(lyrics);
+                        }
+                        notice
                     }
                     Err(message) => message,
                 });
@@ -1204,6 +1240,7 @@ impl App {
         self.st.cfg.look.glass == Glass::Wallpaper || (self.st.cfg.look.glass == Glass::Live && !util::win11())
     }
     pub fn restyle(&mut self) {
+        self.widgets.restyle();
         let solid = self.solid();
         let use_wall = self.wallpaper_glass();
         for s in &mut self.screens {
@@ -1246,6 +1283,7 @@ impl App {
     }
     /// Screens came, went or changed size.
     fn rebuild(&mut self) {
+        self.dirty = topic::ALL;
         let same = {
             let now = self.monitors();
             now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
@@ -2102,7 +2140,7 @@ impl App {
             self.drop_shot();
         }
         if was.lyrics.enabled != now.lyrics.enabled || was.lyrics.sources != now.lyrics.sources {
-            self.load_lyrics(true);
+            self.load_lyrics(was.lyrics.sources != now.lyrics.sources);
         }
         if was.weather.town != now.weather.town {
             self.st.weather = None;

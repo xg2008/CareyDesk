@@ -127,6 +127,12 @@ pub struct LyricsCfg {
 }
 
 impl LyricsCfg {
+    pub fn move_source(&mut self, index: usize, up: bool) {
+        let target = if up { index.checked_sub(1) } else { index.checked_add(1) };
+        if let Some(target) = target.filter(|&i| i < self.sources.len() && index < self.sources.len()) {
+            self.sources.swap(index, target);
+        }
+    }
     fn sources() -> Vec<LyricsSource> {
         LyricsSource::ALL.to_vec()
     }
@@ -143,6 +149,9 @@ impl Default for LyricsCfg {
 pub struct DesktopWidgetPlacement {
     #[serde(default)]
     pub kind: DesktopWidgetKind,
+    /// Distinguishes a drag to (0, 0) from an unplaced default.
+    #[serde(default)]
+    pub placed: bool,
     #[serde(default)]
     pub enabled: bool,
     #[serde(default)]
@@ -719,6 +728,27 @@ impl Config {
         c
     }
     pub fn repair(&mut self) {
+        // Migrate partial lists without losing existing priorities or placements.
+        let mut seen = Vec::new();
+        self.lyrics.sources.retain(|s| {
+            if seen.contains(s) {
+                false
+            } else {
+                seen.push(*s);
+                true
+            }
+        });
+        self.lyrics.sources.extend(LyricsSource::ALL.iter().filter(|s| !seen.contains(s)).copied());
+        let mut kinds = Vec::new();
+        self.widgets.items.retain(|w| {
+            if kinds.contains(&w.kind) {
+                false
+            } else {
+                kinds.push(w.kind);
+                true
+            }
+        });
+        self.widgets.items.extend(DesktopWidgetKind::ALL.iter().filter(|k| !kinds.contains(k)).map(|&kind| DesktopWidgetPlacement { kind, ..Default::default() }));
         // Migrate legacy v2.0-v2.3.0 flat bar or standalone IME/AI islands to v2.3.1 categorized glass boxes
         self.bar.order.retain(|i| !matches!(i, Island::DeskFolders | Island::DeskIme | Island::Ai));
         // Remove auto-pinned CareyClash from tray_pins since CareyClash now lives in DeskWork
@@ -788,6 +818,34 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn desktop_origin_and_top_bar_routing_survive_a_restart() {
+        for (dedup, route) in [(false,true),(true,false),(false,false)] {
+            let mut c = Config::default();
+            c.top_bar.auto_dedup_bottom_status = dedup;
+            c.top_bar.route_alerts_to_island = route;
+            c.widgets.items[0].placed = true;
+            c.widgets.items[0].enabled = true;
+            c.widgets.items[1].x = -720.0;
+            let restored = Config::parse(&toml::to_string_pretty(&c).unwrap());
+            assert_eq!(restored.top_bar, c.top_bar);
+            assert_eq!(restored.widgets, c.widgets);
+        }
+    }
+
+    #[test]
+    fn priority_boundaries_and_partial_config_roundtrip() {
+        let mut c = Config::parse("[lyrics]\nsources=['kugou','kugou','qishui']");
+        assert_eq!(c.lyrics.sources.len(), 5);
+        c.lyrics.move_source(0, true);
+        c.lyrics.move_source(4, false);
+        c.lyrics.move_source(1, true);
+        assert_eq!(c.lyrics.sources[..2], [LyricsSource::Qishui, LyricsSource::Kugou]);
+        c.lyrics.move_source(1, false);
+        assert_eq!(c.lyrics.sources[2], LyricsSource::Kugou);
+        assert_eq!(Config::parse(&toml::to_string(&c).unwrap()).lyrics, c.lyrics);
+    }
+
     #[test]
     fn fusion_defaults_keep_legacy_values_and_allow_partial_sections() {
         let c = Config::parse("[look]\ntint = 0.7\n[home]\nmedia = false");

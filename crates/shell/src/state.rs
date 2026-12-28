@@ -66,6 +66,7 @@ pub enum Quick {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
+    DesktopWidget(smooth_core::config::DesktopWidgetKind),
     App(String),
     StartApp(String),
     /// Asks first: many uninstallers do not.
@@ -82,6 +83,9 @@ pub enum Menu {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
+    TopBar,
+    Player,
+    Widgets,
     General,
     Look,
     Bar,
@@ -96,7 +100,23 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Groups, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 15] = [
+        Page::General,
+        Page::Look,
+        Page::Bar,
+        Page::TopBar,
+        Page::Player,
+        Page::Widgets,
+        Page::Groups,
+        Page::Home,
+        Page::Search,
+        Page::Alerts,
+        Page::Keys,
+        Page::Ai,
+        Page::Feeds,
+        Page::Privacy,
+        Page::About,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -109,6 +129,9 @@ pub enum Tab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
+    QishuiShare,
+    CountdownTitle,
+    CountdownDate,
     Search,
     Todo,
     Agenda,
@@ -398,6 +421,8 @@ pub struct State {
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
     pub wanted: RefCell<HashSet<String>>,
 
+    pub vinyl: crate::views::player::Vinyl,
+    pub countdown_error: Option<&'static str>,
     pub lyrics: Option<smooth_core::lyrics::SyncedLyrics>,
     pub lyrics_key: String,
     pub lyrics_loading: bool,
@@ -499,6 +524,8 @@ impl State {
             shortcuts: vec![],
             icons: Default::default(),
             wanted: Default::default(),
+            vinyl: Default::default(),
+            countdown_error: None,
             lyrics: None,
             lyrics_key: String::new(),
             lyrics_loading: false,

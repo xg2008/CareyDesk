@@ -599,29 +599,12 @@ impl App {
                     self.st.lyrics_notice = None;
                     self.set(|c| {
                         let offset = c.lyrics.track_offsets.entry(key).or_default();
-                        *offset = offset.saturating_add(delta);
+                        *offset = if delta == 0 { c.lyrics.default_offset_ms.saturating_neg() } else { offset.saturating_add(delta) };
                     });
                 }
             }
             Act::ReloadLyrics => self.load_lyrics(true),
-            Act::ImportQishuiShare | Act::ImportLrc => {
-                let Some(track) = &self.st.track else { return };
-                if self.st.lyrics_loading || self.st.lyrics_key.is_empty() || !self.st.cfg.lyrics.enabled {
-                    return;
-                }
-                if let Some(clipboard::Clip::Text(text)) = clipboard::read(self.link_host()) {
-                    self.st.lyrics_loading = true;
-                    self.st.lyrics_notice = Some("正在导入歌词…".into());
-                    if matches!(a, Act::ImportLrc) {
-                        jobs::import_lrc(&self.link, track.lyrics_query(), text);
-                    } else {
-                        jobs::import_qishui_share(&self.link, text, track.lyrics_query());
-                    }
-                } else {
-                    self.st.lyrics_notice = Some("请先复制分享链接或 LRC 文本".into());
-                }
-                self.dirty |= topic::MEDIA;
-            }
+            Act::ImportQishuiShare | Act::ImportLrc => self.import_lyrics(None, matches!(a, Act::ImportLrc)),
             Act::ReturnDesktop | Act::ToggleShowDesktop => {
                 self.close(false);
                 self.st.desktop.toggle(front, full);
@@ -816,6 +799,41 @@ impl App {
         self.dirty |= topic::AGENDA;
     }
 
+    fn import_lyrics(&mut self, text: Option<String>, lrc: bool) {
+        self.dirty |= topic::MEDIA;
+        let st = &self.st;
+        if !st.cfg.lyrics.enabled || (lrc && st.lyrics_key.is_empty()) || st.lyrics_loading {
+            self.st.lyrics_notice = Some(
+                if !st.cfg.lyrics.enabled {
+                    "请先开启同步歌词"
+                } else if st.lyrics_loading {
+                    "正在获取歌词，请稍后再试"
+                } else {
+                    "请先在音乐应用中播放歌曲"
+                }
+                .into(),
+            );
+            return;
+        }
+        let Some(text) = text.filter(|s| !s.is_empty()).or_else(|| match clipboard::read(self.link_host()) {
+            Some(clipboard::Clip::Text(t)) if !t.trim().is_empty() => Some(t),
+            _ => None,
+        }) else {
+            self.st.lyrics_notice = Some("请先复制分享链接或 LRC 文本".into());
+            return;
+        };
+        let query = st.track.as_ref().map(media::Track::lyrics_query).filter(|q| !q.title.is_empty());
+        self.st.lyrics_loading = true;
+        self.st.lyrics_notice = Some("正在导入歌词…".into());
+        if lrc {
+            if let Some(query) = query {
+                jobs::import_lrc(&self.link, query, text)
+            }
+        } else {
+            jobs::import_qishui_share(&self.link, text, query)
+        }
+    }
+
     /// Enter in a field, or the button next to it.
     pub fn submit(&mut self, f: Field) {
         let text = self.st.draft(f).trim().to_string();
@@ -824,6 +842,22 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
+            Field::QishuiShare => self.import_lyrics(Some(text), false),
+            Field::CountdownTitle => self.set_field(Some(Field::CountdownDate)),
+            Field::CountdownDate => {
+                let title = self.st.draft(Field::CountdownTitle).trim().to_owned();
+                self.dirty |= topic::VIEW;
+                if title.is_empty() || crate::views::desktop_widgets::days(self.st.today(), &text).is_none() {
+                    self.st.countdown_error = Some("请输入标题和有效日期，格式为 2027-01-01");
+                    return;
+                }
+                self.st.countdown_error = None;
+                let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos().to_string();
+                self.set(|c| c.widgets.countdowns.push(smooth_core::config::CountdownItem { id, title, target_date: text }));
+                self.st.drafts.remove(&Field::CountdownTitle);
+                clear(self);
+                self.set_field(None);
+            }
             Field::Search | Field::Filter | Field::Clips => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();

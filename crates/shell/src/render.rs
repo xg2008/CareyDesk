@@ -59,6 +59,15 @@ pub fn run(args: &[String]) -> Result<()> {
             };
             return layers(&gfx, staged, icons, &dir, &names, scale);
         }
+        if !has("pl") && matches!(name, "settings-topbar" | "settings-widgets" | "settings-player" | "settings-look") {
+            smooth_core::i18n::set_lang(smooth_core::config::Lang::Zh, false);
+        }
+        if name == "desktop-widgets" {
+            pick(&mut st, "player-vinyl");
+            st.cfg.widgets.clock_analog = has("analog");
+            st.cfg.widgets.countdowns.push(smooth_core::config::CountdownItem { id: "preview".into(), title: "夏日旅行".into(), target_date: "2026-06-27".into() });
+            return gallery(&gfx, &st, scale, args.get(1).map_or("out.png", String::as_str));
+        }
         let Some(list) = pick(&mut st, name) else {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
@@ -83,7 +92,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
-        "topbar" | "island" | "island-media" | "notch" | "player" => {
+        "topbar" | "island" | "island-media" | "notch" | "player" | "player-vinyl" | "player-full" | "player-cover" => {
             st.code = None;
             st.in_use.camera.push("Camera.exe".into());
             st.in_use.microphone.push("Meeting.exe".into());
@@ -99,7 +108,26 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             match name {
                 "topbar" => What::TopBar,
                 "island-media" => What::IslandMedia,
-                "player" => What::Player { fullscreen: false },
+                "player" | "player-vinyl" | "player-full" | "player-cover" => {
+                    st.cfg.lyrics.vinyl_style = name != "player-cover";
+                    st.cfg.lyrics.bilingual = true;
+                    st.lyrics.as_mut()?.lines = [
+                        ("The last tram rounds the bay", "末班电车绕过海湾"),
+                        ("A station clock turns blue", "站台的钟染上了蓝色"),
+                        ("Your ticket marks the page", "车票夹在未读完的那页"),
+                        ("Light spills across the window", "灯火漫过车窗"),
+                        ("One more mile of open sea", "还有一英里的海面"),
+                        ("A paper boat drifts by", "一艘纸船漂过"),
+                        ("I trace the coast in silver", "我用银线描出海岸"),
+                        ("Until the harbor fades", "直到港口渐渐隐去"),
+                        ("And morning finds us here", "清晨在这里遇见我们"),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (a, b))| smooth_core::lyrics::LyricLine { time_ms: 66000 + i as i64 * 5000, text: a.into(), translation: Some(b.into()) })
+                    .collect();
+                    What::Player { fullscreen: name == "player-full" }
+                }
                 "notch" => {
                     st.cfg.top_bar.island_style = smooth_core::config::IslandStyle::Notch;
                     What::TopIsland(st.cfg.top_bar.island_style)
@@ -468,12 +496,37 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     });
     out
 }
+fn gallery(gfx: &Rc<Gfx>, st: &State, scale: f32, path: &str) -> Result<()> {
+    use smooth_core::config::{DesktopWidgetKind::*, WidgetSize::*};
+    let (w, h) = ((1104.0 * scale) as u32, (672.0 * scale) as u32);
+    let bgra = gfx.offscreen(w, h, scale, |p| {
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1104.0, h: 672.0 };
+        p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x304a70)), (0.54, rgb(0x685785)), (1.0, rgb(0xb46a7f))], true);
+        for (kind, size, x, y) in [
+            (Clock, Medium, 24.0, 24.0),
+            (Weather, Medium, 24.0, 240.0),
+            (PerfRings, Medium, 24.0, 456.0),
+            (Music, Large, 336.0, 24.0),
+            (Todo, Large, 336.0, 348.0),
+            (Calendar, Large, 720.0, 24.0),
+            (Countdown, Large, 720.0, 384.0),
+        ] {
+            let (w, h) = views::desktop_widgets::size(kind, size);
+            let r = rect(x, y, w, h);
+            glass(p, st, r, 22.0);
+            p.inner(r, |p| views::desktop_widgets::draw(&mut Ui::new(p, st, ctx), kind, size));
+        }
+    })?;
+    os::image::save_png(std::path::Path::new(path), &Pixels { w, h, bgra })
+}
+
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     let (w, h) = match list.first() {
         None => (1920.0, 130.0),
         Some(What::TopBar) => (ctx.w, 88.0),
+        Some(What::Player { fullscreen: true }) => (ctx.w, ctx.h),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
             (s.0 + 80.0, s.1 + 80.0)
@@ -494,6 +547,11 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                     glass(p, st, r, views::radius(&what, r.h));
                     view(p, st, ctx, &what, r);
                 }
+            }
+            Some(x @ What::Player { fullscreen: true }) => {
+                let r = p.area();
+                glass(p, st, r, 0.0);
+                view(p, st, ctx, x, r);
             }
             Some(What::TopBar) => {
                 let r = rect(0.0, 0.0, ctx.w, views::topbar::HEIGHT);
@@ -516,7 +574,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
 }
 
 /// A made-up day, so that every view has something to show.
-fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
+pub(crate) fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
     cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk];
@@ -705,4 +763,59 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.wallpapers = os::wallpaper::choices(12);
     st.towns = vec![];
     st
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn player_and_scrollable_settings_expose_their_controls() -> Result<()> {
+        unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED)?;
+        }
+        let _queue =
+            unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
+        let gfx = Gfx::new()?;
+        let mut st = demo(true, None, None);
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1280.0, h: 720.0 };
+        for name in ["player-vinyl", "player-cover", "player-full", "settings-topbar", "settings-player", "settings-widgets", "settings-look"] {
+            let page = pick(&mut st, name).unwrap().remove(0);
+            let (w, h) = views::size(&st, &gfx.shared, ctx, &page);
+            gfx.offscreen(w as u32, h as u32, 1.0, |p| {
+                let out = view(p, &st, ctx, &page, p.area());
+                assert!(out.spots.iter().all(|s| s.r.x >= 0.0 && s.r.y >= 0.0 && s.r.right() <= w + 0.01 && s.r.bottom() <= h + 0.01), "{name}");
+                if matches!(page, What::Player { .. }) {
+                    for slide in [Slide::Seek, Slide::Volume] {
+                        assert!(out.spots.iter().any(|s| matches!(&s.act,Act::Slide(v) if *v==slide)));
+                    }
+                    assert!(out.spots.iter().any(|s| matches!(s.act, Act::ImportQishuiShare)));
+                    assert_eq!(out.spots.iter().filter(|s| matches!(s.act, Act::LyricsOffset(_))).count(), 3);
+                } else {
+                    let (area, total) = out.body.unwrap();
+                    assert_eq!(out.spots.iter().filter(|s| matches!(s.act, Act::Open(What::Settings(_)))).count(), Page::ALL.len());
+                    p.inner(rect(0.0, 0.0, area.w, total), |p| {
+                        let mut ui = Ui::new(p, &st, ctx);
+                        views::body(&mut ui, &page);
+                        let buttons = &ui.out.spots;
+                        assert!(buttons.iter().all(|s| s.r.bottom() <= total && s.r.right() <= area.w + 0.01), "{name}");
+                        match page {
+                            What::Settings(Page::Player) => assert!(buttons.iter().any(|s| matches!(s.act, Act::Submit(Field::QishuiShare)))),
+                            What::Settings(Page::Widgets) => assert!(buttons.iter().any(|s| matches!(s.act, Act::Submit(Field::CountdownDate)))),
+                            What::Settings(Page::Look) => {
+                                let mut cfg = st.cfg.clone();
+                                for (i, preset) in smooth_core::config::GlassPreset::ALL.iter().enumerate() {
+                                    let Act::Set(set) = &buttons[i].act else { panic!("missing glass preset") };
+                                    set(&mut cfg);
+                                    assert_eq!(cfg.look.preset, *preset);
+                                }
+                            }
+                            _ => {}
+                        }
+                    });
+                }
+            })?;
+        }
+        Ok(())
+    }
 }

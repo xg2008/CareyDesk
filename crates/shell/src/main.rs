@@ -3,6 +3,7 @@ mod acts;
 mod app;
 mod careydesk;
 mod desktop;
+mod desktop_widgets;
 mod exit_app;
 mod clips;
 mod drop;

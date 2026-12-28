@@ -277,87 +277,28 @@ pub fn menu(ui: &mut Ui) {
     }
 }
 
-pub fn media(ui: &mut Ui, player: Option<bool>) {
-    let (st, c, area) = (ui.st, ui.c, ui.p.area());
-    let w = area.w.min(680.0);
-    let mut a = area.center(w, area.h).inset(16.0, 14.0);
-    if let Some(full) = player {
-        let mut head = a.cut_top(36.0);
-        ui.icon_button(head.cut_right(32.0), g::CLOSE, "关闭播放器", Act::Close);
-        ui.button(head.cut_right(108.0), None, if full { "窗口模式" } else { "全屏歌词" }, Kind::Normal, Act::Open(What::Player { fullscreen: !full }));
-        ui.text("黑胶播放器", head, 16.0, 650, c.text);
-        a.cut_top(12.0);
-    }
+pub fn media(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area().inset(16.0, 14.0);
     if st.track.is_none() {
         ui.empty(a, g::HEADPHONES, "暂无播放", "在音乐应用中播放歌曲后，这里会显示歌词");
         return;
     }
     home::media(ui, a.cut_top(116.0));
     a.cut_top(8.0);
-    if player.is_none() {
+    {
         let mut buttons = a.cut_bottom(34.0);
         let half = (buttons.w - 8.0) * 0.5;
         ui.button(buttons.cut_left(half), Some(g::HEADPHONES), "黑胶播放器", Kind::Normal, Act::Open(What::Player { fullscreen: false }));
         buttons.cut_left(8.0);
         ui.button(buttons, None, "全屏歌词", Kind::Primary, Act::Open(What::Player { fullscreen: true }));
-    } else if st.cfg.lyrics.enabled {
-        let mut controls = a.cut_bottom(32.0);
-        for (label, act) in
-            [("慢 0.2 秒", Act::LyricsOffset(-200)), ("快 0.2 秒", Act::LyricsOffset(200)), ("重新加载", Act::ReloadLyrics), ("粘贴汽水链接", Act::ImportQishuiShare), ("粘贴 LRC", Act::ImportLrc)]
-        {
-            let width = a.w / 5.0;
-            let r = controls.cut_left(width).inset(2.0, 0.0);
-            if st.lyrics_loading && !matches!(act, Act::LyricsOffset(_)) {
-                ui.center(label, r, 13.0, 500, c.dim);
-            } else {
-                ui.button(r, None, label, Kind::Normal, act);
-            }
-        }
-        let info = st.lyrics_notice.clone().unwrap_or_else(|| format!("歌词偏移 {:+} ms", st.current_lyrics_offset()));
-        ui.center(&info, a.cut_bottom(34.0), 12.0, 450, c.dim);
     }
-    let index = st.lyric_index();
+    let row = a.center(a.w, 24.0).offset(0.0, -12.0);
     let lines = st.lyrics.as_ref().map_or(&[][..], |l| l.lines.as_slice());
-    let caption = if !st.cfg.lyrics.enabled {
-        "歌词已关闭"
-    } else if st.lyrics_loading {
-        "正在查找歌词…"
-    } else if lines.is_empty() {
-        "暂无同步歌词"
-    } else {
-        "前奏"
-    };
-    let full = player == Some(true);
-    let step = if full {
-        58.0
-    } else if player.is_some() {
-        36.0
-    } else {
-        24.0
-    };
-    let radius = if player.is_some() { ((a.h / step - 1.0) / 2.0).floor().max(0.0) as i32 } else { 0 };
-    let row = a.center(a.w, step).offset(0.0, if player.is_none() { -step / 2.0 } else { 0.0 });
-    for delta in -radius..=radius.max(1) {
-        let line = (index.map_or(-1, |i| i as i32) + delta).try_into().ok().and_then(|i: usize| lines.get(i));
-        let text = line.and_then(|l| l.text.lines().next()).unwrap_or(if delta == 0 { caption } else { "" });
-        let r = row.offset(0.0, delta as f32 * step);
-        if delta == 0 {
-            ui.center(
-                text,
-                r,
-                if full {
-                    25.0
-                } else if player.is_some() {
-                    18.0
-                } else {
-                    14.0
-                },
-                600,
-                c.text,
-            );
-        } else if r.bottom() <= a.bottom() {
-            ui.center(text, r, if full { 18.0 } else { 12.5 }, 400, c.dim);
-        }
+    let index = st.lyric_index();
+    ui.center(index.and_then(|i| lines.get(i)).map_or(super::player::caption(st), |l| &l.text), row, 14.0, 600, c.text);
+    if let Some(next) = lines.get(index.map_or(0, |i| i + 1)) {
+        ui.center(&next.text, row.offset(0.0, 24.0), 12.5, 400, c.dim);
     }
 }
 

@@ -390,15 +390,25 @@ impl<'a> Painter<'a> {
         *b.gpu.borrow_mut() = Some((gen, made.clone()));
         Some(made)
     }
+    pub fn line(&self, a: (f32, f32), b: (f32, f32), width: f32, color: Color) {
+        if let Some(brush) = self.brush(color) {
+            unsafe { self.dc.DrawLine(v2(a.0, a.1), v2(b.0, b.1), &brush, width, None) }
+        }
+    }
     /// The image covering `a` (cropped, never stretched), with rounded corners.
     pub fn image(&self, b: &Bitmap, a: Rect, radius: f32, opacity: f32) {
+        self.image_rotated(b, a, radius, opacity, 0.0);
+    }
+    /// Rotate the bitmap brush around the crop centre without changing the device transform.
+    pub fn image_rotated(&self, b: &Bitmap, a: Rect, radius: f32, opacity: f32, radians: f32) {
         if !self.sees(a) {
             return;
         }
         let Some(img) = self.upload(b) else { return };
         let k = (a.w / b.w as f32).max(a.h / b.h as f32);
         let (w, h) = (b.w as f32 * k, b.h as f32 * k);
-        let m = Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: a.cx() - w / 2.0, M32: a.cy() - h / 2.0 };
+        let (s, c) = radians.sin_cos();
+        let m = Matrix3x2 { M11: k * c, M12: k * s, M21: -k * s, M22: k * c, M31: a.cx() - (w * c - h * s) * 0.5, M32: a.cy() - (w * s + h * c) * 0.5 };
         unsafe {
             let props = D2D1_BITMAP_BRUSH_PROPERTIES1 { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC };
             let bp = D2D1_BRUSH_PROPERTIES { opacity, transform: m };

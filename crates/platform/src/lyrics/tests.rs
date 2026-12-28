@@ -114,7 +114,7 @@ fn cache_priority_cascade_and_manual_override() {
     let dir = temp_dir();
     let q = query();
     let mut visited = Vec::new();
-    let song = cascade(&dir, &q, LyricsSource::ALL, |source| {
+    let song = cascade(&dir, &q, LyricsSource::ALL, false, |source| {
         visited.push(source);
         match source {
             Qishui => None,
@@ -125,7 +125,7 @@ fn cache_priority_cascade_and_manual_override() {
     .unwrap();
     assert_eq!(visited, [Qishui, Netease, QqMusic]);
     assert_eq!(song.source, QqMusic);
-    assert_eq!(cascade(&dir, &q, LyricsSource::ALL, |_| panic!("cache miss")), Some(song));
+    assert_eq!(cascade(&dir, &q, LyricsSource::ALL, false, |_| panic!("cache miss")), Some(song));
     assert!(import_lrc_text(&dir, &q, "no timestamps", Kugou).is_err());
     let manual = import_lrc_text(&dir, &q, "[00:03]manual", Kugou).unwrap();
     assert_eq!(fetch_for_track(&dir, &q, &[]), Some(manual));
@@ -135,7 +135,7 @@ fn cache_priority_cascade_and_manual_override() {
 #[test]
 fn plain_fallback_does_not_poison_cache() {
     let dir = temp_dir();
-    let song = cascade(&dir, &query(), &[Lrclib], |_| Some(Found::Plain("first\nsecond".into()))).unwrap();
+    let song = cascade(&dir, &query(), &[Lrclib], false, |_| Some(Found::Plain("first\nsecond".into()))).unwrap();
     assert_eq!(song.lines[0].text, "first\nsecond");
     assert!(!dir.exists());
 }
@@ -144,12 +144,24 @@ fn plain_fallback_does_not_poison_cache() {
 fn manual_import_wins_during_source_lookup() {
     let dir = temp_dir();
     let q = query();
-    let song = cascade(&dir, &q, &[Netease], |_| {
+    let song = cascade(&dir, &q, &[Netease], false, |_| {
         import_lrc_text(&dir, &q, "[00:01]manual", Qishui).unwrap();
         Some(Found::Timed(parse_lrc("[00:01]online")))
     })
     .unwrap();
     assert_eq!(song.source, Qishui);
     assert_eq!(load_cache(&dir, &q.cache_key), Some(song));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn forced_lookup_replaces_only_on_success() {
+    let dir = temp_dir();
+    let q = query();
+    let old = import_lrc_text(&dir, &q, "[00:00]old", Lrclib).unwrap();
+    assert_eq!(cascade(&dir, &q, &[Netease], true, |_| None), Some(old));
+    let fresh = cascade(&dir, &q, &[Netease], true, |_| Some(Found::Timed(parse_lrc("[00:01]new")))).unwrap();
+    assert_eq!(fresh.source, Netease);
+    assert_eq!(load_cache(&dir, &q.cache_key), Some(fresh));
     std::fs::remove_dir_all(dir).unwrap();
 }

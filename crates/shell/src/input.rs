@@ -745,6 +745,7 @@ impl App {
         let menu = self.shown.menu.is_some();
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
+            VK_ESCAPE if !menu && matches!(self.panel(), Some(What::Player { fullscreen: true })) => return self.open(What::Player { fullscreen: false }, None, None),
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE if self.shown.panel.as_ref().is_some_and(|p| p.top && p.what == What::Start) => return self.close(true),
             VK_ESCAPE => {

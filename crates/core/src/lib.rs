@@ -22,6 +22,8 @@ pub mod tray_menu;
 pub mod usage;
 
 pub use smooth_shapes::{color, geom, rect, Rect};
+// Shared JSON reader for platform adapters using the same representation as the cache.
+pub use serde_json::{from_str as parse_json, Deserializer as JsonDeserializer, Value as JsonValue};
 
 /// The one place the product name lives.
 pub const APP: &str = "CareyDesk";

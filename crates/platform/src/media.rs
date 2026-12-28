@@ -1,9 +1,10 @@
 //! What is playing, from whichever app plays it.
 use crate::image::{self, Pixels};
 use crate::Post;
-use std::sync::mpsc::{channel, Sender};
+use smooth_core::lyrics::{clean_track_query, TrackQuery};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::*;
@@ -30,6 +31,15 @@ pub struct Track {
     pub sources: usize,
 }
 impl Track {
+    pub fn lyrics_query(&self) -> TrackQuery {
+        clean_track_query(&self.app, &self.title, &self.artist, self.duration)
+    }
+
+    /// Stable across timeline, cover and playback-state notifications.
+    pub fn song_key(&self) -> String {
+        self.lyrics_query().cache_key
+    }
+
     pub fn now(&self) -> f64 {
         let p = self.position + if self.playing { self.at.elapsed().as_secs_f64() } else { 0.0 };
         if self.duration > 0.0 {
@@ -48,7 +58,7 @@ impl PartialEq for Track {
         same_cover
             && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek, self.sources)
                 == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek, o.sources)
-            && (self.now() - o.now()).abs() < 1.5
+            && (self.now() - o.now()).abs() < 0.25
     }
 }
 
@@ -197,23 +207,63 @@ impl Drop for Watch {
     }
 }
 
-fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usize) -> Result<Track> {
+#[derive(Default)]
+struct Song {
+    title: String,
+    artist: String,
+    cover: Option<Arc<Pixels>>,
+    timeline: Option<(i64, i64, i64)>,
+    stale: bool,
+}
+
+impl Song {
+    fn update(&mut self, title: String, artist: String, image: Option<Pixels>) {
+        if title.trim().is_empty() {
+            return;
+        }
+        if self.title != title || self.artist != artist {
+            self.stale |= self.timeline.is_some() && self.title != title;
+            self.title = title;
+            self.artist = artist;
+            self.cover = image.map(Arc::new);
+        } else if image.is_some() && self.cover.as_deref() != image.as_ref() {
+            self.cover = image.map(Arc::new);
+        }
+    }
+
+    // Some SMTC providers publish the new title with the previous song's entire
+    // timeline. Don't send that duration to lyric matching while waiting for it.
+    fn fresh(&mut self, stamp: i64, position: i64, duration: i64) -> bool {
+        let current = (stamp, position, duration);
+        if self.timeline != Some(current) {
+            self.stale = false;
+        }
+        self.timeline = Some(current);
+        !self.stale
+    }
+}
+
+fn read(s: &Session, song: &mut Song, sources: usize) -> Result<Track> {
     let i = s.GetPlaybackInfo()?;
     let c = i.Controls()?;
     let t = s.GetTimelineProperties()?;
     let playing = i.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
-    let end = t.EndTime()?.Duration as f64 / TICKS - t.StartTime()?.Duration as f64 / TICKS;
+    let length = t.EndTime()?.Duration.saturating_sub(t.StartTime()?.Duration);
+    let ticks = t.Position()?.Duration;
+    let updated = t.LastUpdatedTime()?.UniversalTime;
+    let fresh = song.fresh(updated, ticks, length);
+    let end = if fresh { length as f64 / TICKS } else { 0.0 };
     // The position is as old as its timestamp says.
-    let stamp = t.LastUpdatedTime()?.UniversalTime as f64 / TICKS - 11_644_473_600.0;
+    let stamp = updated as f64 / TICKS - 11_644_473_600.0;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
     let age = if playing && stamp > 1e9 { (now - stamp).clamp(0.0, 6.0 * 3600.0) } else { 0.0 };
     Ok(Track {
         app: s.SourceAppUserModelId()?.to_string(),
-        title: song.0.clone(),
-        artist: song.1.clone(),
-        cover: song.2.clone(),
+        title: song.title.clone(),
+        artist: song.artist.clone(),
+        cover: song.cover.clone(),
         playing,
-        position: (t.Position()?.Duration as f64 / TICKS + age).max(0.0),
+        position: if fresh { (ticks as f64 / TICKS + age).max(0.0) } else { 0.0 },
         duration: end.max(0.0),
         at: Instant::now(),
         can_next: c.IsNextEnabled()?,
@@ -240,7 +290,9 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         }));
         let mut watch: Option<Watch> = None;
         let mut picked: Option<String> = None;
-        let mut song = (String::new(), String::new(), None);
+        let mut song = Song::default();
+        let mut retries = Vec::new();
+        let mut retry = false;
         let mut last: Option<Track> = None;
         let mut cmd = Cmd::Sessions;
         let mut transports = Vec::new();
@@ -281,6 +333,8 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 let same = matches!((&watch, &chosen), (Some(w), Some(c)) if w.session == *c);
                 if !same {
                     watch = chosen.and_then(|c| Watch::new(c, &own).ok());
+                    song = Song::default();
+                    retries.clear();
                     cmd = Cmd::Song;
                 }
             }
@@ -294,28 +348,52 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     _ => Ok(()),
                 };
                 if cmd == Cmd::Song {
+                    // A bounded re-read catches late thumbnails/timelines even if
+                    // the app sends no second event. Never block transport commands.
+                    if !retry {
+                        let now = Instant::now();
+                        retries = [3500, 1200, 250].map(|ms| now + Duration::from_millis(ms)).to_vec();
+                    }
                     if let Ok(p) = s.TryGetMediaPropertiesAsync().and_then(|a| a.join()) {
                         let title = p.Title().map(|t| t.to_string()).unwrap_or_default();
                         let artist = p.Artist().map(|t| t.to_string()).unwrap_or_default();
                         let new = p.Thumbnail().ok().and_then(|t| cover(&t));
-                        // Keep the same picture object when nothing changed, so nothing is redrawn.
-                        let keep = song.0 == title && song.1 == artist && song.2.as_deref() == new.as_ref();
-                        if !keep {
-                            song = (title, artist, new.map(Arc::new));
+                        if title.trim().is_empty() && retry && retries.is_empty() {
+                            song = Song::default();
+                        } else {
+                            song.update(title, artist, new);
                         }
+                    }
+                    if retry && retries.is_empty() {
+                        // A seek or timeline event can also arrive *before* the
+                        // new metadata. Never suppress an unchanged snapshot forever.
+                        song.stale = false;
                     }
                 }
             } else {
                 song = Default::default();
             }
-            let now = watch.as_ref().and_then(|w| read(&w.session, &song, all.len()).ok()).filter(|t| !t.title.is_empty());
+            let now = watch.as_ref().and_then(|w| read(&w.session, &mut song, all.len()).ok()).filter(|t| !t.title.is_empty());
             if now != last {
                 last = now.clone();
                 post(now);
             }
-            cmd = match rx.recv() {
-                Ok(c) => c,
-                Err(_) => break,
+            retry = false;
+            cmd = if let Some(&deadline) = retries.last() {
+                match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                    Ok(c) => c,
+                    Err(RecvTimeoutError::Disconnected) => break,
+                    Err(RecvTimeoutError::Timeout) => {
+                        retries.pop();
+                        retry = true;
+                        Cmd::Song
+                    }
+                }
+            } else {
+                match rx.recv() {
+                    Ok(c) => c,
+                    Err(_) => break,
+                }
             };
             // Players announce every change several times over.
             while cmd == Cmd::Changed {
@@ -327,4 +405,52 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         }
     });
     tx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn late_timeline_and_cover() {
+        let mut song = Song::default();
+        let image = Pixels { w: 1, h: 1, bgra: vec![0, 0, 0, 255] };
+        song.update("A".into(), "artist".into(), Some(image.clone()));
+        assert!(song.fresh(10, 55, 180));
+        song.update("B".into(), "artist".into(), None);
+        assert!(song.cover.is_none());
+        assert!(!song.fresh(10, 55, 180));
+        song.update("B".into(), "artist".into(), Some(image.clone()));
+        assert!(song.fresh(11, 0, 210));
+        let cover = song.cover.clone().unwrap();
+        song.update("B".into(), "artist".into(), None);
+        assert!(Arc::ptr_eq(&cover, song.cover.as_ref().unwrap()));
+        song.update("B".into(), "artist".into(), Some(image));
+        assert!(Arc::ptr_eq(&cover, song.cover.as_ref().unwrap()));
+    }
+    #[test]
+    fn late_duration_changes_track_but_not_lyrics_key() {
+        let mut track = Track {
+            app: "SodaMusic".into(),
+            title: "Demo - 甲 - 汽水音乐".into(),
+            artist: String::new(),
+            cover: None,
+            playing: false,
+            position: 0.0,
+            duration: 0.0,
+            at: Instant::now(),
+            can_next: false,
+            can_prev: false,
+            can_seek: false,
+            sources: 1,
+        };
+        let first = track.clone();
+        track.duration = 180.0;
+        assert_ne!(track, first);
+        assert!(track.lyrics_query().is_qishui);
+        assert_eq!(track.song_key(), first.song_key());
+        track.app = "QQMusic".into();
+        track.title = "Demo".into();
+        track.artist = "甲".into();
+        assert_eq!(track.song_key(), first.song_key());
+    }
 }

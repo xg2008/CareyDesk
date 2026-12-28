@@ -128,7 +128,7 @@ pub fn draw(ui: &mut Ui) {
     }
 }
 
-fn media(ui: &mut Ui, r: Rect) {
+pub(super) fn media(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
     let tint = music_color(st);

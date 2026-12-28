@@ -83,6 +83,30 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "topbar" | "island" | "island-media" | "notch" | "player" => {
+            st.code = None;
+            st.in_use.camera.push("Camera.exe".into());
+            st.in_use.microphone.push("Meeting.exe".into());
+            let t = st.track.as_ref()?;
+            st.lyrics_key = t.song_key();
+            st.lyrics = Some(smooth_core::lyrics::SyncedLyrics {
+                title: t.title.clone(),
+                artist: t.artist.clone(),
+                source: smooth_core::config::LyricsSource::Lrclib,
+                instrumental: false,
+                lines: smooth_core::lyrics::parse_lrc("[01:15.00]列车驶过安静的小镇\n[01:21.00]窗边的灯火一盏盏亮起来\n[01:29.00]晚风翻过未读完的那一页"),
+            });
+            match name {
+                "topbar" => What::TopBar,
+                "island-media" => What::IslandMedia,
+                "player" => What::Player { fullscreen: false },
+                "notch" => {
+                    st.cfg.top_bar.island_style = smooth_core::config::IslandStyle::Notch;
+                    What::TopIsland(st.cfg.top_bar.island_style)
+                }
+                _ => What::TopIsland(st.cfg.top_bar.island_style),
+            }
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;
@@ -204,6 +228,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("pill", mode)) => {
+                st.cfg.top_bar.enabled = false;
                 // Keep the demo's upcoming meeting out of the Start and playback previews.
                 if matches!(mode, "idle" | "music" | "paused") {
                     st.events.clear();
@@ -448,6 +473,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     let (w, h) = match list.first() {
         None => (1920.0, 130.0),
+        Some(What::TopBar) => (ctx.w, 88.0),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
             (s.0 + 80.0, s.1 + 80.0)
@@ -469,8 +495,18 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                     view(p, st, ctx, &what, r);
                 }
             }
+            Some(What::TopBar) => {
+                let r = rect(0.0, 0.0, ctx.w, views::topbar::HEIGHT);
+                glass(p, st, r, 0.0);
+                view(p, st, ctx, &What::TopBar, r);
+                let island = What::TopIsland(st.cfg.top_bar.island_style);
+                let r = views::topbar::island_rect(st, ctx.w);
+                glass(p, st, r, views::radius(&island, r.h));
+                view(p, st, ctx, &island, r);
+            }
             Some(x) => {
-                let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
+                let y = if matches!(x, What::TopIsland(smooth_core::config::IslandStyle::Notch)) { -views::topbar::NOTCH_RADIUS } else { 40.0 };
+                let r = rect(40.0, y, w - 80.0, h - 80.0);
                 glass(p, st, r, views::radius(x, r.h));
                 view(p, st, ctx, x, r);
             }

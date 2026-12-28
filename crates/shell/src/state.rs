@@ -23,6 +23,13 @@ use std::time::{Duration, Instant};
 /// Something that can be shown in a piece of glass.
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
+    TopBar,
+    TopIsland(smooth_core::config::IslandStyle),
+    TopMenu,
+    IslandMedia,
+    Player {
+        fullscreen: bool,
+    },
     Island(Island),
     Home,
     Start,
@@ -238,6 +245,11 @@ pub enum Act {
     ImeToggleCaps,
     ImeSwitchLayout,
     ReturnDesktop,
+    ToggleShowDesktop,
+    LyricsOffset(i32),
+    ReloadLyrics,
+    ImportQishuiShare,
+    ImportLrc,
     Reveal(String),
     Copy(String),
     Town(Town),
@@ -386,6 +398,10 @@ pub struct State {
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
     pub wanted: RefCell<HashSet<String>>,
 
+    pub lyrics: Option<smooth_core::lyrics::SyncedLyrics>,
+    pub lyrics_key: String,
+    pub lyrics_loading: bool,
+    pub lyrics_notice: Option<String>,
     pub track: Option<os::media::Track>,
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
@@ -483,6 +499,10 @@ impl State {
             shortcuts: vec![],
             icons: Default::default(),
             wanted: Default::default(),
+            lyrics: None,
+            lyrics_key: String::new(),
+            lyrics_loading: false,
+            lyrics_notice: None,
             track: None,
             players: vec![],
             cover: None,
@@ -621,7 +641,48 @@ impl State {
             own
         }
     }
+    /// Timeline, cover and pause events for the same song must not restart a search.
+    pub fn begin_lyrics(&mut self, force: bool) -> Option<smooth_core::lyrics::TrackQuery> {
+        let query = self.track.as_ref().filter(|_| self.cfg.lyrics.enabled).map(os::media::Track::lyrics_query).filter(|q| !q.title.is_empty());
+        let key = query.as_ref().map_or("", |q| q.cache_key.as_str());
+        if key == self.lyrics_key && (!force || self.lyrics_loading) {
+            return None;
+        }
+        self.lyrics_key = key.to_owned();
+        self.lyrics = None;
+        self.lyrics_notice = None;
+        self.lyrics_loading = query.is_some();
+        query
+    }
+
+    /// A late result cannot clear the next song's loading indicator.
+    pub fn finish_lyrics(&mut self, key: &str) -> bool {
+        if !self.lyrics_loading || key != self.lyrics_key {
+            return false;
+        }
+        self.lyrics_loading = false;
+        true
+    }
+
+    pub fn current_lyrics_offset(&self) -> i32 {
+        let cfg = &self.cfg.lyrics;
+        cfg.default_offset_ms.saturating_add(cfg.track_offsets.get(&self.lyrics_key).copied().unwrap_or_default())
+    }
+
+    pub fn lyric_index(&self) -> Option<usize> {
+        let ms = (self.track.as_ref()?.now() * 1000.0) as i64;
+        self.lyrics.as_ref()?.active_index(ms, self.current_lyrics_offset())
+    }
+
+    pub fn current_lyric_line(&self) -> Option<&smooth_core::lyrics::LyricLine> {
+        self.lyrics.as_ref()?.lines.get(self.lyric_index()?)
+    }
+
     pub fn pill(&self) -> Pill {
+        if self.cfg.alerts_in_top_island() {
+            // Screenshot drags have their own landing target on the dock.
+            return if self.shot.is_some_and(|s| s.until > Instant::now()) { Pill::Shot } else { Pill::Idle };
+        }
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
@@ -691,6 +752,38 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lyrics_follow_the_song_not_the_transport() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        st.track = Some(os::media::Track {
+            app: "Music".into(),
+            title: "First".into(),
+            artist: "Band".into(),
+            cover: None,
+            playing: true,
+            position: 0.0,
+            duration: 120.0,
+            at: Instant::now(),
+            can_next: true,
+            can_prev: true,
+            can_seek: true,
+            sources: 1,
+        });
+        let first = st.begin_lyrics(false).unwrap();
+        st.track.as_mut().unwrap().playing = false;
+        assert!(st.begin_lyrics(false).is_none());
+        st.track.as_mut().unwrap().title = "Second".into();
+        let second = st.begin_lyrics(false).unwrap();
+        assert!(!st.finish_lyrics(&first.cache_key));
+        assert!(st.lyrics_loading && st.finish_lyrics(&second.cache_key));
+        assert!(st.begin_lyrics(false).is_none());
+        assert_eq!(st.begin_lyrics(true), Some(second.clone()));
+        st.cfg.lyrics.enabled = false;
+        assert!(st.begin_lyrics(true).is_none());
+        assert!(!st.finish_lyrics(&second.cache_key));
+        assert!(st.lyrics_key.is_empty() && !st.lyrics_loading);
+    }
+
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });

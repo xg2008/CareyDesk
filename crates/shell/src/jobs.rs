@@ -5,6 +5,7 @@ use smooth_core::date::{self, Date};
 use smooth_core::feeds::{self, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::{self, Event};
+use smooth_core::lyrics::{LyricsSource, SyncedLyrics, TrackQuery};
 use smooth_core::removal::Remove;
 use smooth_core::stash::{is_shot, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
@@ -24,6 +25,8 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 pub enum Msg {
     ExitFailed,
     Key(os::keys::Key),
+    Lyrics(String, Option<SyncedLyrics>),
+    LyricsImported(String, Result<SyncedLyrics, String>),
     Track(Option<os::media::Track>),
     Players(Vec<os::media::Player>),
     Levels([f32; os::audio::BANDS]),
@@ -110,6 +113,35 @@ impl Link {
         let me = Mutex::new(self.clone());
         Arc::new(move |v| me.lock().unwrap().send(wrap(v)))
     }
+}
+
+fn lyrics_cache() -> PathBuf {
+    data_dir().join("lyrics_cache")
+}
+
+pub fn fetch_lyrics(link: &Link, query: TrackQuery, sources: Vec<LyricsSource>) {
+    let link = link.clone();
+    thread("lyrics", move || {
+        let lyrics = os::lyrics::fetch_for_track(&lyrics_cache(), &query, &sources);
+        link.send(Msg::Lyrics(query.cache_key, lyrics));
+    });
+}
+
+pub fn import_qishui_share(link: &Link, share_url: String, fallback_query: TrackQuery) {
+    let link = link.clone();
+    thread("lyrics-share", move || {
+        let result = os::lyrics::import_qishui_share_url(&lyrics_cache(), &share_url, Some(&fallback_query));
+        link.send(Msg::LyricsImported(fallback_query.cache_key, result));
+    });
+}
+
+pub fn import_lrc(link: &Link, query: TrackQuery, raw_lrc: String) {
+    let link = link.clone();
+    thread("lyrics-lrc", move || {
+        // The platform cache requires a provider even for pasted text.
+        let result = os::lyrics::import_lrc_text(&lyrics_cache(), &query, &raw_lrc, LyricsSource::Lrclib);
+        link.send(Msg::LyricsImported(query.cache_key, result));
+    });
 }
 
 /// Loads pictures. Windows takes some 35 ms for one icon of a store app, hence several threads.

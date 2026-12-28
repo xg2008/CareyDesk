@@ -7,6 +7,7 @@ pub mod quick;
 pub mod settings;
 pub mod start;
 pub mod switcher;
+pub mod topbar;
 pub mod update;
 pub mod welcome;
 pub mod widgets;
@@ -42,6 +43,7 @@ pub mod topic {
     pub const VIEW: u32 = 1 << 22;
     pub const UPDATE: u32 = 1 << 23;
     pub const PLAYERS: u32 = 1 << 24;
+    pub const LYRICS: u32 = 1 << 25;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -49,6 +51,11 @@ pub mod topic {
 pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
     match w {
+        What::TopBar => "菜单栏".into(),
+        What::TopIsland(_) => "灵动岛".into(),
+        What::TopMenu => "CareyDesk".into(),
+        What::IslandMedia => "正在播放".into(),
+        What::Player { .. } => "黑胶播放器".into(),
         What::Home => tr("Home").into(),
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
@@ -73,6 +80,10 @@ pub fn topics(w: &What) -> u32 {
     use smooth_core::config::Island as I;
     use topic::*;
     match w {
+        What::TopBar => CLOCK | APPS | NET | SOUND | POWER | WEATHER | PRIVACY | VIEW,
+        What::TopIsland(_) => PILL | TIMER | NOTES | SOUND | MEDIA | ICONS | VIEW | LYRICS,
+        What::IslandMedia | What::Player { .. } => MEDIA | ICONS | VIEW | LYRICS,
+        What::TopMenu => VIEW | UPDATE,
         What::Island(I::Pill) => PILL | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
         What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY | LIMITS | VIEW,
         What::Island(I::DeskHome) => VIEW | APPS,
@@ -141,6 +152,7 @@ pub fn change(old: &Key, new: &Key) -> Change {
 pub fn key(st: &State, w: &What) -> Key {
     use smooth_core::config::Island as I;
     let (shell, content) = match w {
+        What::TopIsland(_) => (topbar::island_key(st), String::new()),
         What::Island(I::Pill) => (
             match st.pill() {
                 Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
@@ -164,6 +176,15 @@ pub fn key(st: &State, w: &What) -> Key {
 /// Size in units of the interface, before scaling.
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
+        What::TopBar => (ctx.w, topbar::HEIGHT),
+        What::TopIsland(_) => {
+            let r = topbar::island_rect(st, ctx.w);
+            (r.w, r.h)
+        }
+        What::TopMenu => (232.0, 232.0),
+        What::IslandMedia => (446.0, 252.0),
+        What::Player { fullscreen: true } => (ctx.w, ctx.h),
+        What::Player { fullscreen: false } => (620.0_f32.min(ctx.w - 24.0), 490.0_f32.min(ctx.h - 24.0)),
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Home => home::size(st, ctx),
         What::Start => start::size(st, ctx),
@@ -194,6 +215,9 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 /// Corner radius of the glass (CareyDesk v2.1: crisp rectangular cards with subtle corners).
 pub fn radius(w: &What, _h: f32) -> f32 {
     match w {
+        What::TopBar | What::Player { fullscreen: true } => 0.0,
+        What::TopIsland(smooth_core::config::IslandStyle::Notch) => topbar::NOTCH_RADIUS,
+        What::TopIsland(_) => _h / 2.0,
         What::Island(_) => 9.0,
         What::Menu(_) => 8.0,
         What::Carried(_) => 8.0,
@@ -205,6 +229,11 @@ pub fn radius(w: &What, _h: f32) -> f32 {
 
 pub fn draw(ui: &mut Ui, w: &What) {
     match w {
+        What::TopBar => topbar::draw(ui),
+        What::TopIsland(_) => topbar::island(ui),
+        What::TopMenu => topbar::menu(ui),
+        What::IslandMedia => topbar::media(ui, None),
+        What::Player { fullscreen } => topbar::media(ui, Some(*fullscreen)),
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
         What::Start => start::draw(ui),

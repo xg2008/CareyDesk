@@ -251,6 +251,9 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
 }
 
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
+    if i == Island::Status && st.cfg.bottom_status_deduped() {
+        return;
+    }
     let c = f.c;
     let day = Date::of(st.now);
     match i {

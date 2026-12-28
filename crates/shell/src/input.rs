@@ -85,7 +85,7 @@ impl App {
     fn at_the_edge(&mut self, n: usize) {
         // What is full screen has the edge to itself: a video has buttons there, and in a game the
         // pointer goes anywhere without being seen.
-        if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
+        if !self.screens[n].has_dock(&self.st) || !self.at_edge(&self.screens[n]) || self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
             return;
         }
         let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
@@ -109,6 +109,11 @@ impl App {
             Grab::None => {
                 self.point(n, Some((x, y)));
                 self.point_clip();
+            }
+            Grab::Press { slot: Slot::TopIsland, y: py, button: Button::Left, .. } if y - py >= 12.0 => {
+                self.let_go();
+                win::capture(None);
+                self.island_search(n);
             }
             Grab::Press { slot, place, x: px, y: py, take: Some(id), button: Button::Left, .. } => {
                 if (x - px).hypot(y - py) > TAKE_DRAG {
@@ -319,7 +324,7 @@ impl App {
             if self.soft {
                 self.close(false);
             }
-            self.shown.tip = Some(Panel { what: What::Tip(t), monitor: mon, from: r });
+            self.shown.tip = Some(Panel { what: What::Tip(t), monitor: mon, from: r, top: matches!(slot, Slot::TopBar | Slot::TopIsland) });
             self.dirty |= topic::VIEW;
         }
     }
@@ -588,10 +593,20 @@ impl App {
         }
     }
 
+    fn island_search(&mut self, n: usize) {
+        let screen = &self.screens[n];
+        if let Some(island) = screen.surface(Slot::TopIsland) {
+            self.open_top(What::Start, screen.m.id, island.rect);
+        }
+    }
+
     fn wheel(&mut self, h: isize, delta: i32, x: i32, y: i32) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].point(x, y);
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
+        if search_wheel(slot, delta) {
+            return self.island_search(n);
+        }
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
         if bar {
             // Fine wheels send many small steps.
@@ -731,6 +746,7 @@ impl App {
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
+            VK_ESCAPE if self.shown.panel.as_ref().is_some_and(|p| p.top && p.what == What::Start) => return self.close(true),
             VK_ESCAPE => {
                 match self.st.field {
                     Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
@@ -1165,9 +1181,13 @@ impl App {
         let Some(s) = self.screens.iter().find(|s| s.m.id == id) else { return };
         let (ux, uy) = s.point(x - s.m.x, y - s.m.y);
         let side = if ux + 180.0 > s.ctx.w { -90.0 } else { 90.0 };
-        self.shown.picker = Some(Panel { what: What::Tip(text), monitor: id, from: rect(ux + side - 20.0, uy + 10.0, 40.0, 20.0) });
+        self.shown.picker = Some(Panel { what: What::Tip(text), monitor: id, top: false, from: rect(ux + side - 20.0, uy + 10.0, 40.0, 20.0) });
         self.dirty |= topic::VIEW;
     }
+}
+
+fn search_wheel(slot: Slot, delta: i32) -> bool {
+    slot == Slot::TopIsland && delta < 0
 }
 
 fn first_tray<'a>(mut spots: impl Iterator<Item = (Place, &'a Act)>) -> Option<Place> {
@@ -1188,6 +1208,17 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn downward_wheel_only_searches_on_the_island() {
+        assert!(search_wheel(Slot::TopIsland, -1));
+        for delta in [0, 1, 120] {
+            assert!(!search_wheel(Slot::TopIsland, delta));
+        }
+        for slot in [Slot::TopBar, Slot::Bar(Island::Pill), Slot::Pop] {
+            assert!(!search_wheel(slot, -120));
+        }
+    }
 
     #[test]
     fn win_b_skips_controls_and_hidden_icons() {

@@ -27,7 +27,7 @@ pub struct At {
 impl App {
     pub fn act(&mut self, a: Act, at: At) {
         let (front, full, down) = self.st.desktop.take_focus(self.st.active);
-        if !matches!(a, Act::ReturnDesktop) && self.st.desktop.reset() {
+        if !matches!(a, Act::ReturnDesktop | Act::ToggleShowDesktop) && self.st.desktop.reset() {
             self.dirty |= topic::VIEW;
         }
         // A menu is gone once something was chosen from it.
@@ -45,6 +45,7 @@ impl App {
             }
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
+            Act::Open(w) if matches!(at.slot, Slot::TopBar | Slot::TopIsland) => self.open_top(w, at.monitor, at.from),
             Act::Open(w) => {
                 let from = matches!(w, What::Windows(_)).then_some(at.from);
                 self.open(w, Some(at.monitor), from)
@@ -53,6 +54,9 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
+                    if matches!(at.slot, Slot::TopBar | Slot::TopIsland) {
+                        return self.open_top(w, at.monitor, at.from);
+                    }
                     // Always pop CareyDesk cards right above the clicked icon position (matches photo UX)
                     let from = (w == What::Home || self.st.cfg.bar.floating_panels && panel_owner(&w).is_some()
                         || matches!(
@@ -589,7 +593,36 @@ impl App {
             Act::ImeSwitchLayout => {
                 crate::careydesk::switch_ime_layout();
             }
-            Act::ReturnDesktop => {
+            Act::LyricsOffset(delta) => {
+                let key = self.st.lyrics_key.clone();
+                if !key.is_empty() {
+                    self.st.lyrics_notice = None;
+                    self.set(|c| {
+                        let offset = c.lyrics.track_offsets.entry(key).or_default();
+                        *offset = offset.saturating_add(delta);
+                    });
+                }
+            }
+            Act::ReloadLyrics => self.load_lyrics(true),
+            Act::ImportQishuiShare | Act::ImportLrc => {
+                let Some(track) = &self.st.track else { return };
+                if self.st.lyrics_loading || self.st.lyrics_key.is_empty() || !self.st.cfg.lyrics.enabled {
+                    return;
+                }
+                if let Some(clipboard::Clip::Text(text)) = clipboard::read(self.link_host()) {
+                    self.st.lyrics_loading = true;
+                    self.st.lyrics_notice = Some("正在导入歌词…".into());
+                    if matches!(a, Act::ImportLrc) {
+                        jobs::import_lrc(&self.link, track.lyrics_query(), text);
+                    } else {
+                        jobs::import_qishui_share(&self.link, text, track.lyrics_query());
+                    }
+                } else {
+                    self.st.lyrics_notice = Some("请先复制分享链接或 LRC 文本".into());
+                }
+                self.dirty |= topic::MEDIA;
+            }
+            Act::ReturnDesktop | Act::ToggleShowDesktop => {
                 self.close(false);
                 self.st.desktop.toggle(front, full);
                 self.after(Tick::Desktop, 150);

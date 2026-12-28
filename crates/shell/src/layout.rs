@@ -50,8 +50,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let order = &st.cfg.bar.order;
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
-    // Hide empty tray and empty categorized icon boxes cleanly.
-    items.retain(|i| (i.kind != Island::Tray && !i.kind.is_desk_group()) || i.w > 0.0);
+    // A deduplicated Status, an empty tray or an empty group consumes no gap.
+    items.retain(|i| (!matches!(i.kind, Island::Tray | Island::Status) && !i.kind.is_desk_group()) || i.w > 0.0);
     // Overflow running apps not in any category box go in Island::Apps.
     let n = crate::careydesk::island_items(st, ctx.monitor, Island::Apps).len();
     let slot_w = st.cfg.bar.icon_size + 12.0;
@@ -83,7 +83,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         placed = grow(&placed, i, s.0, hold, ctx.w, GAP, MARGIN);
     }
     let bottom = st.cfg.bar.edge == Edge::Bottom;
-    let line = if bottom { ctx.h - MARGIN - bar::PILL_H / 2.0 } else { MARGIN + bar::PILL_H / 2.0 };
+    let line = if bottom { ctx.h - MARGIN - bar::PILL_H / 2.0 } else { dock_inset(st, *ctx) + MARGIN + bar::PILL_H / 2.0 };
     let place = |p: Placed<Island>| {
         let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
         let h = match grown {
@@ -97,10 +97,26 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     placed.into_iter().map(place).collect()
 }
 
+fn dock_inset(st: &State, ctx: Ctx) -> f32 {
+    if st.cfg.bar.edge == Edge::Top && crate::views::topbar::enabled(st, ctx.monitor) {
+        crate::views::topbar::HEIGHT
+    } else {
+        0.0
+    }
+}
+
+/// A top control stays fixed as Start or a Quick subpage changes size.
+pub fn below(ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
+    let y = from.bottom().max(crate::views::topbar::HEIGHT) + MARGIN;
+    let w = size.0.min((ctx.w - MARGIN * 2.0).max(1.0));
+    let h = size.1.min((ctx.h - y - MARGIN).max(1.0));
+    rect((from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - MARGIN - w).max(MARGIN)), y, w, h)
+}
+
 /// Keep the whole row clear, even when a notification makes the pill taller.
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let gap = if st.cfg.bar.magnify { 16.0 } else { 10.0 };
-    let inset = MARGIN + bar::pill_height(st) + gap;
+    let inset = dock_inset(st, ctx) + MARGIN + bar::pill_height(st) + gap;
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
     let h = size.1.min((ctx.h - inset - MARGIN).max(1.0));
     let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
@@ -140,6 +156,40 @@ mod tests {
         Gfx::fonts().unwrap()
     }
     #[test]
+    fn top_popovers_stay_below_the_button_and_inside_small_screens() {
+        let (ctx, _) = screen(540.0, 600.0);
+        for x in [0.0, 250.0, 500.0] {
+            let from = rect(x, 4.0, 40.0, 28.0);
+            for size in [(240.0, 200.0), (800.0, 740.0)] {
+                let r = below(ctx, from, size);
+                assert_eq!(r.y, from.bottom() + MARGIN);
+                assert!(r.x >= MARGIN && r.right() <= ctx.w - MARGIN && r.bottom() <= ctx.h - MARGIN);
+                if x == 250.0 {
+                    assert_eq!(r.cx(), from.cx());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn status_and_alerts_return_without_rewriting_the_dock() {
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let sh = shared();
+        let order = st.cfg.bar.order.clone();
+        st.cfg.home.media = true;
+        st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(30));
+        for (enabled, island, dedup, route) in [(true, true, true, true), (true, false, true, true), (true, true, false, false), (false, true, true, true)] {
+            let top = &mut st.cfg.top_bar;
+            (top.enabled, top.island_enabled, top.auto_dedup_bottom_status, top.route_alerts_to_island) = (enabled, island, dedup, route);
+            let row = islands(&st, &sh, &mut ctx, None);
+            assert_eq!(row.iter().any(|i| i.0 == Island::Status), !(enabled && dedup));
+            assert_eq!(st.pill(), if enabled && island && route { crate::state::Pill::Idle } else { crate::state::Pill::Volume });
+            assert_eq!(st.cfg.show_home_media(), !(enabled && island));
+            assert_eq!(st.cfg.bar.order, order);
+        }
+    }
+
+    #[test]
     fn tray_only_takes_space_for_visible_pins() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1920.0, 1080.0);
@@ -171,7 +221,8 @@ mod tests {
         let sh = shared();
         for (w, h) in [(1920.0, 1080.0), (2560.0, 1440.0), (1366.0, 768.0), (1080.0, 1920.0)] {
             for grown in [None, Some((Island::Pill, (456.0, 700.0))), Some((Island::Status, (384.0, 500.0)))] {
-                let (mut ctx, st) = screen(w, h);
+                let (mut ctx, mut st) = screen(w, h);
+                st.cfg.top_bar.auto_dedup_bottom_status = false;
                 let v = islands(&st, &sh, &mut ctx, grown);
                 assert!(v.iter().any(|i| i.0 == Island::Pill));
                 if let Some((i, s)) = grown {
@@ -223,6 +274,7 @@ mod tests {
     fn a_full_bar_gives_up_widgets_before_apps() {
         let sh = shared();
         let mut st = screen(0.0, 0.0).1;
+        st.cfg.top_bar.auto_dedup_bottom_status = false;
         st.cfg.bar.order = Island::ALL.to_vec();
         // Only running, uncategorized apps occupy the Apps island.
         st.tasks.push(smooth_core::tasks::Task { id: "test-app".into(), windows: vec![1], pinned: false });

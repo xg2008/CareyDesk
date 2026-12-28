@@ -14,12 +14,12 @@ using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle("CareyDesk v1.01 Setup")]
+[assembly: AssemblyTitle("CareyDesk v1.01 Fusion Test Setup")]
 [assembly: AssemblyProduct("CareyDesk")]
 [assembly: AssemblyVersion("1.0.1.0")]
 [assembly: AssemblyFileVersion("1.0.1.0")]
 [assembly: AssemblyInformationalVersion("1.01")]
-[assembly: AssemblyCopyright("Based on Smooth by Szymon / fursonek, GPL-3.0")]
+[assembly: AssemblyCopyright("Based on Smooth by Szymon / fursonek, GPL-3.0-only")]
 
 namespace CareyDeskInstaller
 {
@@ -37,7 +37,7 @@ namespace CareyDeskInstaller
     {
         private const string AppName = "CareyDesk";
         private const string AppVersion = "1.01";
-        private const string EditionTag = "原生 Rust 版";
+        private const string EditionTag = "融合测试版";
         private const string Publisher = "CareyDesk contributors";
 
         private TextBox _txtPath;

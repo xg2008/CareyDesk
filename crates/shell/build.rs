@@ -11,7 +11,7 @@ fn main() {
         .set("ProductVersion", "1.01")
         .set("FileVersion", "1.01")
         .set("FileDescription", "CareyDesk - Floating Glass Desktop Shell")
-        .set("LegalCopyright", "CareyDesk (based on Smooth, GPL-3.0)");
+        .set("LegalCopyright", "CareyDesk (based on Smooth, GPL-3.0-only)");
     if let Err(e) = r.compile() {
         panic!("Cannot embed CareyDesk resources: {e}");
     }

@@ -343,14 +343,14 @@ impl App {
         self.show_focus(None);
         let hit = self.screens[n].hit(&self.st, x, y);
         if self.shown.menu.is_some() && !matches!(hit, Some((Slot::Menu, _))) {
-            self.close_menu();
+            self.dismiss_menu();
             // The menu was in the way of whatever is under it: this click only closed it.
             return;
         }
         let Some((slot, place)) = hit else { return };
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
-            if self.is_island(n, slot) && button == Button::Right {
+            if (self.is_island(n, slot) || matches!(slot, Slot::TopBar | Slot::TopIsland)) && button == Button::Right {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
             } else {
                 self.set_field(self.home_field());
@@ -440,6 +440,7 @@ impl App {
                             self.dirty |= topic::SEARCH;
                         }
                         let act = match (&spot.alt, slot) {
+                            (Act::None, Slot::TopBar | Slot::TopIsland) => Act::Open(What::Menu(Menu::Bar)),
                             (Act::None, _) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::Bar)),
                             (Act::TrayMenu(i), _) if !win::held(VK_SHIFT) => {
                                 let Some(icon) = self.st.tray.get(*i) else { return };
@@ -746,7 +747,7 @@ impl App {
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if !menu && matches!(self.panel(), Some(What::Player { fullscreen: true })) => return self.open(What::Player { fullscreen: false }, None, None),
-            VK_ESCAPE if menu => return self.close_menu(),
+            VK_ESCAPE if menu => return self.dismiss_menu(),
             VK_ESCAPE if self.shown.panel.as_ref().is_some_and(|p| p.top && p.what == What::Start) => return self.close(true),
             VK_ESCAPE => {
                 match self.st.field {

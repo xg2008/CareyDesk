@@ -683,7 +683,7 @@ impl Config {
     }
 
     pub fn bottom_status_deduped(&self) -> bool {
-        self.top_bar.enabled && self.top_bar.auto_dedup_bottom_status
+        self.top_bar.enabled && self.top_bar.island_enabled && self.top_bar.auto_dedup_bottom_status
     }
 
     pub fn alerts_in_top_island(&self) -> bool {
@@ -876,7 +876,7 @@ mod tests {
         c.top_bar.auto_dedup_bottom_status = false;
         assert!(!c.show_home_media() && !c.alerts_in_top_island() && !c.bottom_status_deduped());
         c.top_bar = TopBarCfg { island_enabled: false, ..Default::default() };
-        assert!(c.show_home_media() && !c.alerts_in_top_island() && c.bottom_status_deduped());
+        assert!(c.show_home_media() && !c.alerts_in_top_island() && !c.bottom_status_deduped());
         c.top_bar = TopBarCfg { enabled: false, ..Default::default() };
         assert!(c.show_home_media() && !c.alerts_in_top_island() && !c.bottom_status_deduped());
         c.home.media = false;

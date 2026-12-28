@@ -59,7 +59,7 @@ pub fn run(args: &[String]) -> Result<()> {
             };
             return layers(&gfx, staged, icons, &dir, &names, scale);
         }
-        if !has("pl") && matches!(name, "settings-topbar" | "settings-widgets" | "settings-player" | "settings-look") {
+        if !has("pl") && matches!(name, "home" | "bar" | "settings-topbar" | "settings-widgets" | "settings-player" | "settings-look") {
             smooth_core::i18n::set_lang(smooth_core::config::Lang::Zh, false);
         }
         if name == "desktop-widgets" {
@@ -91,7 +91,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
-        "bar" => return Some(vec![]),
+        "bar" => {
+            if st.wallpaper.is_none() {
+                st.cfg.bar.order.retain(|i| *i != Island::Wallpaper);
+            }
+            return Some(vec![]);
+        }
         "topbar" | "island" | "island-media" | "notch" | "player" | "player-vinyl" | "player-full" | "player-cover" => {
             st.code = None;
             st.in_use.camera.push("Camera.exe".into());
@@ -527,6 +532,17 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
         None => (1920.0, 130.0),
         Some(What::TopBar) => (ctx.w, 88.0),
         Some(What::Player { fullscreen: true }) => (ctx.w, ctx.h),
+        Some(x @ What::Settings(Page::Look | Page::TopBar | Page::Player | Page::Widgets)) => {
+            // Include all rows in the exported picture without changing the live viewport.
+            let (width, height) = views::size(st, sh, ctx, x);
+            let mut extra = 0.0;
+            gfx.offscreen(width as u32, height as u32, 1.0, |p| {
+                if let Some((viewport, content)) = view(p, st, ctx, x, p.area()).body {
+                    extra = (content - viewport.h).max(0.0).ceil();
+                }
+            })?;
+            (width + 80.0, height + extra + 80.0)
+        }
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
             (s.0 + 80.0, s.1 + 80.0)

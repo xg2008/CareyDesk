@@ -32,7 +32,11 @@ impl App {
         }
         // A menu is gone once something was chosen from it.
         if at.slot == Slot::Menu {
-            self.close_menu();
+            if matches!(a, Act::Set(_)) {
+                self.dismiss_menu();
+            } else {
+                self.close_menu();
+            }
         }
         match a {
             Act::None | Act::Slide(_) => {}

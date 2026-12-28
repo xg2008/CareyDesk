@@ -705,6 +705,17 @@ impl State {
         self.lyrics.as_ref()?.lines.get(self.lyric_index()?)
     }
 
+    /// Schedule from the last painted line, so a boundary crossed during paint wakes us immediately.
+    pub fn next_lyric_delay(&self, painted: Option<usize>) -> Option<u64> {
+        let track = self.track.as_ref().filter(|t| t.playing)?;
+        let next = self.lyrics.as_ref()?.lines.get(painted.map_or(0, |i| i + 1))?;
+        let at = next.time_ms.saturating_sub(i64::from(self.current_lyrics_offset()));
+        if track.duration > 0.0 && at > (track.duration * 1000.0) as i64 {
+            return None;
+        }
+        Some(at.saturating_sub((track.now() * 1000.0) as i64).clamp(1, 86_400_000) as u64)
+    }
+
     pub fn pill(&self) -> Pill {
         if self.cfg.alerts_in_top_island() {
             // Screenshot drags have their own landing target on the dock.
@@ -779,6 +790,50 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lyric_clock_stops_when_paused_or_out_of_lines() {
+        let mut st = crate::render::demo(true, None, None);
+        let track = st.track.as_mut().unwrap();
+        track.playing = true;
+        track.position = 0.0;
+        track.at = Instant::now();
+        let line = smooth_core::lyrics::LyricLine { time_ms: 30_000, text: "test".into(), translation: None };
+        st.lyrics = Some(smooth_core::lyrics::SyncedLyrics {
+            source: smooth_core::config::LyricsSource::Lrclib, title: String::new(), artist: String::new(), instrumental: false, lines: vec![line],
+        });
+        assert!(matches!(st.next_lyric_delay(None), Some(1..=30_000)));
+        assert_eq!(st.next_lyric_delay(Some(0)), None);
+        st.cfg.lyrics.default_offset_ms = 31_000;
+        assert_eq!(st.next_lyric_delay(None), Some(1));
+        st.track.as_mut().unwrap().playing = false;
+        assert_eq!(st.next_lyric_delay(None), None);
+        st.track.as_mut().unwrap().playing = true;
+        st.lyrics.as_mut().unwrap().lines.clear();
+        assert_eq!(st.next_lyric_delay(None), None);
+    }
+
+    #[test]
+    fn screenshot_drop_target_survives_alert_routing() {
+        let mut st = crate::render::demo(true, None, None);
+        let until = Instant::now() + Duration::from_secs(60);
+        st.timer = Some(Timer { total: 60, ends: until, paused: None, focus: false });
+        st.toast = Some(Toast { note: st.notes[0].clone(), until, to: To::Sender });
+        for enabled in [false, true] {
+            st.cfg.top_bar.island_enabled = enabled;
+            assert_eq!(st.pill(), if enabled { Pill::Idle } else { Pill::Toast });
+        }
+        st.toast = None;
+        assert_eq!(st.pill(), Pill::Idle);
+        st.cfg.top_bar.island_enabled = false;
+        assert_eq!(st.pill(), Pill::Code);
+        st.code = None;
+        assert_eq!(st.pill(), Pill::Timer);
+        st.cfg.top_bar.island_enabled = true;
+        assert_eq!(st.pill(), Pill::Idle);
+        st.shot = Some(Shot { id: 1, until, away: false });
+        assert_eq!(st.pill(), Pill::Shot);
+    }
+
     #[test]
     fn lyrics_follow_the_song_not_the_transport() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });

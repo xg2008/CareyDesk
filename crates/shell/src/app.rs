@@ -519,10 +519,11 @@ impl App {
         let island =
             self.st.cfg.top_bar.island_lyrics && self.screens.iter().any(|s| s.surface(Slot::TopIsland).is_some()) && crate::views::topbar::content(&self.st) == crate::views::topbar::Content::Media;
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
-        if self.visible && playing && self.st.lyrics.is_some() && (player || island || self.widgets.has(smooth_core::config::DesktopWidgetKind::Music)) {
-            self.after(Tick::Lyrics, 175);
-        } else {
-            self.cancel(Tick::Lyrics);
+        self.cancel(Tick::Lyrics);
+        if self.visible && (player || island || self.widgets.has(smooth_core::config::DesktopWidgetKind::Music)) {
+            if let Some(ms) = self.st.next_lyric_delay(self.lyric_index) {
+                self.after(Tick::Lyrics, ms);
+            }
         }
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
@@ -575,8 +576,8 @@ impl App {
             Tick::Lyrics => {
                 if self.st.lyric_index() != self.lyric_index {
                     self.dirty |= topic::LYRICS;
-                } else {
-                    self.after(Tick::Lyrics, 175);
+                } else if let Some(ms) = self.st.next_lyric_delay(self.lyric_index) {
+                    self.after(Tick::Lyrics, ms);
                 }
             }
             Tick::Second => {
@@ -749,6 +750,9 @@ impl App {
                     self.close(false);
                 } else if !on {
                     self.close_menu();
+                    if self.shown.panel.is_none() {
+                        self.before = 0;
+                    }
                 }
             }
             Ev::Shell(code, h) => self.shell(code, h),
@@ -1258,12 +1262,13 @@ impl App {
     fn monitors(&self) -> Vec<util::Monitor> {
         let all = util::monitors();
         match self.run.screens {
-            0 if self.st.cfg.bar.all_screens || self.st.cfg.top_bar.enabled && self.st.cfg.top_bar.all_screens => all,
+            0 if needs_all_screens(&self.st.cfg) => all,
             0 => all.into_iter().take(1).collect(),
             bits => all.into_iter().enumerate().filter(|(n, _)| bits >> n & 1 == 1).map(|m| m.1).collect(),
         }
     }
     fn build(&mut self) -> Result<()> {
+        self.widgets = Default::default();
         self.screens.clear();
         for m in self.monitors() {
             self.screens.push(Overlay::new(&self.gfx, &self.st, &m)?);
@@ -1786,6 +1791,16 @@ impl App {
             self.dirty |= topic::VIEW;
         }
     }
+    pub fn dismiss_menu(&mut self) {
+        self.close_menu();
+        if self.shown.panel.is_none() {
+            let before = std::mem::take(&mut self.before);
+            let front = wins::foreground();
+            if before != 0 && self.screens.iter().any(|s| s.input == front) && wins::exists(before) {
+                wins::activate(before);
+            }
+        }
+    }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
         self.clear_tray_menu();
         self.shown.tip = None;
@@ -1795,8 +1810,11 @@ impl App {
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
-                if wins::foreground() != h {
-                    self.before = wins::foreground();
+                let front = wins::foreground();
+                if front != h {
+                    if !self.screens.iter().any(|s| s.input == front) {
+                        self.before = front;
+                    }
                     win::focus(h);
                 }
             }
@@ -2112,6 +2130,7 @@ impl App {
         }
         if was.general.size != now.general.size
             || was.bar.edge != now.bar.edge
+            || needs_all_screens(&was) != needs_all_screens(&now)
             || was.bar.all_screens != now.bar.all_screens
             || (was.top_bar.enabled && was.top_bar.all_screens) != (now.top_bar.enabled && now.top_bar.all_screens)
         {
@@ -2214,6 +2233,7 @@ impl App {
         audio::stop_listening();
         keys::stop();
         tray::stop();
+        self.widgets = Default::default();
         self.screens.clear();
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));
@@ -2229,6 +2249,10 @@ impl App {
     pub fn before(&self) -> isize {
         self.before
     }
+}
+
+fn needs_all_screens(cfg: &Config) -> bool {
+    cfg.bar.all_screens || cfg.top_bar.enabled && cfg.top_bar.all_screens || cfg.widgets.items.iter().any(|w| w.enabled)
 }
 
 /// Start the interface and stay in it until the end.

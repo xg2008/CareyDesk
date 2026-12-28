@@ -45,8 +45,15 @@ struct Tile {
     spots: Vec<Spot>,
     layer: Layer,
     glass: Glass,
-    _target: DesktopWindowTarget,
+    target: DesktopWindowTarget,
     window: Window,
+}
+
+impl Drop for Tile {
+    fn drop(&mut self) {
+        // Disconnect composition on the UI thread while the target HWND still exists.
+        let _ = self.target.Close();
+    }
 }
 
 impl Tile {
@@ -69,7 +76,7 @@ impl Tile {
         let layer = gfx.layer()?;
         glass.content.Children()?.InsertAtTop(&layer.visual)?;
         glass.show()?;
-        Ok(Self { kind: item.kind, size: item.size, scale: k, ctx, bounds, spots: vec![], layer, glass, _target: target, window })
+        Ok(Self { kind: item.kind, size: item.size, scale: k, ctx, bounds, spots: vec![], layer, glass, target, window })
     }
     fn style(&self, gfx: &Rc<Gfx>, st: &State, screen: &Overlay, wall: Option<&Rc<Bitmap>>) -> Result<()> {
         // Wallpaper brushes on the full overlay have monitor-sized coordinates.
@@ -233,6 +240,11 @@ impl App {
             }
             _ => return false,
         };
+        // Non-activating widgets don't generate focus loss for an open menu.
+        if self.shown.menu.is_some() && matches!(e, Ev::Press(_, Button::Left, ..)) && self.widgets.tiles.iter().any(|t| t.window.0 == h) {
+            self.dismiss_menu();
+            return true;
+        }
         let Some(t) = self.widgets.tiles.iter_mut().find(|t| t.window.0 == h) else {
             return false;
         };
@@ -243,7 +255,7 @@ impl App {
         let (px, py) = screen.point(t.bounds.x as i32 + x - screen.m.x, t.bounds.y as i32 + y - screen.m.y);
         let at = At { monitor: t.ctx.monitor, slot: Slot::Sheet, from: rect(px, py, 0.0, 0.0), x: px, y: py };
         match *e {
-            Ev::Release(_, Button::Right, ..) => self.open_menu(What::Menu(Menu::DesktopWidget(kind)), at.monitor, px, py),
+            Ev::Release(_, Button::Right, ..) if self.widgets.press.is_none() => self.open_menu(What::Menu(Menu::DesktopWidget(kind)), at.monitor, px, py),
             Ev::Press(_, Button::Left, ..) => {
                 self.widgets.press = Some(Press { window: h, grab: (x, y), spot: t.hit(x, y), moved: false });
                 let _ = t.glass.press(true, self.motion.feedback());
@@ -272,7 +284,14 @@ impl App {
                 if p.moved {
                     let (x, y) = util::cursor();
                     let dst = self.screens.iter().find(|s| s.m.id == util::monitor_at(x, y)).unwrap_or(screen);
-                    let proposed = DesktopWidgetPlacement { kind, size: t.size, x: (x - p.grab.0) as f32, y: (y - p.grab.1) as f32, ..Default::default() };
+                    let ratio = dst.scale / t.scale;
+                    let proposed = DesktopWidgetPlacement {
+                        kind,
+                        size: t.size,
+                        x: x as f32 - p.grab.0 as f32 * ratio,
+                        y: y as f32 - p.grab.1 as f32 * ratio,
+                        ..Default::default()
+                    };
                     let r = snapped(&proposed, work(dst), dst.scale);
                     self.widgets.restyle();
                     self.dirty = topic::ALL;
@@ -330,9 +349,27 @@ mod tests {
                 if matches!(kind, Widget::Music | Widget::Todo) {
                     assert_eq!(tile.spots.len(), 3);
                 }
+                let h = hwnd(tile.window.0);
+                let target = tile.target.clone();
+                drop(tile);
+                assert!(!unsafe { IsWindow(Some(h)) }.as_bool());
+                assert!(target.Root().is_err());
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn dropped_tiles_stay_in_the_destination_work_area() {
+        for (area, scale) in [(rect(-1920.0, -120.0, 1920.0, 1032.0), 1.25), (rect(0.0, 48.0, 2560.0, 1392.0), 1.75)] {
+            for &kind in Widget::ALL {
+                for (x, y) in [(-9000.0, -9000.0), (9000.0, 9000.0), (f32::NAN, f32::INFINITY)] {
+                    let item = DesktopWidgetPlacement { kind, size: WidgetSize::Large, x, y, ..Default::default() };
+                    let r = snapped(&item, area, scale);
+                    assert!(r.x >= area.x && r.y >= area.y && r.right() <= area.right() && r.bottom() <= area.bottom());
+                }
+            }
+        }
     }
 
     #[test]

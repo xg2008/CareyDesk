@@ -1,8 +1,14 @@
-# CareyDesk v1.01
+# CareyDesk 融合测试版（程序版本 v1.01）
 
 **特别感谢 [Smooth](https://github.com/fursonek/smooth) 作者 Szymon（[fursonek](https://github.com/fursonek)）和所有贡献者。** CareyDesk 基于 Smooth 的 Rust 桌面外壳开发，沿用 [GNU GPL v3.0](LICENSE)（GPL-3.0-only）。这是独立维护的衍生版本。
 
-CareyDesk 是 Windows 11 x64 的悬浮毛玻璃桌面栏和应用启动器。[下载安装包](https://github.com/xg2008/CareyDesk/releases/tag/v1.01) · [本版完整源码](https://github.com/xg2008/CareyDesk/tree/v1.01)
+CareyDesk 是 Windows 11 x64 的悬浮毛玻璃桌面栏和应用启动器。本地测试包来自 `feat/v2-fusion`，沿用 v1.01 的版本号和安装路径。公开的 v1.01 标签对应旧版。请用随本次构建提供的源码包和 SHA-256 核对文件。
+
+## 2026-12-28 融合版改动
+
+- 默认开启顶栏与灵动岛。音乐和动态提示移到顶部，底栏保留截图拖放。关闭顶栏或灵动岛后，底栏状态和提示恢复，主面板按原有偏好显示音乐。
+- 在“播放器与歌词”中可调整歌词源顺序和时间偏移，导入汽水音乐分享链接或粘贴 LRC。播放器支持黑胶、封面和全屏双语歌词。在线匹配会向歌词服务发送曲名、艺人等信息，可关闭“启用同步歌词”。
+- 在“桌面小组件”中可启用时钟、天气、性能环、音乐、日历、待办和倒计时。右键可调整尺寸或锁定位置。外观设置新增玻璃预设。
 
 ## 相对 Smooth 的改动
 
@@ -19,7 +25,7 @@ CareyDesk 贡献者于 2026-12-27 基于 [Smooth 54532c4](https://github.com/fur
 
 ## 安装与退出
 
-下载 `CareyDesk_v1.01_Setup.exe`，与发布页的 SHA-256 核对后运行。默认按当前用户安装。升级时保留已有配置。退出 CareyDesk 会恢复系统任务栏。若程序意外中断，可在开始菜单选择“恢复 Windows 原生任务栏”。
+核对本次构建的 SHA-256 后再运行 `CareyDesk_v1.01_Setup.exe`。默认按当前用户安装，会替换同路径下的旧程序并保留已有配置。退出 CareyDesk 会恢复系统任务栏。若程序意外中断，可在开始菜单选择“恢复 Windows 原生任务栏”。
 
 问候语优先使用设置里的称呼。应用会在本机读取窗口、近期文件和项目目录等信息。工作台与媒体入口依赖另行运行的本机 CareyDock，文件夹登记接口仅监听本机回环端口 47890。CareyClash 和 CareyDock 均不随安装包分发。剪贴板历史可在隐私设置中关闭。
 
@@ -42,10 +48,10 @@ $env:WINDRES = (Get-Command windres.exe).Source
 $env:AR = (Get-Command ar.exe).Source
 ```
 
-Cargo 内部包版本为 `1.0.1`，公开版本为 `1.01`。安装器脚本校验程序资源版本和安装界面版本。安装包包含本说明及 [GPL 全文](LICENSE)。
+Cargo 内部包版本为 `1.0.1`，显示版本为 `1.01`。安装器脚本校验程序资源版本和安装界面版本。安装包包含本说明及 [GPL 全文](LICENSE)。对外分发时请随包提供同一提交的完整对应源码和构建脚本。
 
 ## Credits and licence
 
-CareyDesk is a modified version of [Smooth](https://github.com/fursonek/smooth) by Szymon (fursonek) and contributors. Changes by CareyDesk contributors, 2026-12-27. The program is distributed under GNU GPL version 3 only, without warranty. The [corresponding source for v1.01](https://github.com/xg2008/CareyDesk/tree/v1.01) includes the build scripts and installer source.
+CareyDesk is a modified version of [Smooth](https://github.com/fursonek/smooth) by Szymon (fursonek) and contributors. Changes by CareyDesk contributors through 2026-12-28. The program is distributed under GNU GPL version 3 only, without warranty. The accompanying source archive for this local fusion build includes the build scripts and installer source.
 
 The original dual MIT or Apache-2.0 licences for [motion](crates/motion), [shapes](crates/shapes) and [compose](crates/compose) are preserved in their respective directories. Weather data by [Open-Meteo](https://open-meteo.com) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Windows is a Microsoft trademark. This project is independent of Microsoft.

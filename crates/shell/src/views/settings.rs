@@ -227,7 +227,7 @@ fn rows(l: &mut List, p: Page) {
             option!("搜索按钮", show_search);
             option!("点击最右角显示桌面", show_desktop_corner);
             l.section("顶栏与底栏联动");
-            option!("开启顶栏时隐藏底栏重复状态", auto_dedup_bottom_status);
+            option!("开启灵动岛时隐藏底栏重复状态", auto_dedup_bottom_status);
             option!("将动态提醒送到顶部灵动岛", route_alerts_to_island);
         }
         Page::Player => {

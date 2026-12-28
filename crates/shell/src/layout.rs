@@ -182,7 +182,7 @@ mod tests {
             let top = &mut st.cfg.top_bar;
             (top.enabled, top.island_enabled, top.auto_dedup_bottom_status, top.route_alerts_to_island) = (enabled, island, dedup, route);
             let row = islands(&st, &sh, &mut ctx, None);
-            assert_eq!(row.iter().any(|i| i.0 == Island::Status), !(enabled && dedup));
+            assert_eq!(row.iter().any(|i| i.0 == Island::Status), !(enabled && island && dedup));
             assert_eq!(st.pill(), if enabled && island && route { crate::state::Pill::Idle } else { crate::state::Pill::Volume });
             assert_eq!(st.cfg.show_home_media(), !(enabled && island));
             assert_eq!(st.cfg.bar.order, order);

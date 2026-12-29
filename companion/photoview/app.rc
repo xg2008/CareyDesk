@@ -1,0 +1,24 @@
+1 ICON "app.ico"
+1 24 "app.manifest"
+
+1 VERSIONINFO
+FILEVERSION 0,9,0,0
+PRODUCTVERSION 0,9,0,0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "CareyDesk"
+            VALUE "FileDescription", "CareyPhoto"
+            VALUE "FileVersion", "0.9.0.0"
+            VALUE "OriginalFilename", "CareyPhoto.exe"
+            VALUE "ProductName", "CareyPhoto"
+            VALUE "ProductVersion", "0.9.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

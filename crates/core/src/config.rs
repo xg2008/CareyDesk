@@ -344,6 +344,7 @@ impl Island {
 pub struct Config {
     pub general: General,
     pub look: Look,
+    pub tools: Tools,
     pub bar: Bar,
     #[serde(default)]
     pub top_bar: TopBarCfg,
@@ -358,6 +359,18 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tools {
+    pub photo_viewer_default: bool,
+}
+
+impl Default for Tools {
+    fn default() -> Self {
+        Self { photo_viewer_default: true }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -712,6 +725,7 @@ impl Config {
         let mut c = Config {
             general: section(&t, "general"),
             look: section(&t, "look"),
+            tools: section(&t, "tools"),
             bar: section(&t, "bar"),
             top_bar: section(&t, "top_bar"),
             lyrics: section(&t, "lyrics"),
@@ -818,6 +832,14 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn photo_viewer_preference_survives_a_settings_save() {
+        assert!(Config::parse("").tools.photo_viewer_default);
+        let cfg = Config::parse("[tools]\nphoto_viewer_default = false");
+        assert!(!cfg.tools.photo_viewer_default);
+        assert!(!Config::parse(&toml::to_string_pretty(&cfg).unwrap()).tools.photo_viewer_default);
+    }
+
     #[test]
     fn desktop_origin_and_top_bar_routing_survive_a_restart() {
         for (dedup, route) in [(false,true),(true,false),(false,false)] {

@@ -1,0 +1,81 @@
+//! Read-only access to the desktop's roaming settings. No system file associations.
+use std::path::{Path, PathBuf};
+
+pub const PV_EXTS: [&str; 11] = ["jpg", "jpeg", "jfif", "png", "bmp", "gif", "tif", "tiff", "webp", "heic", "avif"];
+
+fn config() -> Option<toml::Table> {
+    let root = std::env::var_os("APPDATA").filter(|s| !s.is_empty())?;
+    let file = PathBuf::from(root).join("CareyDesk").join("config.toml");
+    std::fs::read_to_string(file).ok()?.parse().ok()
+}
+
+fn viewer_enabled(config: Option<&toml::Table>) -> bool {
+    config
+        .and_then(|table| table.get("tools"))
+        .and_then(|tools| tools.get("photo_viewer_default"))
+        .and_then(toml::Value::as_bool)
+        .unwrap_or(true)
+}
+
+pub fn is_image(path: &Path) -> bool {
+    path.extension().and_then(|ext| ext.to_str())
+        .is_some_and(|ext| PV_EXTS.iter().any(|known| known.eq_ignore_ascii_case(ext)))
+}
+
+fn viewer_for(exe: &Path, config: Option<&toml::Table>) -> Option<PathBuf> {
+    let viewer = exe.with_file_name("CareyPhoto.exe");
+    (viewer_enabled(config) && viewer.is_file()).then_some(viewer)
+}
+
+pub fn open_photo(path: &Path) -> bool {
+    if !is_image(path) { return false; }
+    // Re-read on activation so an open Files window follows a settings change.
+    std::env::current_exe().ok()
+        .and_then(|exe| viewer_for(&exe, config().as_ref()))
+        .is_some_and(|viewer| std::process::Command::new(viewer).arg(path).spawn().is_ok())
+}
+
+pub(crate) fn light_theme() -> Option<bool> {
+    let config = config()?;
+    match config.get("look")?.get("theme")?.as_str()? {
+        "dark" => Some(false),
+        "light" => Some(true),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_extensions_are_case_insensitive_and_exact() {
+        for ext in PV_EXTS {
+            assert!(is_image(Path::new(&format!("中文 照片.{}", ext.to_uppercase()))));
+        }
+        for file in ["x.jpg.exe", "jpg", "note.txt", "a.zip"] {
+            assert!(!is_image(Path::new(file)));
+        }
+    }
+
+    #[test]
+    fn viewer_requires_a_sibling_and_honors_only_the_tools_switch() {
+        let root = std::env::temp_dir().join(format!("carey-photo-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let files = root.join("CareyFiles.exe");
+        let photo = root.join("CareyPhoto.exe");
+        assert_eq!(viewer_for(&files, None), None);
+        std::fs::write(&photo, []).unwrap();
+        assert_eq!(viewer_for(&files, None), Some(photo.clone()));
+        for (text, enabled) in [
+            ("[tools]", true),
+            ("[look]\nphoto_viewer_default = false", true),
+            ("[tools]\nphoto_viewer_default = true", true),
+            ("[tools]\nphoto_viewer_default = false", false),
+        ] {
+            assert_eq!(viewer_for(&files, Some(&text.parse().unwrap())).is_some(), enabled);
+        }
+        std::fs::remove_file(photo).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
+}

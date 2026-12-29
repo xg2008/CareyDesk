@@ -168,3 +168,21 @@ fn drive_roundtrip_wrong_password_cannot_overwrite_local_or_remote() {
     fs::remove_file(remote).unwrap();
     fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn old_snapshot_upgrades_icons_and_keeps_local_material() {
+    use smooth_core::config::{IconStyle, MaterialMode, MaterialTheme};
+    let mut cfg = Config::default();
+    cfg.bar.material_mode = MaterialMode::Manual(MaterialTheme::PorcelainWhite);
+    cfg.bar.prefer_frost = true;
+    let mut old: serde_json::Value = serde_json::from_slice(&snapshot::export(&cfg).unwrap()).unwrap();
+    let bar = old["bar"].as_object_mut().unwrap();
+    for key in ["material_mode", "prefer_frost", "icon_style"] {
+        bar.remove(key);
+    }
+    old["bar"]["jelly_icons"] = false.into();
+    let restored = snapshot::merge(&cfg, &serde_json::to_vec(&old).unwrap()).unwrap();
+    assert_eq!(restored.bar.icon_style, IconStyle::Classic);
+    assert_eq!(restored.bar.material_mode, cfg.bar.material_mode);
+    assert!(restored.bar.prefer_frost);
+}

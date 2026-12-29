@@ -307,7 +307,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 let s = ui.spot(r, &name, 14.0, Act::App(t.id.clone()));
                 s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
                 let icon = rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0);
-                if st.cfg.bar.jelly_icons {
+                if st.cfg.bar.icon_style == smooth_core::config::IconStyle::Jelly3D {
                     let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
                     crate::jelly::Tile::app(ui, key, &name, icon.w, st.badge(&t.id)).draw(ui.p, icon.inset(-5., -5.), false);
                 } else {

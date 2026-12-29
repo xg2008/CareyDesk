@@ -73,6 +73,7 @@ pub enum Quick {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
+    Material,
     Layout,
     Bind(usize),
     Plans,

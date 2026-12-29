@@ -387,7 +387,8 @@ fn rows(l: &mut List, p: Page) {
             }
             accent(l);
             l.section("任务栏");
-            l.toggle("任务栏 3D 果冻图标", "根据应用图标的主色调整玻璃底色", cfg.bar.jelly_icons, |c| c.bar.jelly_icons ^= true);
+            l.pick("任务栏图标", "", picks!(cfg.bar.icon_style, bar.icon_style; "3D 触感微雕塑" => IconStyle::Tactile3D, "3D 果冻" => IconStyle::Jelly3D, "原版" => IconStyle::Classic));
+            l.toggle("深色时使用半透明冰晶", "材质跟随系统时生效", cfg.bar.prefer_frost, |c| c.bar.prefer_frost ^= true);
             l.toggle("中间应用按分类竖杠分隔", "沿用 App 抽屉分类，固定应用排在运行应用之前", cfg.bar.group_apps, |c| c.bar.group_apps ^= true);
             l.toggle("顶部菜单栏", "默认关闭，更多选项见「顶栏与灵动岛」", cfg.top_bar.enabled, |c| c.top_bar.enabled ^= true);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");

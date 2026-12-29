@@ -401,8 +401,8 @@ impl App {
     fn feel(&mut self, n: usize, slot: Slot, place: Place, at: Option<(f32, f32)>) {
         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
             s.page.press(cx, place, at.map(|(x, y)| (x - s.rect.x, y - s.rect.y)))?;
-            match s.page.spot(place).and_then(|p| p.pic.as_ref()) {
-                Some(key) => s.page.poke(cx, key, if at.is_some() { Poke::Down } else { Poke::Up }),
+            match s.page.spot(place).and_then(|p| p.pic.clone()) {
+                Some(key) => s.page.poke(cx, &key, if at.is_some() { Poke::Down } else { Poke::Up }),
                 None => Ok(()),
             }
         });

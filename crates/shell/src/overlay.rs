@@ -852,6 +852,9 @@ impl Overlay {
         for s in
             self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.top_bar, &mut self.top_island, &mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten())
         {
+            if !self.kept_off && self.side.shows(Island::Apps) && matches!(s.what, What::Island(Island::Apps)) {
+                soon(s.page.animate(now));
+            }
             soon(s.tick(now));
         }
         self.leaving.retain_mut(|(s, c)| {

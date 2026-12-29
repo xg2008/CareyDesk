@@ -28,7 +28,9 @@ const SECTIONS: &[(&str, &[&str])] = &[
         "bar",
         &[
             "drawer_columns",
-            "jelly_icons",
+            "icon_style",
+            "material_mode",
+            "prefer_frost",
             "group_apps",
             "drawer_groups",
             "drawer_names",
@@ -59,6 +61,18 @@ const SECTIONS: &[(&str, &[&str])] = &[
 fn copy(from: &Value, to: &mut Value) -> Result<(), Failure> {
     for &(section, keys) in SECTIONS {
         for &key in keys {
+            // Older snapshots predate material preferences. Preserve the local
+            // preference and let Bar's legacy bool decoder upgrade the icon style.
+            if section == "bar" && from[section].get(key).is_none() {
+                match key {
+                    "material_mode" | "prefer_frost" => continue,
+                    "icon_style" => {
+                        to[section][key] = from[section].get("jelly_icons").ok_or(INVALID)?.clone();
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
             to[section][key] = from[section].get(key).ok_or(INVALID)?.clone();
         }
     }

@@ -1,10 +1,12 @@
 //! The bar: the islands and the pill at rest.
 use crate::jelly::{micro, Tile, Tool};
 use crate::state::*;
+use crate::tactile3d::{self, AppIcon, Content, Sculpture};
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
+use smooth_core::config::IconStyle;
 use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, span, Date};
 use smooth_core::feeds::Sky;
@@ -66,6 +68,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx, c, h) = (ui.st, ui.ctx, ui.c, ui.p.area().h);
     let sh = ui.p.shared();
     if i == Island::Apps {
+        ui.c = tactile3d::palette(st.material());
         dock(st, sh, ctx, Some(ui));
         return;
     }
@@ -239,18 +242,14 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
     for &i in &pins[..visible] {
         f.add(32.0, |ui, r| {
-            if st.cfg.bar.jelly_icons {
-                micro(ui.p, ui.c, r.center(27., 27.));
-            }
+            button_finish(ui, r.center(27., 27.));
             super::quick::tray_icon(ui, i, r.center(32.0, 32.0));
         });
     }
     if visible < pins.len() {
         f.add(36.0, |ui, r| {
             let q = r.center(36.0, 32.0);
-            if st.cfg.bar.jelly_icons {
-                micro(ui.p, ui.c, r.center(30., 26.));
-            }
+            button_finish(ui, r.center(30., 26.));
             ui.center(&format!("+{}", pins.len() - visible), q, 12.0, 600, ui.c.dim);
             ui.spot(q, tr("In the background"), 11.0, Act::Open(What::Quick(Quick::Main)));
         });
@@ -317,12 +316,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
                 let from = f.x;
                 let pad = if compact { 4.0 } else { 8.0 };
-                if st.cfg.bar.jelly_icons && f.h == PILL_H && label != "工具与剪贴板" {
+                if f.h == PILL_H && (st.cfg.bar.icon_style == IconStyle::Tactile3D || (st.cfg.bar.icon_style == IconStyle::Jelly3D && label != "工具与剪贴板")) {
                     if let Some(ui) = &mut f.ui {
                         let mut measure = Flow { ui: None, sh: f.sh, c, x: 0., h: f.h };
                         draw(&mut measure);
                         let w = measure.x + pad * 2.;
-                        micro(ui.p, c, rect(from, 0., w, f.h).center(w - 3., 26.));
+                        button_finish(ui, rect(from, 0., w, f.h).center(w - 3., 26.));
                     }
                 }
                 f.gap(pad);
@@ -564,7 +563,7 @@ fn grouped(st: &State, monitor: isize) -> Vec<(smooth_core::tasks::Task, usize)>
 }
 
 pub fn icon_width(st: &State) -> f32 {
-    st.cfg.bar.icon_size + if st.cfg.bar.jelly_icons { 8. } else { 0. }
+    st.cfg.bar.icon_size + if st.cfg.bar.icon_style != IconStyle::Classic { 8. } else { 0. }
 }
 
 /// The same logical pixels on both sides of a media state change.
@@ -583,6 +582,30 @@ impl PlayerSlot {
         Self { area, lyrics, controls }
     }
 }
+fn button_finish(ui: &Ui, r: Rect) {
+    match ui.st.cfg.bar.icon_style {
+        IconStyle::Tactile3D => tactile3d::draw_tactile_pill(ui.p, r, ui.st.material()),
+        IconStyle::Jelly3D => micro(ui.p, ui.c, r),
+        IconStyle::Classic => {}
+    }
+}
+
+const MEDIA_KEY: &str = "dock:caption";
+fn caption(ui: &mut Ui, r: Rect, text: &str, size: f32, fade: f32, playing: bool) {
+    let st = ui.st;
+    let timer = st.timer.as_ref().filter(|t| t.paused.is_none());
+    let (kind, text, active) = if st.sync.busy {
+        (Sculpture::InfinityTrackBeads, "正在同步".to_string(), true)
+    } else if let Some(t) = timer {
+        (Sculpture::NewtonsCradle, countdown(t.left().as_secs_f32().ceil() as i64), true)
+    } else if let Some(percent) = st.video_progress.filter(|_| !playing) {
+        (Sculpture::InfinityTrackBeads, format!("加载中 {percent}%"), true)
+    } else {
+        (Sculpture::LavenderTrefoilKnot, text.to_string(), playing)
+    };
+    let content = Content::Caption { kind, text, size, fade, playing: active };
+    ui.out.sprites.push(Sprite { key: MEDIA_KEY.into(), r, draw: Drawn::Tactile(tactile3d::Tile(st.material(), content)), magnify: false });
+}
 fn music_mark(ui: &Ui, r: Rect, playing: bool) {
     let a = r.center(29., 29.);
     micro(ui.p, ui.c, a);
@@ -597,6 +620,7 @@ fn music_mark(ui: &Ui, r: Rect, playing: bool) {
 fn player(ui: &mut Ui, r: Rect) {
     use smooth_platform::media::Cmd;
     let (st, c) = (ui.st, ui.c);
+    let tactile = st.cfg.bar.icon_style == IconStyle::Tactile3D;
     let mut slot = PlayerSlot::new(r);
     ui.p.clip(slot.area);
     let label = greeting(st);
@@ -622,29 +646,32 @@ fn player(ui: &mut Ui, r: Rect) {
         let line = st.current_lyric_line().map(|l| l.text.as_str()).filter(|s| !s.is_empty()).unwrap_or(&t.title);
         button.act = Act::Toggle(What::Player { fullscreen: false });
         button.tip = Some(line.to_owned());
-        let line = line.lines().next().unwrap_or("");
-        if st.cfg.bar.jelly_icons && slot.lyrics.w > 75. {
-            music_mark(ui, slot.lyrics.cut_left(34.), true);
-        }
-        let text = if ui.p.measure(line, 12.5, 500) > slot.lyrics.w {
-            let chars: Vec<_> = line.char_indices().map(|(i, _)| i).collect();
-            let n = chars.partition_point(|i| ui.p.measure(&line[..*i], 12.5, 500) + ui.p.measure("…", 12.5, 500) <= slot.lyrics.w);
-            format!("{}…", &line[..chars[n.saturating_sub(1)]])
+        if tactile {
+            button.pic = Some(MEDIA_KEY.into());
+            caption(ui, slot.lyrics, line.lines().next().unwrap_or(""), 12.5, 1., t.playing);
         } else {
-            line.into()
-        };
-        ui.p.clip(slot.lyrics);
-        ui.center(&text, slot.lyrics, 12.5, 500, c.text);
-        ui.p.unclip();
+            let line = line.lines().next().unwrap_or("");
+            if st.cfg.bar.icon_style == IconStyle::Jelly3D && slot.lyrics.w > 75. {
+                music_mark(ui, slot.lyrics.cut_left(34.), true);
+            }
+            let text = if ui.p.measure(line, 12.5, 500) > slot.lyrics.w {
+                let chars: Vec<_> = line.char_indices().map(|(i, _)| i).collect();
+                let n = chars.partition_point(|i| ui.p.measure(&line[..*i], 12.5, 500) + ui.p.measure("…", 12.5, 500) <= slot.lyrics.w);
+                format!("{}…", &line[..chars[n.saturating_sub(1)]])
+            } else {
+                line.into()
+            };
+            ui.p.clip(slot.lyrics);
+            ui.center(&text, slot.lyrics, 12.5, 500, c.text);
+            ui.p.unclip();
+        }
         for (a, (icon, title, command)) in slot.controls.into_iter().zip([
             (g::PREV, "上一首", Cmd::Prev),
             (if t.playing { g::PAUSE } else { g::PLAY }, if t.playing { "暂停" } else { "播放" }, Cmd::Toggle),
             (g::SPEED, "切换倍速", Cmd::Speed),
             (g::NEXT, "下一首", Cmd::Next),
         ]) {
-            if st.cfg.bar.jelly_icons {
-                micro(ui.p, c, a.center(a.w - 2., a.w.min(26.)));
-            }
+            button_finish(ui, a.center(a.w - 2., a.w.min(26.)));
             if command == Cmd::Speed && a.w >= 24. {
                 ui.center(&format!("{}×", t.rate), a, 9.5, 600, c.text);
             } else {
@@ -653,15 +680,24 @@ fn player(ui: &mut Ui, r: Rect) {
             let s = ui.spot(a, title, 6.0, Act::Media(command));
             s.alt = Act::Open(What::Menu(Menu::Music));
             s.tip = Some(title.into());
+            if tactile {
+                s.pic = Some(MEDIA_KEY.into());
+            }
         }
     } else {
         let fade = st.greeting_since.map_or(1., |t| (t.elapsed().as_secs_f32() / 0.18).min(1.));
-        let mut line = r;
-        if st.cfg.bar.jelly_icons && r.w > 120. {
-            line = r.center((ui.p.measure(&label, 14., 600) + 38.).min(r.w), r.h);
-            music_mark(ui, line.cut_left(36.), false);
+        if tactile {
+            button.pic = Some(MEDIA_KEY.into());
+            let w = if st.sync.busy || st.timer.is_some() || st.video_progress.is_some() { r.w.min(140.) } else { (ui.p.measure(&label, 14., 600) + 42.).min(r.w - 4.) };
+            caption(ui, r.center(w, 38.), &label, 14., fade, false);
+        } else {
+            let mut line = r;
+            if st.cfg.bar.icon_style == IconStyle::Jelly3D && r.w > 120. {
+                line = r.center((ui.p.measure(&label, 14., 600) + 38.).min(r.w), r.h);
+                music_mark(ui, line.cut_left(36.), false);
+            }
+            ui.center(&label, line, 14.0, 600, c.text.alpha(fade));
         }
-        ui.center(&label, line, 14.0, 600, c.text.alpha(fade));
     }
     ui.p.unclip();
 }
@@ -679,7 +715,7 @@ fn split(f: &mut Flow, major: bool) {
 
 /// One flow and one glass surface. Measurement and painting use identical slots.
 fn dock(st: &State, sh: &Shared, ctx: Ctx, ui: Option<&mut Ui>) -> f32 {
-    let mut f = Flow { ui, sh, c: st.pal, x: 10.0, h: PILL_H };
+    let mut f = Flow { ui, sh, c: tactile3d::palette(st.material()), x: 10.0, h: PILL_H };
     let status = size(st, sh, ctx, Island::Status).0;
     let tray_w = if ctx.w >= 1100.0 { size(st, sh, ctx, Island::Tray).0 } else { 0.0 };
     let compact = ctx.w < 900.0;
@@ -700,7 +736,26 @@ fn dock(st: &State, sh: &Shared, ctx: Ctx, ui: Option<&mut Ui>) -> f32 {
             let s = ui.spot(a, label, 9.0, act);
             s.alt = Act::Open(What::Menu(menu));
             s.tip = Some(if label == "回收站" { format!("回收站 · {} 项 · {}", st.bin.count, bytes(st.bin.bytes)) } else { label.into() });
-            if st.cfg.bar.jelly_icons {
+            if st.cfg.bar.icon_style == IconStyle::Tactile3D {
+                let kind = match label {
+                    "App 抽屉" => Sculpture::CubeMatrix3x3,
+                    "一键布局" => Sculpture::StackedGlassDiscs,
+                    "搜索" => Sculpture::OrbitRingPearl,
+                    "CareyFiles" => Sculpture::FacetedOctahedronGold,
+                    _ => Sculpture::LiquidMercuryBlobs,
+                };
+                let key = format!("tool:{label}");
+                s.pic = Some(key.clone());
+                let d = side - 2.;
+                let area = r.center(d, d);
+                if kind == Sculpture::StackedGlassDiscs && st.arrangement.active() {
+                    ui.p.fill(r.center(10., 2.).offset(0., 21.), 1., ui.c.accent);
+                }
+                let draw = Drawn::Tactile(tactile3d::Tile(st.material(), Content::Tool(kind, kind == Sculpture::LiquidMercuryBlobs && st.bin.count > 0)));
+                ui.out.sprites.push(Sprite { key, r: area, draw, magnify: false });
+                return;
+            }
+            if st.cfg.bar.icon_style == IconStyle::Jelly3D {
                 let tool = match label {
                     "App 抽屉" => Tool::Drawer,
                     "一键布局" => Tool::Layout(st.arrangement.active()),
@@ -752,9 +807,7 @@ fn dock(st: &State, sh: &Shared, ctx: Ctx, ui: Option<&mut Ui>) -> f32 {
     icon_row(&mut f, st, ctx, Island::Apps, &rows);
     if ctx.apps < rows.len() {
         f.add(32.0, |ui, r| {
-            if st.cfg.bar.jelly_icons {
-                micro(ui.p, ui.c, r.center(28., 28.));
-            }
+            button_finish(ui, r.center(28., 28.));
             ui.icon_button(r.center(30.0, 32.0), g::MORE, "更多应用", Act::Toggle(What::Widget(Island::Apps)));
         });
     }
@@ -766,9 +819,7 @@ fn dock(st: &State, sh: &Shared, ctx: Ctx, ui: Option<&mut Ui>) -> f32 {
     f.add(30.0, |ui, r| {
         let s = ui.spot(r.inset(0.0, 6.0), "回桌面", 9.0, Act::ReturnDesktop);
         s.tip = Some(if st.cfg.general.desktop_enabled { format!("回桌面 ({})", st.cfg.general.desktop_key) } else { st.desktop.label().into() });
-        if st.cfg.bar.jelly_icons {
-            micro(ui.p, ui.c, r.center(27., 26.));
-        }
+        button_finish(ui, r.center(27., 26.));
         ui.p.icon(g::SCREEN, r, 15.0, ui.c.text);
     });
     (f.x + 8.0).ceil()
@@ -816,8 +867,12 @@ fn icon_row(f: &mut Flow, st: &State, ctx: Ctx, kind: Island, tasks: &[(smooth_c
                     s.pic = Some(id.clone());
                     let ir = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
                     let key = st.cfg.bar.icons.get(&id).unwrap_or(&id);
-                    let jelly = kind == Island::Apps && st.cfg.bar.jelly_icons;
-                    if jelly {
+                    let jelly = kind == Island::Apps && st.cfg.bar.icon_style == IconStyle::Jelly3D;
+                    if kind == Island::Apps && st.cfg.bar.icon_style == IconStyle::Tactile3D {
+                        let content = Content::App(AppIcon(st.icon(key)), name, st.badge(&id));
+                        let draw = Drawn::Tactile(tactile3d::Tile(st.material(), content));
+                        ui.out.sprites.push(Sprite { key: id.clone(), r: ir.inset(-4., -4.), draw, magnify: true });
+                    } else if jelly {
                         let tile = Tile::app(ui, key, &name, icon, st.badge(&id));
                         ui.out.sprites.push(Sprite { key: id.clone(), r: ir.inset(-5., -5.), draw: Drawn::Jelly(tile), magnify: true });
                     } else {

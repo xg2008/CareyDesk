@@ -40,6 +40,10 @@ pub fn run(args: &[String]) -> Result<()> {
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         let name = args.first().map_or("bar", |s| s.as_str());
+        if matches!(name, "tactile-3materials" | "tactile-8sculptures") {
+            smooth_core::i18n::set_lang(smooth_core::config::Lang::Zh, false);
+            return tactile_gallery(&gfx, &mut st, name, args.get(1).map_or("out.png", String::as_str));
+        }
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
             let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && *a != "pl" && !a.contains('=')).collect();
@@ -96,6 +100,7 @@ pub fn run(args: &[String]) -> Result<()> {
             std::process::exit(2);
         };
         if matches!(name, "bar-jelly" | "bar-jelly-playing") {
+            st.cfg.bar.icon_style = smooth_core::config::IconStyle::Jelly3D;
             crate::icons::SIZE.store(192, std::sync::atomic::Ordering::Relaxed);
             st.cfg.bar.icon_size = 32.;
             for (i, rank) in [5, 2, 2, 3, 4, 1, 0, 6].into_iter().enumerate() {
@@ -650,12 +655,15 @@ fn agent(title: &str, phase: Phase) -> Agent {
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
+    draw_glass(p, st.pal, r, radius);
+}
+fn draw_glass(p: &Painter, pal: Palette, r: Rect, radius: f32) {
     for i in (1..=14).rev() {
         let g = i as f32 * 1.6;
-        p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.018 } else { 0.007 }));
+        p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if pal.dark { 0.018 } else { 0.007 }));
     }
-    p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
-    p.stroke(r, radius, 1.0, st.pal.rim);
+    p.fill_gradient(r, radius, &[(0.0, pal.tint.0), (1.0, pal.tint.1)], false);
+    p.stroke(r, radius, 1.0, pal.rim);
 }
 
 /// One view the way the compositor would show it.
@@ -664,12 +672,17 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     p.inner(r, |p| {
         let mut ui = Ui::new(p, st, ctx);
         views::draw(&mut ui, w);
+        let colors = ui.c;
         out = ui.out;
         if let Some((r, q)) = out.ring {
             p.stroke(r, q, 2.0, st.pal.accent);
         }
         for s in &out.sprites {
-            draw_sprite(p, &st.pal, &s.draw, s.r);
+            if let Drawn::Tactile(tile) = &s.draw {
+                tile.draw(p, s.r, crate::tactile3d::Frame { phase: 0.48, energy: if tile.active() { 1. } else { 0. } });
+            } else {
+                draw_sprite(p, &colors, &s.draw, s.r);
+            }
         }
         if let Some((r, c)) = out.wave {
             for i in 0..5 {
@@ -792,7 +805,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
                     let what = What::Island(i);
-                    glass(p, st, r, views::radius(&what, r.h));
+                    draw_glass(p, if i == Island::Apps { crate::tactile3d::palette(st.material()) } else { st.pal }, r, views::radius(&what, r.h));
                     let out = view(p, st, ctx, &what, r);
                     if combined {
                         let clock = out.spots.iter().find(|s| matches!(s.act, Act::Toggle(What::Home))).unwrap();
@@ -1028,6 +1041,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dock_layer_only_schedules_visible_motion() -> Result<()> {
+        use crate::surface::{Cx, Place, Surface};
+        use smooth_compose::{parts::Lens, Backdrop, GlassStyle};
+        let _queue = unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED)?;
+            CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })?
+        };
+        let gfx = Gfx::new()?;
+        let lens = Lens::new(&gfx)?;
+        let mut st = demo(true, None, None);
+        st.track = None;
+        st.code = None;
+        let mut ctx = Ctx { apps: 0, monitor: 1, w: 1600., h: 900. };
+        let r = layout::islands(&st, &gfx.shared, &mut ctx)[0].1;
+        let style = GlassStyle::new(&gfx, Backdrop::Solid, 1., 1.)?;
+        let what = What::Island(Island::Apps);
+        let mut dock = {
+            let cx = Cx { gfx: &gfx, st: &st, ctx, scale: 1., motion: Default::default(), lens: &lens };
+            let mut dock = Surface::new(&cx, &style, (ctx.w, ctx.h), &what, r, (0.5, 1.))?;
+            let start = Instant::now();
+            assert!(dock.page.animate(start).is_none());
+            let drawer = dock.page.out.spots.iter().position(|s| matches!(s.act, Act::Drawer)).unwrap();
+            dock.page.hover(&cx, Some(Place::Chrome(drawer)))?;
+            let next = dock.page.animate(start).unwrap();
+            assert_eq!(next - start, Duration::from_nanos(16_666_667));
+            dock.page.hover(&cx, None)?;
+            for tick in 1..=48 {
+                dock.page.animate(start + Duration::from_millis(tick * 20));
+            }
+            assert!(dock.page.animate(start + Duration::from_secs(1)).is_none());
+            dock
+        };
+        st.sync.busy = true;
+        let mut cx = Cx { gfx: &gfx, st: &st, ctx, scale: 1., motion: Default::default(), lens: &lens };
+        dock.redo(&cx, &style)?;
+        assert!(dock.page.animate(Instant::now()).is_some());
+        cx.motion.reduced = true;
+        dock.redo(&cx, &style)?;
+        assert!(dock.page.animate(Instant::now()).is_none());
+        Ok(())
+    }
+
+    #[test]
     fn classified_dock_hit_boxes_and_anchors() -> Result<()> {
         unsafe {
             RoInitialize(RO_INIT_SINGLETHREADED)?;
@@ -1188,7 +1244,7 @@ mod tests {
                     assert!(controls.iter().all(|s| s.r.x >= coords[0].x && s.r.right() <= coords[0].right() && s.r.bottom() <= h));
                 })?;
             }
-            // A short desktop still presents all six decisions on one vertical canvas.
+            // A short desktop still presents all seven decisions on one vertical canvas.
             let short = Ctx { h: 240.0, ..ctx };
             let menu = What::Menu(Menu::Music);
             let natural = views::size(&st, &gfx.shared, short, &menu);
@@ -1199,7 +1255,7 @@ mod tests {
                 p.inner(rect(0.0, 0.0, fitted.w, natural.1), |p| {
                     let mut ui = Ui::new(p, &st, short);
                     views::body(&mut ui, &menu);
-                    assert_eq!(ui.out.spots.len(), 6);
+                    assert_eq!(ui.out.spots.len(), 7);
                     assert!(ui.out.spots.last().unwrap().r.bottom() > fitted.h);
                     assert!(ui.out.body.is_none());
                 });
@@ -1244,7 +1300,8 @@ mod tests {
                             assert!(out.spots.iter().all(|s| s.r.bottom() <= size.1));
                         }
                         What::Menu(Menu::Music) => {
-                            assert_eq!(out.spots.len(), 6);
+                            assert_eq!(out.spots.len(), 7);
+                            assert!(out.spots.iter().any(|s| matches!(s.act, Act::Open(What::Menu(Menu::Material)))));
                             assert!(out.spots.iter().any(|s| matches!(s.act, Act::Open(What::ConfirmUninstall))));
                             assert!(!out.spots.iter().any(|s| matches!(s.act, Act::ConfirmRemoval)));
                         }
@@ -1354,11 +1411,11 @@ mod tests {
                                     set(&mut cfg);
                                     assert_eq!(cfg.look.preset, *preset);
                                 }
-                                for name in ["任务栏 3D 果冻图标", "中间应用按分类竖杠分隔"] {
+                                for name in ["3D 果冻", "中间应用按分类竖杠分隔"] {
                                     let Act::Set(set) = &buttons.iter().find(|s| s.label == name).unwrap().act else { panic!() };
                                     set(&mut cfg);
                                 }
-                                assert!(!cfg.bar.jelly_icons && !cfg.bar.group_apps);
+                                assert!(cfg.bar.icon_style == smooth_core::config::IconStyle::Jelly3D && !cfg.bar.group_apps);
                             }
                             _ => {}
                         }
@@ -1368,4 +1425,71 @@ mod tests {
         }
         Ok(())
     }
+}
+
+fn tactile_gallery(gfx: &Gfx, st: &mut State, name: &str, path: &str) -> Result<()> {
+    use crate::tactile3d::{draw_recessed_well, draw_sculpture, draw_tactile_pill, palette, Sculpture::*};
+    use smooth_compose::painter::Align;
+    use smooth_core::config::{MaterialMode, MaterialTheme::*};
+    let materials = name == "tactile-3materials";
+    let scale = 3.;
+    let mut ctx = Ctx { apps: 0, monitor: 1, w: 1800., h: 1080. };
+    pick(st, "bar-playing");
+    st.cfg.bar.icon_size = 32.;
+    st.bin.count = 3;
+    for (i, rank) in [5, 2, 2, 3, 4, 1, 0, 6].into_iter().enumerate() {
+        let task = &mut st.tasks[i];
+        task.pinned = i < 7;
+        st.cfg.bar.drawer_groups.insert(task.id.clone(), crate::drawer::GROUPS[rank].into());
+        let key = if task.id == "Notes" { crate::careydesk::ICON_CROWN } else { &task.id };
+        let bitmap = crate::icons::load(key).map(|px| Bitmap::new(px.w, px.h, px.bgra));
+        st.icons.borrow_mut().insert(task.id.clone(), bitmap);
+    }
+    let dock = layout::islands(st, &gfx.shared, &mut ctx)[0].1;
+    let (width, height) = if materials { (dock.w + 80., 396.) } else { (838., 1156.) };
+    let (w, h) = ((width * scale) as u32, (height * scale) as u32);
+    let bgra = gfx.offscreen(w, h, scale, |p| {
+        let label = |p: &Painter, text: &str, r: Rect, size: f32| p.text(text, r, Ui::style(size, 600, rgb(0x273248), Align::Left));
+        if materials {
+            let rows = [(MatteObsidian, "01    哑光黑曜石", 0xc6d0df, 0xe3e9f3), (PorcelainWhite, "02    陶瓷白", 0xd7ddea, 0xc1ccdc), (TranslucentFrost, "03    半透明冰晶", 0xa4cce8, 0xd9bbda)];
+            for (i, (m, title, from, to)) in rows.into_iter().enumerate() {
+                let y = i as f32 * 132.;
+                p.fill_gradient(rect(0., y, width, 132.), 0., &[(0., rgb(from)), (1., rgb(to))], true);
+                label(p, title, rect(44., y + 12., 260., 25.), 14.);
+                st.cfg.bar.material_mode = MaterialMode::Manual(m);
+                let r = rect(40., y + 47., dock.w, dock.h);
+                draw_glass(p, palette(m), r, views::radius(&What::Island(Island::Apps), r.h));
+                view(p, st, ctx, &What::Island(Island::Apps), r);
+            }
+        } else {
+            p.fill_gradient(p.area(), 0., &[(0., rgb(0xe9eef7)), (1., rgb(0xc1cbdf))], false);
+            let rows = [
+                ("01   环轨珍珠", OrbitRingPearl),
+                ("02   立方阵", CubeMatrix3x3),
+                ("03   玻璃叠盘", StackedGlassDiscs),
+                ("04   金环八面体", FacetedOctahedronGold),
+                ("05   液态水银", LiquidMercuryBlobs),
+                ("06   牛顿摆", NewtonsCradle),
+                ("07   双纽线", InfinityTrackBeads),
+                ("08   三叶结", LavenderTrefoilKnot),
+            ];
+            label(p, "动效相位", rect(24., 12., 112., 36.), 15.);
+            for (col, phase) in [0., 0.18, 0.41, 0.72].into_iter().enumerate() {
+                let x = 145. + col as f32 * 171.;
+                label(p, &format!("{:02} %", (phase * 100.) as u32), rect(x + 57., 12., 94., 36.), 13.);
+                for (row, (title, kind)) in rows.iter().enumerate() {
+                    let y = 60. + row as f32 * 136.;
+                    if col == 0 {
+                        label(p, title, rect(24., y, 118., 120.), 13.);
+                    }
+                    let m = if (row + col) % 2 == 0 { MatteObsidian } else { PorcelainWhite };
+                    let a = rect(x, y, 156., 120.);
+                    draw_tactile_pill(p, a, m);
+                    draw_recessed_well(p, a.center(111., 111.), m);
+                    draw_sculpture(p, a.center(105., 105.), *kind, phase, true);
+                }
+            }
+        }
+    })?;
+    os::image::save_png(std::path::Path::new(path), &Pixels { w, h, bgra })
 }

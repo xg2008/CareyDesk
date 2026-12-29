@@ -207,6 +207,7 @@ impl Body {
 /// the pointer, the picture inside gives way and hops.
 struct Live {
     hot: bool,
+    motion: crate::tactile3d::Motion,
     sprite: Sprite,
     pic: Option<(ContainerVisual, Layer)>,
     dot: Option<Frame>,
@@ -240,6 +241,7 @@ pub struct Page {
     wave: Option<(Rect, Color, Wave)>,
     marquee: Option<(Rect, String, Marquee)>,
     sprites: HashMap<String, Live>,
+    animation_scale: Option<f32>,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
     /// Follows the pointer, so it is not told where to be.
@@ -268,6 +270,7 @@ impl Page {
             wave: None,
             marquee: None,
             sprites: HashMap::new(),
+            animation_scale: None,
             gone: vec![],
             held: None,
             out: Out::default(),
@@ -310,6 +313,7 @@ impl Page {
         })?;
         self.out = out;
         self.parts(cx)?;
+        self.animation_scale = (!cx.motion.reduced).then_some(k);
         self.sprites(cx)?;
         match self.out.body {
             Some((area, total)) => {
@@ -442,7 +446,7 @@ impl Page {
             let r = px(s.r, k);
             let was = old.remove(&s.key);
             let fresh = was.is_none();
-            let mut live = was.unwrap_or(Live { hot: false, sprite: s.clone(), pic: None, dot: None });
+            let mut live = was.unwrap_or(Live { hot: false, motion: Default::default(), sprite: s.clone(), pic: None, dot: None });
             let q = r.h / 2.0;
             match &s.draw {
                 Drawn::Dot(col) => {
@@ -458,7 +462,7 @@ impl Page {
                     d.go(r, q, cx.motion.follow(), cx.motion.content_in())?;
                 }
                 _ => {
-                    let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w;
+                    let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w || live.sprite.r.h != s.r.h;
                     if live.pic.is_none() {
                         let (holder, l) = (cx.gfx.compositor.CreateContainerVisual()?, cx.gfx.layer()?);
                         holder.Children()?.InsertAtTop(&l.visual)?;
@@ -468,10 +472,12 @@ impl Page {
                     let (holder, l) = live.pic.as_ref().unwrap();
                     if fresh || changed || l.stale() {
                         // Twice the pixels where the picture may grow.
-                        let more = if s.magnify || matches!(s.draw, Drawn::Jelly(_)) { 2.0 } else { 1.0 };
+                        let more = if !matches!(s.draw, Drawn::Tactile(_)) && (s.magnify || matches!(s.draw, Drawn::Jelly(_))) { 2.0 } else { 1.0 };
                         l.paint(s.r.w, s.r.h, k * more, |p| {
                             let a = p.area();
-                            if let Drawn::Jelly(tile) = &s.draw {
+                            if let Drawn::Tactile(tile) = &s.draw {
+                                tile.draw(p, a, live.motion.frame);
+                            } else if let Drawn::Jelly(tile) = &s.draw {
                                 tile.draw(p, a, live.hot);
                             } else {
                                 draw_sprite(p, &cx.st.pal, &s.draw, a)
@@ -489,11 +495,14 @@ impl Page {
                     if (fresh || changed) && s.magnify {
                         holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
                         if cx.st.cfg.bar.magnify && !cx.motion.reduced {
-                            cx.lens.attach(&holder.cast()?, &self.above.cast()?, 92.0 * k, if matches!(s.draw, Drawn::Jelly(_)) { 1.12 } else { GROWTH })?;
+                            cx.lens.attach(&holder.cast()?, &self.above.cast()?, 92.0 * k, if matches!(s.draw, Drawn::Jelly(_) | Drawn::Tactile(_)) { 1.12 } else { GROWTH })?;
                         }
                     }
                     if self.held.as_deref() != Some(&s.key) {
-                        glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;
+                        // A change from the centred greeting to left-aligned lyrics
+                        // must not glide across the playback controls.
+                        let caption = matches!(s.draw, Drawn::Tactile(crate::tactile3d::Tile(_, crate::tactile3d::Content::Caption { .. })));
+                        glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh && !caption))?;
                     }
                     if fresh && !first {
                         fade(holder, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
@@ -537,8 +546,11 @@ impl Page {
         }
     }
     /// Let a picture feel what happened to it.
-    pub fn poke(&self, cx: &Cx, key: &str, p: Poke) -> Result<()> {
-        let Some(live) = self.sprites.get(key) else { return Ok(()) };
+    pub fn poke(&mut self, cx: &Cx, key: &str, p: Poke) -> Result<()> {
+        let Some(live) = self.sprites.get_mut(key) else { return Ok(()) };
+        if !cx.motion.reduced && p == Poke::Up && matches!(live.sprite.draw, Drawn::Tactile(_)) {
+            live.motion.impulse(Instant::now());
+        }
         let Some((_, l)) = &live.pic else { return Ok(()) };
         let up = if cx.st.cfg.bar.edge == Edge::Bottom { cx.scale } else { -cx.scale };
         let v: Visual = l.visual.cast()?;
@@ -665,7 +677,9 @@ impl Page {
         let k = cx.scale;
         let key = p.and_then(|p| self.spot(p)?.pic.clone());
         for live in self.sprites.values_mut() {
-            let Drawn::Jelly(tile) = &live.sprite.draw else { continue };
+            if !matches!(live.sprite.draw, Drawn::Jelly(_) | Drawn::Tactile(_)) {
+                continue;
+            }
             let hot = key.as_ref() == Some(&live.sprite.key);
             if hot == live.hot {
                 continue;
@@ -673,7 +687,9 @@ impl Page {
             live.hot = hot;
             let Some((_, layer)) = &live.pic else { continue };
             let r = live.sprite.r;
-            layer.paint(r.w, r.h, k * 2., |p| tile.draw(p, p.area(), hot))?;
+            if let Drawn::Jelly(tile) = &live.sprite.draw {
+                layer.paint(r.w, r.h, k * 2., |p| tile.draw(p, p.area(), hot))?;
+            }
             let physical = px(r, k);
             layer.visual.SetSize(Vector2 { X: physical.w, Y: physical.h })?;
             if !cx.motion.reduced {
@@ -790,6 +806,26 @@ impl Page {
         let _ = glass.content.Children().and_then(|c| c.Remove(&self.root));
         let _ = glass.above.Children().and_then(|c| c.Remove(&self.above));
     }
+    // Only update the small drawing surfaces whose clocks are running.
+    pub fn animate(&mut self, now: Instant) -> Option<Instant> {
+        let k = self.animation_scale?;
+        self.sprites
+            .values_mut()
+            .filter_map(|live| {
+                let Drawn::Tactile(tile) = &live.sprite.draw else { return None };
+                let (_, layer) = live.pic.as_ref()?;
+                let (paint, next) = live.motion.advance(now, live.hot || tile.active());
+                if paint {
+                    let r = live.sprite.r;
+                    let a = px(r, k);
+                    layer.paint(r.w, r.h, k, |p| tile.draw(p, p.area(), live.motion.frame)).ok()?;
+                    layer.visual.SetSize(Vector2 { X: a.w, Y: a.h }).ok()?;
+                }
+                next
+            })
+            .min()
+    }
+
     fn tick(&mut self, now: Instant) -> Option<Instant> {
         // Touching the compositor without need would wake this thread again, forever.
         self.gone.retain(|(host, v, t)| {
@@ -814,6 +850,14 @@ pub struct Surface {
     pub rect: Rect,
 }
 
+fn surface_palette(st: &State, what: &What) -> smooth_core::color::Palette {
+    if matches!(what, What::Island(smooth_core::config::Island::Apps)) {
+        crate::tactile3d::palette(st.material())
+    } else {
+        st.pal
+    }
+}
+
 impl Surface {
     /// `anchor`: the point that stays while the glass grows.
     pub fn new(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32)) -> Result<Surface> {
@@ -821,7 +865,7 @@ impl Surface {
         if matches!(what, What::Menu(_)) {
             glass.over()?;
         }
-        glass.style(style, &cx.st.pal)?;
+        glass.style(style, &surface_palette(cx.st, what))?;
         glass.set_anchor(anchor.0, anchor.1)?;
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
@@ -882,7 +926,7 @@ impl Surface {
     }
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
-        self.glass.style(style, &cx.st.pal)?;
+        self.glass.style(style, &surface_palette(cx.st, &self.what))?;
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }

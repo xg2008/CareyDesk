@@ -134,6 +134,7 @@ pub struct Sprite {
 }
 #[derive(Clone)]
 pub enum Drawn {
+    Tactile(crate::tactile3d::Tile),
     Jelly(crate::jelly::Tile),
     Icon(Rc<Bitmap>, f32),
     /// Name to take a letter from while there is no icon.
@@ -146,6 +147,7 @@ pub enum Drawn {
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
         match (self, o) {
+            (Drawn::Tactile(a), Drawn::Tactile(b)) => a == b,
             (Drawn::Jelly(a), Drawn::Jelly(b)) => a == b,
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
@@ -393,6 +395,7 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
 
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
+        Drawn::Tactile(tile) => tile.draw(p, r, Default::default()),
         Drawn::Jelly(tile) => tile.draw(p, r, false),
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
@@ -406,15 +409,7 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::UsageRing(rings) => {
             // Frosted silver-glass rounded square matching CareyDock / Workbench / MediaDock / CareyClash
             let rad = (r.h * 0.24).max(5.0);
-            p.fill_gradient(
-                r,
-                rad,
-                &[
-                    (0.0, Color { r: 0.88, g: 0.91, b: 0.96, a: 0.92 }),
-                    (1.0, Color { r: 0.68, g: 0.73, b: 0.82, a: 0.88 }),
-                ],
-                false,
-            );
+            p.fill_gradient(r, rad, &[(0.0, Color { r: 0.88, g: 0.91, b: 0.96, a: 0.92 }), (1.0, Color { r: 0.68, g: 0.73, b: 0.82, a: 0.88 })], false);
             p.stroke(r.inset(0.5, 0.5), rad, 1.0, Color::WHITE.alpha(0.65));
             let base_r = r.h * 0.34;
             let stroke = (r.h * 0.085).max(1.8);

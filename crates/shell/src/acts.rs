@@ -137,7 +137,7 @@ impl App {
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
                     self.close(false);
                 }
-                let nested = matches!(m, Menu::DrawerTile(_) | Menu::Group(_) | Menu::AppGroup(_) | Menu::Bind(_) | Menu::Plans);
+                let nested = matches!(m, Menu::Material | Menu::DrawerTile(_) | Menu::Group(_) | Menu::AppGroup(_) | Menu::Bind(_) | Menu::Plans);
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y);
                 if nested {
                     if let Some(p) = &mut self.shown.menu {

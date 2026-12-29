@@ -20,6 +20,7 @@ mod icons;
 mod input;
 mod install;
 mod jelly;
+mod tactile3d;
 mod jobs;
 mod layout;
 mod migration;

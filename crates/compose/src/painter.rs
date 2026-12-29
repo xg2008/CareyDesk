@@ -232,9 +232,12 @@ impl<'a> Painter<'a> {
         }
     }
     pub fn fill_gradient(&self, a: Rect, radius: f32, stops: &[(f32, Color)], horizontal: bool) {
-        let q = radius.min(a.w / 2.0).min(a.h / 2.0);
         let end = if horizontal { (a.right(), a.y) } else { (a.x, a.bottom()) };
-        if let Some(b) = self.gradient(stops, (a.x, a.y), end) {
+        self.gradient_rect(a, radius, stops, (a.x, a.y), end);
+    }
+    pub fn gradient_rect(&self, a: Rect, radius: f32, stops: &[(f32, Color)], start: (f32, f32), end: (f32, f32)) {
+        let q = radius.min(a.w / 2.0).min(a.h / 2.0);
+        if let Some(b) = self.gradient(stops, start, end) {
             unsafe { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &b) }
         }
     }
@@ -337,13 +340,21 @@ impl<'a> Painter<'a> {
             return;
         }
         let Some(b) = self.brush(t.color) else { return };
+        self.text_brush(s, a, t, &b);
+    }
+    pub fn gradient_text(&self, s: &str, a: Rect, t: TextStyle, stops: &[(f32, Color)], start: f32, end: f32) {
+        if let Some(b) = self.gradient(stops, (start, a.y), (end, a.y)) {
+            self.text_brush(s, a, t, &b);
+        }
+    }
+    fn text_brush(&self, s: &str, a: Rect, t: TextStyle, b: &ID2D1Brush) {
         unsafe {
             let sh = &self.gfx.shared;
             let Ok(f) = sh.format(t.size, t.weight, t.align, t.wrap, false) else { return };
             let utf: Vec<u16> = s.encode_utf16().collect();
             let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
-            self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            self.dc.DrawTextLayout(v2(a.x, a.y), &l, b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
     pub fn measure(&self, s: &str, size: f32, weight: u16) -> f32 {

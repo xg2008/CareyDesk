@@ -152,7 +152,15 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
         }
+        Menu::Material => {
+            use smooth_core::config::{MaterialMode::*, MaterialTheme::*};
+            [("跟随系统", FollowSystem), ("哑光黑曜石", Manual(MatteObsidian)), ("陶瓷白", Manual(PorcelainWhite)), ("半透明冰晶", Manual(TranslucentFrost))]
+                .into_iter()
+                .map(|(label, mode)| i(if st.cfg.bar.material_mode == mode { g::CHECK } else { g::BRUSH }, label, Act::Set(std::rc::Rc::new(move |c| c.bar.material_mode = mode))))
+                .collect()
+        }
         Menu::Music | Menu::Bar => vec![
+            i(g::BRUSH, "外观材质 ▸", Act::Open(What::Menu(Menu::Material))),
             i(g::HEADPHONES, "选择默认音乐播放器", Act::Browse(crate::pick::Purpose::Music)),
             i(g::SETTINGS, "CareyDesk 设置", Act::Open(What::Settings(Page::General))),
             i(g::WINDOW, "System 设置", Act::Url("ms-settings:".into())),
@@ -265,4 +273,22 @@ fn app_submenu_uses_saved_drawer_group() {
     st.cfg = smooth_core::config::Config::load(&path);
     std::fs::remove_file(path).unwrap();
     assert_eq!(checked(&st), ["影音与创作"]);
+}
+
+#[test]
+fn material_menu_applies_and_marks_one_choice() {
+    use smooth_core::config::MaterialTheme::*;
+    let mut st = crate::render::demo(true, None, None);
+    let main = items(&st, 1, &Menu::Bar);
+    assert!(main.iter().flatten().any(|i| matches!(i.act, Act::Open(What::Menu(Menu::Material)))));
+    let options = items(&st, 1, &Menu::Material);
+    assert_eq!(options.len(), 4);
+    st.cfg.bar.prefer_frost = true;
+    for (item, expected) in options.into_iter().flatten().zip([TranslucentFrost, MatteObsidian, PorcelainWhite, TranslucentFrost]) {
+        let Act::Set(set) = item.act else { panic!() };
+        set(&mut st.cfg);
+        assert_eq!(st.material(), expected);
+        let checked = items(&st, 1, &Menu::Material).into_iter().flatten().filter(|i| i.glyph == g::CHECK).map(|i| i.label).collect::<Vec<_>>();
+        assert_eq!(checked, [item.label]);
+    }
 }

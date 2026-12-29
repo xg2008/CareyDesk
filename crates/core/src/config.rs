@@ -16,6 +16,43 @@ macro_rules! choice {
     };
 }
 
+choice!(MaterialTheme { MatteObsidian, PorcelainWhite, TranslucentFrost });
+choice!(IconStyle { Tactile3D, Jelly3D, Classic });
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MaterialMode {
+    #[default]
+    FollowSystem,
+    Manual(MaterialTheme),
+}
+
+impl MaterialMode {
+    pub fn resolve(self, dark: bool, prefer_frost: bool) -> MaterialTheme {
+        match self {
+            Self::Manual(theme) => theme,
+            Self::FollowSystem if !dark => MaterialTheme::PorcelainWhite,
+            Self::FollowSystem if prefer_frost => MaterialTheme::TranslucentFrost,
+            Self::FollowSystem => MaterialTheme::MatteObsidian,
+        }
+    }
+}
+
+// Upgrade the previous default, but respect an explicit opt-out of sculpted icons.
+fn read_icon_style<'de, D: serde::Deserializer<'de>>(d: D) -> Result<IconStyle, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Style(IconStyle),
+        Legacy(bool),
+    }
+    Ok(match Stored::deserialize(d)? {
+        Stored::Style(style) => style,
+        Stored::Legacy(true) => IconStyle::Tactile3D,
+        Stored::Legacy(false) => IconStyle::Classic,
+    })
+}
+
 choice!(Edge { Bottom, Top });
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
@@ -452,7 +489,10 @@ pub struct Bar {
     pub follow_mouse: bool,
     pub hide_in_fullscreen: bool,
     pub drawer_columns: usize,
-    pub jelly_icons: bool,
+    #[serde(alias = "jelly_icons", deserialize_with = "read_icon_style")]
+    pub icon_style: IconStyle,
+    pub material_mode: MaterialMode,
+    pub prefer_frost: bool,
     pub group_apps: bool,
     pub drawer_groups: BTreeMap<String, String>,
     pub drawer_names: BTreeMap<String, String>,
@@ -858,7 +898,9 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             drawer_pins: None,
             drawer_columns: 0,
-            jelly_icons: true,
+            icon_style: IconStyle::default(),
+            material_mode: MaterialMode::default(),
+            prefer_frost: false,
             group_apps: true,
             drawer_groups: Default::default(),
             drawer_names: Default::default(),
@@ -1343,11 +1385,33 @@ mod tests {
 }
 
 #[test]
-fn old_bar_enables_jelly_and_grouping_and_preserves_opt_out() {
+fn material_modes_and_legacy_icons() {
+    use MaterialTheme::*;
+    let follow = MaterialMode::default();
+    assert_eq!(follow.resolve(false, true), PorcelainWhite);
+    assert_eq!(follow.resolve(true, false), MatteObsidian);
+    assert_eq!(follow.resolve(true, true), TranslucentFrost);
+    for &t in MaterialTheme::ALL {
+        for &style in IconStyle::ALL {
+            let mut c = Config::default();
+            c.bar.material_mode = MaterialMode::Manual(t);
+            c.bar.icon_style = style;
+            let restored = Config::parse(&toml::to_string(&c).unwrap());
+            assert_eq!(restored.bar.material_mode.resolve(false, false), t);
+            assert_eq!(restored.bar.material_mode.resolve(true, true), t);
+            assert_eq!(restored.bar.icon_style, style);
+        }
+    }
+    assert_eq!(Config::parse("[bar]\njelly_icons = true").bar.icon_style, IconStyle::Tactile3D);
+    assert_eq!(Config::parse(r#"{"bar":{"jelly_icons":false}}"#).bar.icon_style, IconStyle::Classic);
+}
+
+#[test]
+fn old_bar_enables_tactile_and_grouping_and_preserves_opt_out() {
     let mut b: Bar = toml::from_str("icon_size = 26.0").unwrap();
-    assert!(b.jelly_icons && b.group_apps);
-    b.jelly_icons = false;
+    assert!(b.icon_style == IconStyle::Tactile3D && b.group_apps);
+    b.icon_style = IconStyle::Classic;
     b.group_apps = false;
     let restored: Bar = toml::from_str(&toml::to_string(&b).unwrap()).unwrap();
-    assert!(!restored.jelly_icons && !restored.group_apps);
+    assert!(restored.icon_style == IconStyle::Classic && !restored.group_apps);
 }

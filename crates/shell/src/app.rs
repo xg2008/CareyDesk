@@ -1042,6 +1042,7 @@ impl App {
             }
             Msg::VideoDone(argus, result) => {
                 st.video_progress = None;
+                self.dirty |= topic::VIEW;
                 if self.panel() == Some(&What::Video) {
                     self.close(false);
                 }
@@ -2468,7 +2469,13 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.drawer_pins != now.bar.drawer_pins {
             crate::search::pins_changed(&mut self.st);
         }
-        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.jelly_icons != now.bar.jelly_icons || was.bar.icon_size != now.bar.icon_size {
+        if was.bar.icons != now.bar.icons
+            || was.bar.magnify != now.bar.magnify
+            || was.bar.icon_style != now.bar.icon_style
+            || was.bar.material_mode != now.bar.material_mode
+            || was.bar.prefer_frost != now.bar.prefer_frost
+            || was.bar.icon_size != now.bar.icon_size
+        {
             self.after(Tick::Restyle, 0);
         }
         self.dirty = topic::ALL;

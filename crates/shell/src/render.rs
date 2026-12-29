@@ -40,6 +40,10 @@ pub fn run(args: &[String]) -> Result<()> {
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         let name = args.first().map_or("bar", |s| s.as_str());
+        if name == "tactile-panels" {
+            smooth_core::i18n::set_lang(smooth_core::config::Lang::Zh, false);
+            return panel_gallery(&gfx, &mut st, args.get(1).map_or("out.png", String::as_str));
+        }
         if matches!(name, "tactile-3materials" | "tactile-8sculptures") {
             smooth_core::i18n::set_lang(smooth_core::config::Lang::Zh, false);
             return tactile_gallery(&gfx, &mut st, name, args.get(1).map_or("out.png", String::as_str));
@@ -120,21 +124,7 @@ pub fn run(args: &[String]) -> Result<()> {
             st.bin.count = 3;
         }
         if name == "drawer" {
-            // Use installed icon resources for the fixture, without exposing the live app list.
-            let apps = os::apps::installed();
-            let tools = crate::install::home().join("tools");
-            for app in &st.apps {
-                let tool = tools.join(format!("{}.exe", app.name));
-                let key = match app.name.as_str() {
-                    "CareyDock" => Some(crate::careydesk::ICON_CROWN.to_string()),
-                    "CareyClash" => Some(crate::careydesk::ICON_CLASH.to_string()),
-                    _ if tool.is_file() => Some(tool.display().to_string()),
-                    _ => apps.iter().find(|a| a.name.eq_ignore_ascii_case(&app.name) || a.name.starts_with(&format!("{} ", app.name))).map(|a| a.id.clone()),
-                };
-                if let Some(key) = key {
-                    st.cfg.bar.icons.insert(app.id.clone(), key);
-                }
-            }
+            drawer_icons(&mut st);
         }
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
@@ -705,6 +695,11 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
                 let mut ui = Ui::new(p, st, ctx);
                 views::body(&mut ui, w);
                 let o = ui.out;
+                for s in &o.sprites {
+                    if let Drawn::Tactile(tile) = &s.draw {
+                        tile.draw(p, s.r, crate::tactile3d::Frame::default());
+                    }
+                }
                 if let Some((r, q)) = o.ring {
                     p.stroke(r, q, 2.0, st.pal.accent);
                 }
@@ -1346,6 +1341,7 @@ mod tests {
             "settings-player",
             "settings-widgets",
             "settings-look",
+            "settings-bar",
             "settings-search",
             "settings-tools",
             "settings-sync",
@@ -1404,6 +1400,21 @@ mod tests {
                                 assert!(buttons.iter().any(|s| matches!(&s.act, Act::Url(url) if url == "ms-settings:defaultapps")));
                             }
                             What::Settings(Page::About) => assert!(buttons.iter().any(|s| matches!(s.act, Act::Open(What::ConfirmUninstall)))),
+                            What::Settings(Page::Bar) => {
+                                use smooth_core::config::{MaterialMode, MaterialTheme, WallpaperMode};
+                                let mut cfg = st.cfg.clone();
+                                for (name, m) in ["哑光黑曜石", "陶瓷白", "半透明冰晶"].into_iter().zip(MaterialTheme::ALL) {
+                                    let Act::Set(set) = &buttons.iter().find(|s| s.label == name).unwrap().act else { panic!() };
+                                    set(&mut cfg);
+                                    assert_eq!(cfg.bar.material_mode, MaterialMode::Manual(*m));
+                                }
+                                for (name, mode) in ["跟随材质", "固定黑金", "固定白金", "固定暗影", "关闭"].into_iter().zip(WallpaperMode::ALL) {
+                                    let Act::Set(set) = &buttons.iter().find(|s| s.label == name).unwrap().act else { panic!() };
+                                    set(&mut cfg);
+                                    assert_eq!(cfg.bar.wallpaper, *mode);
+                                }
+                                assert!(buttons.iter().any(|s| matches!(s.act, Act::Browse(crate::pick::Purpose::Wallpaper(_)))));
+                            }
                             What::Settings(Page::Look) => {
                                 let mut cfg = st.cfg.clone();
                                 for (i, preset) in smooth_core::config::GlassPreset::ALL.iter().enumerate() {
@@ -1491,5 +1502,56 @@ fn tactile_gallery(gfx: &Gfx, st: &mut State, name: &str, path: &str) -> Result<
             }
         }
     })?;
+    os::image::save_png(std::path::Path::new(path), &Pixels { w, h, bgra })
+}
+
+fn drawer_icons(st: &mut State) {
+    // Use installed icon resources for the fixture, without exposing the live app list.
+    let apps = os::apps::installed();
+    let tools = crate::install::home().join("tools");
+    for app in &st.apps {
+        let tool = tools.join(format!("{}.exe", app.name));
+        let key = match app.name.as_str() {
+            "CareyDock" => Some(crate::careydesk::ICON_CROWN.to_string()),
+            "CareyClash" => Some(crate::careydesk::ICON_CLASH.to_string()),
+            _ if tool.is_file() => Some(tool.display().to_string()),
+            _ => apps.iter().find(|a| a.name.eq_ignore_ascii_case(&app.name) || a.name.starts_with(&format!("{} ", app.name))).map(|a| a.id.clone()),
+        };
+        if let Some(key) = key {
+            st.cfg.bar.icons.insert(app.id.clone(), key);
+        }
+    }
+}
+
+fn panel_gallery(gfx: &Rc<Gfx>, st: &mut State, path: &str) -> Result<()> {
+    use smooth_core::config::{MaterialMode, MaterialTheme::*};
+    pick(st, "home");
+    pick(st, "drawer");
+    drawer_icons(st);
+    st.cfg.bar.drawer_columns = 8;
+    let ctx = Ctx { apps: 0, monitor: 1, w: 2400., h: 1440. };
+    let height = views::size(st, &gfx.shared, ctx, &What::Home).1;
+    let (w, h) = (2292, ((height + 56.) * 2.) as u32);
+    let mut bgra = vec![];
+    for _ in 0..2 {
+        bgra = gfx.offscreen(w, h, 1., |p| {
+            for (row, m) in [MatteObsidian, PorcelainWhite].into_iter().enumerate() {
+                let y = row as f32 * (height + 56.);
+                st.cfg.bar.material_mode = MaterialMode::Manual(m);
+                let (a, b) = if row == 0 { (0x637289, 0x29374e) } else { (0xb4c3d9, 0xe3eaf3) };
+                p.fill_gradient(rect(0., y, w as f32, height + 56.), 0., &[(0., rgb(a)), (1., rgb(b))], true);
+                for (page, r) in
+                    [(What::Home, rect(28., y + 28., 488., height)), (What::Drawer, rect(540., y + 28., 820., height)), (What::Settings(Page::Bar), rect(1384., y + 43., 880., height - 30.))]
+                {
+                    view(p, st, ctx, &page, r);
+                }
+            }
+        })?;
+        let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
+        for k in wanted {
+            let i = crate::icons::load(&k).map(|p| Bitmap::new(p.w, p.h, p.bgra));
+            st.icons.borrow_mut().insert(k, i);
+        }
+    }
     os::image::save_png(std::path::Path::new(path), &Pixels { w, h, bgra })
 }

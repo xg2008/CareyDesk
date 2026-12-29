@@ -1,6 +1,7 @@
 //! Clock panel with tools, clipboard history, to-dos, notifications and calendar.
 use super::bar::music_color;
 use crate::state::*;
+use crate::tactile3d::{self, Content, Sculpture::*, Tile};
 use crate::ui::*;
 use smooth_compose::Align;
 use smooth_core::date::{clock, countdown, minutes};
@@ -78,16 +79,23 @@ fn shortcuts() -> [(char, &'static str, Act); 9] {
 fn toolbox(ui: &mut Ui, mut r: Rect) {
     let c = ui.c;
     ui.text("实用工具箱", r.cut_top(24.0).inset(3.0, 0.0), 12.5, 600, c.dim);
-    let mut tools = shortcuts().into_iter();
+    let mut tools = shortcuts().into_iter().zip([
+        FacetedOctahedronGold,
+        LiquidMercuryBlobs,
+        CubeMatrix3x3,
+        NewtonsCradle,
+        NewtonsCradle,
+        InfinityTrackBeads,
+        StackedGlassDiscs,
+        OrbitRingPearl,
+        LavenderTrefoilKnot,
+    ]);
     for _ in 0..3 {
         for cell in r.cut_top(58.0).columns(3, 8.0) {
-            let (glyph, name, act) = tools.next().unwrap();
+            let ((_, name, act), kind) = tools.next().unwrap();
             let on = matches!(act, Act::TimerView(v) if ui.st.timer_view == Some(v));
-            ui.p.fill_gradient(cell, 12.0, &[(0.0, if on { c.accent.alpha(0.26) } else { c.track }), (1.0, c.card)], true);
-            ui.p.icon(glyph, rect(cell.x, cell.y + 6.0, cell.w, 24.0), 18.0, c.accent);
-            let size = 12.0 * (cell.w / (ui.p.measure(name, 12.0, 500) + 6.0)).min(1.0);
-            ui.center(name, rect(cell.x, cell.y + 31.0, cell.w, 21.0), size, 500, c.text);
-            ui.spot(cell, name, 12.0, act);
+            ui.out.sprites.push(Sprite { key: name.into(), r: cell.inset(-2., -2.), draw: Drawn::Tactile(Tile(ui.st.material(), Content::Shortcut(kind, name, on))), magnify: false });
+            ui.spot(cell, name, 16.0, act).pic = Some(name.into());
         }
         r.cut_top(8.0);
     }
@@ -102,9 +110,10 @@ pub fn draw(ui: &mut Ui) {
     let title = super::bar::greeting(st);
     let s = ui.spot(head, &title, 9.0, Act::Url("ms-settings:signinoptions".into()));
     s.tip = Some("打开账户登录选项".into());
+    s.pic = Some("greeting".into());
     let date = format!("{}  {}", long_date(st.today()), st.clock(minutes(st.now)));
     ui.right(&date, head.cut_right(head.w * 0.54).inset(5.0, 0.0), 12.0, 500, ui.c.dim);
-    ui.text(&title, head.inset(4.0, 0.0), 16.0, 600, ui.c.text);
+    ui.out.sprites.push(Sprite { key: "greeting".into(), r: head.inset(4., 0.), draw: Drawn::Tactile(Tile(st.material(), Content::Greeting(title))), magnify: false });
     a.cut_top(8.0);
     toolbox(ui, a.cut_top(TOOLS));
     crate::energy::footer(ui, footer);
@@ -303,6 +312,8 @@ fn draw_list(ui: &mut Ui, t: Tab, mut a: Rect) {
         Tab::Stash => {
             for i in &st.stash.items {
                 let mut r = a.cut_top(h);
+                tactile3d::draw_tactile_pill(ui.p, r.inset(2., 3.), st.material());
+                r = r.inset(6., 0.);
                 let hit = rect(r.x, r.y + 1.0, r.w - 60.0, h - 2.0);
                 let title = super::clips::title(i);
                 let sub = if matches!(i.kind, StashKind::Code { .. } | StashKind::Image(_)) { super::clips::about(i) } else { String::new() };
@@ -339,6 +350,8 @@ fn draw_list(ui: &mut Ui, t: Tab, mut a: Rect) {
         Tab::Todo => {
             for (i, t) in st.todos.iter().enumerate() {
                 let mut r = a.cut_top(h);
+                tactile3d::draw_tactile_pill(ui.p, r.inset(2., 3.), st.material());
+                r = r.inset(6., 0.);
                 let hit = rect(r.x, r.y + 1.0, r.w - 60.0, h - 2.0);
                 let s = ui.spot(hit, &t.text, 10.0, Act::TodoDone(i));
                 s.role = Role::Toggle(t.done);
@@ -358,6 +371,8 @@ fn draw_list(ui: &mut Ui, t: Tab, mut a: Rect) {
         Tab::Notes => {
             for n in &st.notes {
                 let mut r = a.cut_top(h);
+                tactile3d::draw_tactile_pill(ui.p, r.inset(2., 3.), st.material());
+                r = r.inset(6., 0.);
                 let hit = rect(r.x, r.y + 1.0, r.w - 60.0, h - 2.0);
                 ui.spot(hit, &format!("{}: {}. {}", n.app, n.title, n.body), 12.0, Act::NoteOpen(n.id));
                 r.cut_left(8.0);

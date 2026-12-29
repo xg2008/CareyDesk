@@ -14,6 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone)]
 pub enum Purpose {
+    Wallpaper(smooth_core::config::MaterialTheme),
     Music,
     ConvertFiles,
     Output,
@@ -30,18 +31,28 @@ pub fn browse(link: Link, purpose: Purpose) {
         let paths = if let Purpose::Profile(export) = purpose {
             crate::profile::choose(export).into_iter().collect()
         } else {
-            selected(matches!(purpose, Purpose::ConvertFiles), matches!(purpose, Purpose::Music)).unwrap_or_default()
+            selected(matches!(purpose, Purpose::ConvertFiles), matches!(purpose, Purpose::Music), matches!(purpose, Purpose::Wallpaper(_))).unwrap_or_default()
         };
-        link.send(Msg::Selected(purpose, paths));
+        if let Purpose::Wallpaper(m) = purpose {
+            if let Some(path) = paths.first() {
+                let result = crate::backdrop::import(m, std::path::Path::new(path));
+                link.send(Msg::WallImported(result));
+            }
+        } else {
+            link.send(Msg::Selected(purpose, paths));
+        }
     });
 }
 
-fn selected(files: bool, music: bool) -> Option<Vec<String>> {
+fn selected(files: bool, music: bool, wallpaper: bool) -> Option<Vec<String>> {
     unsafe {
         CoUninitialize();
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
         let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
-        let flags = if music {
+        let flags = if wallpaper {
+            d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("本地壁纸"), pszSpec: w!("*.mp4;*.jpg;*.jpeg;*.png;*.webp") }]).ok()?;
+            FOS_FILEMUSTEXIST
+        } else if music {
             d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("音乐播放器"), pszSpec: w!("*.exe;*.lnk") }]).ok()?;
             FOS_FILEMUSTEXIST
         } else if files {

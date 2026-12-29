@@ -27,12 +27,17 @@ pub fn palette(m: MaterialTheme) -> Palette {
             ((rgb(0x283950).alpha(0.74), rgb(0x152438).alpha(0.81)), Color::WHITE.alpha(0.57), Color::WHITE)
         }
     };
+    c.dim = c.text.mix(c.tint.1, 0.16).alpha(1.);
+    c.faint = c.text.mix(c.tint.1, 0.24).alpha(1.);
     c.solid = c.tint.1.alpha(1.);
     c
 }
 
 pub fn draw_tactile_pill(p: &Painter, r: Rect, m: MaterialTheme) {
-    let q = r.h * 0.5;
+    relief(p, r, m, r.h.min(r.w) * 0.5)
+}
+
+pub fn relief(p: &Painter, r: Rect, m: MaterialTheme, q: f32) {
     let (edge, hi, lo) = match m {
         MatteObsidian => (0x515966, 0x353b47, 0x20232c),
         PorcelainWhite => (0xd4d9e2, 0xffffff, 0xe7ebf2),
@@ -147,6 +152,8 @@ impl PartialEq for AppIcon {
 }
 #[derive(Clone, PartialEq)]
 pub enum Content {
+    Greeting(String),
+    Shortcut(Sculpture, &'static str, bool),
     Tool(Sculpture, bool),
     App(AppIcon, String, Option<String>),
     Caption { kind: Sculpture, text: String, playing: bool, size: f32, fade: f32 },
@@ -161,6 +168,7 @@ impl Tile {
         let m = self.0;
         let c = palette(m);
         match &self.1 {
+            Content::Greeting(s) => draw_shimmer_text(p, s, r, 16., c.text, frame),
             Content::Caption { kind, text, size, fade, .. } => {
                 let d = r.w.min(r.h - 1.).min(34.);
                 if d >= 25. {
@@ -172,6 +180,18 @@ impl Tile {
                 if r.w > 6. {
                     draw_shimmer_text(p, text, r, *size, c.text.alpha(*fade), frame);
                 }
+            }
+            Content::Shortcut(kind, name, on) => {
+                let cell = r.inset(2., 2.);
+                relief(p, cell, m, 16.);
+                if *on {
+                    p.stroke(cell, 16., 1.5, c.accent);
+                }
+                let disk = rect(cell.cx() - 16., cell.y + 2., 32., 32.);
+                draw_recessed_well(p, disk, m);
+                draw_sculpture(p, disk.inset(1., 1.), *kind, frame.phase, true);
+                let size = 12. * (cell.w / (p.measure(name, 12., 500) + 6.)).min(1.);
+                p.text(name, rect(cell.x, cell.y + 34., cell.w, 21.), Ui::style(size, 500, c.text, Align::Center));
             }
             Content::Tool(kind, full) => {
                 draw_recessed_well(p, r, m);
@@ -269,6 +289,25 @@ mod tests {
                 let background = wall.mix(tint, tint.a);
                 assert!(c.text.contrast(background) > 4.5);
             }
+        }
+    }
+}
+
+#[test]
+fn panel_contrast_across_materials() {
+    use crate::state::{Page, What};
+    let mut st = crate::render::demo(false, None, None);
+    for &m in MaterialTheme::ALL {
+        st.cfg.bar.material_mode = smooth_core::config::MaterialMode::Manual(m);
+        for w in [What::Drawer, What::Settings(Page::Bar), What::Home, What::Clips, What::PowerDialog(crate::energy::Dialog::Off), What::PowerDialog(crate::energy::Dialog::Timer)] {
+            assert!(crate::views::tactile(&w));
+            let c = palette(st.material());
+            for bg in [c.tint.0, c.tint.1, c.solid] {
+                for fg in [c.text, c.faint, c.dim] {
+                    assert!(fg.contrast(bg) >= 4.5, "{m:?} {}", fg.contrast(bg));
+                }
+            }
+            assert!(c.on_accent.contrast(c.accent) >= 4.5);
         }
     }
 }

@@ -54,7 +54,8 @@ pub fn draw(ui: &mut Ui, p: Page) {
         let on = x == p;
         let (gl, name) = page(x);
         if on {
-            ui.out.ring = Some((r, 12.0));
+            crate::tactile3d::draw_tactile_pill(ui.p, r, ui.st.material());
+            ui.out.ring = Some((r, r.h * 0.5));
         }
         ui.spot(r, name, 12.0, Act::Open(What::Settings(x))).role = Role::Radio(on);
         let mut q = r.inset(11.0, 0.0);
@@ -111,7 +112,7 @@ impl List<'_, '_, '_> {
             return None;
         }
         let c = self.ui.c;
-        self.ui.p.fill(r, ROW_RADIUS, c.card);
+        crate::tactile3d::relief(self.ui.p, r.inset(1., 0.), self.ui.st.material(), ROW_RADIUS);
         let q = r.inset(ROW_PAD, 0.0);
         let w = q.w - ctl - 14.0;
         if sub.is_empty() {
@@ -202,6 +203,13 @@ pub fn island_name(i: Island) -> &'static str {
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
     }
+}
+
+fn icon_controls(l: &mut List) {
+    let cfg = &l.ui.st.cfg;
+    l.pick("图标风格", "", picks!(cfg.bar.icon_style, bar.icon_style; "3D 触感微雕塑" => IconStyle::Tactile3D, "3D 果冻" => IconStyle::Jelly3D, "原版" => IconStyle::Classic));
+    l.toggle("深色时使用半透明冰晶", "材质跟随系统时生效", cfg.bar.prefer_frost, |c| c.bar.prefer_frost ^= true);
+    l.toggle("中间应用按分类竖杠分隔", "沿用 App 抽屉分类，固定应用排在运行应用之前", cfg.bar.group_apps, |c| c.bar.group_apps ^= true);
 }
 
 fn rows(l: &mut List, p: Page) {
@@ -387,9 +395,7 @@ fn rows(l: &mut List, p: Page) {
             }
             accent(l);
             l.section("任务栏");
-            l.pick("任务栏图标", "", picks!(cfg.bar.icon_style, bar.icon_style; "3D 触感微雕塑" => IconStyle::Tactile3D, "3D 果冻" => IconStyle::Jelly3D, "原版" => IconStyle::Classic));
-            l.toggle("深色时使用半透明冰晶", "材质跟随系统时生效", cfg.bar.prefer_frost, |c| c.bar.prefer_frost ^= true);
-            l.toggle("中间应用按分类竖杠分隔", "沿用 App 抽屉分类，固定应用排在运行应用之前", cfg.bar.group_apps, |c| c.bar.group_apps ^= true);
+            icon_controls(l);
             l.toggle("顶部菜单栏", "默认关闭，更多选项见「顶栏与灵动岛」", cfg.top_bar.enabled, |c| c.top_bar.enabled ^= true);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.section(tr("Motion"));
@@ -402,6 +408,65 @@ fn rows(l: &mut List, p: Page) {
             }
         }
         Page::Bar => {
+            use MaterialMode::*;
+            use MaterialTheme::*;
+            use WallpaperMode as Wall;
+            let theme = st.material();
+            let manual = Manual(theme);
+            l.pick(
+                "材质模式",
+                "",
+                &[
+                    ("跟随系统", cfg.bar.material_mode == FollowSystem, Rc::new(|c| c.bar.material_mode = FollowSystem)),
+                    ("手动指定", cfg.bar.material_mode == manual, Rc::new(move |c| c.bar.material_mode = manual)),
+                ],
+            );
+            l.section("材质主题");
+            let row = l.a.cut_top(54.);
+            if !l.dry {
+                for (r, (label, m)) in row.inset(3., 5.).columns(3, 10.).into_iter().zip([("哑光黑曜石", MatteObsidian), ("陶瓷白", PorcelainWhite), ("半透明冰晶", TranslucentFrost)]) {
+                    let c = crate::tactile3d::palette(m);
+                    l.ui.p.fill(r, 22., c.solid);
+                    crate::tactile3d::draw_tactile_pill(l.ui.p, r, m);
+                    let mut a = r.inset(12., 0.);
+                    let well = a.cut_left(30.).center(26., 26.);
+                    crate::tactile3d::draw_recessed_well(l.ui.p, well, m);
+                    if theme == m {
+                        l.ui.p.icon(g::CHECK, well, 14., c.accent);
+                        l.ui.p.stroke(r, 22., 1.6, l.ui.c.accent);
+                    }
+                    l.ui.center(label, a, 13., 600, c.text);
+                    l.ui.spot(r, label, 22., Act::Set(Rc::new(move |c| c.bar.material_mode = Manual(m)))).role = Role::Radio(theme == m);
+                }
+            }
+            icon_controls(l);
+            l.section("动态壁纸");
+            let wall = cfg.bar.wallpaper;
+            let slot = crate::backdrop::slot(wall, theme);
+            let row = l.a.cut_top(44.);
+            if !l.dry {
+                let items = [("跟随材质", Wall::FollowMaterial), ("固定黑金", Wall::BlackGold), ("固定白金", Wall::WhiteGold), ("固定暗影", Wall::Shadow), ("关闭", Wall::Off)]
+                    .map(|(s, v)| (s.to_owned(), v == wall, Act::Set(Rc::new(move |c| c.bar.wallpaper = v))));
+                l.ui.segments(row.inset(0., 4.), &items);
+            }
+            if !l.dry {
+                let ready = crate::backdrop::resolve(slot).is_some();
+                let label = match slot {
+                    MatteObsidian => "黑金",
+                    PorcelainWhite => "白金",
+                    TranslucentFrost => "暗影",
+                };
+                let state = if ready { "已就绪" } else { "未安装，保留系统壁纸" };
+                l.button(&format!("壁纸包 · {label} · {state}"), "视频优先，支持 MP4、JPG、PNG 和 WebP", "导入本地壁纸", Act::Browse(crate::pick::Purpose::Wallpaper(slot)));
+            } else {
+                l.a.cut_top(62.);
+            }
+            l.button(
+                "CareyDesk-wallpapers.zip",
+                "可选资源包，解压至 CareyDesk 的 wallpapers 文件夹",
+                "从 Release 按需下载",
+                Act::Url(format!("https://github.com/{}/releases/latest", smooth_core::release::REPO)),
+            );
             l.section("App 抽屉");
             l.pick("每行列数", "自动按屏幕分辨率调整", picks!(cfg.bar.drawer_columns,bar.drawer_columns; "自动"=>0,"7"=>7,"8"=>8,"9"=>9,"10"=>10,"11"=>11));
             if !cfg.bar.drawer_hidden.is_empty() {

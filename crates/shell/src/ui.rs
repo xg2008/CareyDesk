@@ -181,6 +181,7 @@ pub struct Ui<'a, 'p> {
     pub p: &'a mut Painter<'p>,
     pub st: &'a State,
     pub c: Palette,
+    pub tactile: bool,
     pub out: Out,
     pub ctx: Ctx,
 }
@@ -204,7 +205,7 @@ pub enum Kind {
 
 impl<'a, 'p> Ui<'a, 'p> {
     pub fn new(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx) -> Self {
-        Ui { p, st, c: st.pal, out: Out::default(), ctx }
+        Ui { p, st, c: st.pal, tactile: false, out: Out::default(), ctx }
     }
     pub fn style(size: f32, weight: u16, color: Color, align: Align) -> TextStyle {
         TextStyle { size, weight, align, color, wrap: false }
@@ -255,8 +256,15 @@ impl<'a, 'p> Ui<'a, 'p> {
             Kind::Normal => (self.c.track, self.c.text),
             Kind::Quiet => (Color::BLACK.alpha(0.0), self.c.dim),
         };
-        let q = (r.h / 2.0).min(7.0);
-        self.p.fill(r, q, bg);
+        let q = if self.tactile { r.h.min(r.w) * 0.5 } else { (r.h * 0.5).min(7.) };
+        if self.tactile && !matches!(kind, Kind::Quiet) {
+            crate::tactile3d::draw_tactile_pill(self.p, r, self.st.material());
+            if matches!(kind, Kind::Primary) {
+                self.p.fill_gradient(r, q, &[(0., bg.mix(Color::WHITE, 0.12)), (1., bg)], false);
+            }
+        } else {
+            self.p.fill(r, q, bg);
+        }
         match glyph {
             Some(gl) if label.is_empty() => self.p.icon(gl, r, 14.0, fg),
             Some(gl) => {
@@ -279,7 +287,18 @@ impl<'a, 'p> Ui<'a, 'p> {
         let t = rect(r.right() - pad - 42.0, r.cy() - 12.0, 42.0, 24.0);
         self.p.fill(t, 12.0, if on { self.c.accent } else { self.c.track });
         let x = if on { t.right() - 12.0 } else { t.x + 12.0 };
-        self.p.circle(x, t.cy(), 8.5, if on { self.c.on_accent } else { self.c.dim });
+        if self.tactile {
+            crate::tactile3d::draw_recessed_well(self.p, t, self.st.material());
+            if on {
+                self.p.fill(t.inset(1., 1.), 11., self.c.accent.alpha(0.86));
+            }
+            self.p.circle(x, t.cy() + 1.4, 10., Color::BLACK.alpha(0.32));
+            let ball = rect(x - 9.5, t.cy() - 9.5, 19., 19.);
+            self.p.fill_gradient(ball, 9.5, &[(0., Color::WHITE), (0.55, smooth_core::color::rgb(0xe7effa)), (1., smooth_core::color::rgb(0x818fa7))], false);
+            self.p.circle(x - 3., t.cy() - 4., 2., Color::WHITE);
+        } else {
+            self.p.circle(x, t.cy(), 8.5, if on { self.c.on_accent } else { self.c.dim });
+        }
     }
     /// A thick slider with an icon inside.
     pub fn slider(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, slide: Slide) {
@@ -301,7 +320,11 @@ impl<'a, 'p> Ui<'a, 'p> {
         let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
         for ((label, on, act), cell) in items.iter().zip(cells) {
             if *on {
-                self.p.fill(cell, 9.5, self.c.raised);
+                if self.tactile {
+                    crate::tactile3d::draw_tactile_pill(self.p, cell, self.st.material());
+                } else {
+                    self.p.fill(cell, 9.5, self.c.raised);
+                }
             }
             self.center(label, cell.inset(4.0, 0.0), 12.5, if *on { 600 } else { 400 }, if *on { self.c.text } else { self.c.dim });
             let s = self.spot(cell, label, 9.5, act.clone());

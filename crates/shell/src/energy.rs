@@ -210,6 +210,10 @@ pub fn footer(ui: &mut Ui, area: Rect) {
     ui.button(cells[0], None, "☕ 防休眠", if ui.st.energy.awake { Kind::Primary } else { Kind::Normal }, Act::Energy(Action::Coffee));
     for ((d, glyph), r) in [(Dialog::Restart, g::RESTART), (Dialog::Timer, g::TIMER), (Dialog::Off, g::POWER)].into_iter().zip(&cells[1..]) {
         ui.button(*r, Some(glyph), d.label(), Kind::Normal, Act::Energy(Action::Open(d)));
+        if d == Dialog::Off {
+            let gem = rect(r.right() - 12., r.y + 5., 7., 7.);
+            ui.p.fill_gradient(gem, 3.5, &[(0., smooth_core::color::rgb(0xffacb0)), (0.5, smooth_core::color::rgb(0xfc2441)), (1., smooth_core::color::rgb(0x820724))], false);
+        }
     }
 }
 pub fn draw(ui: &mut Ui, d: Dialog) {

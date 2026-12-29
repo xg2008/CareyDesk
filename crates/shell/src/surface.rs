@@ -49,6 +49,7 @@ struct Body {
     clip: ContainerVisual,
     scroller: ContainerVisual,
     strips: BTreeMap<i32, Layer>,
+    sprites: HashMap<String, Live>,
     hover: Frame,
     ring: Option<Frame>,
     focus: Option<Frame>,
@@ -78,7 +79,7 @@ impl Body {
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
+        Ok(Body { clip, scroller, strips: BTreeMap::new(), sprites: HashMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
@@ -86,13 +87,16 @@ impl Body {
         let from = (((self.scroll - TILE * 0.5) / TILE).floor() as i32).clamp(0, last);
         let to = (((self.scroll + self.area.h + TILE * 0.5) / TILE).floor() as i32).clamp(0, last);
         let kids = self.scroller.Children()?;
+        let buffer = from - !again as i32..=to + !again as i32;
         self.strips.retain(|i, l| {
-            let keep = (from - !again as i32..=to + !again as i32).contains(i);
+            let keep = buffer.contains(i);
             if !keep {
                 let _ = kids.Remove(&l.visual);
             }
             keep
         });
+        // Keep only sprites in the scroll buffer. A strip may split an icon.
+        let mut visible = HashMap::new();
         for i in from..=to {
             if self.strips.contains_key(&i) && !again {
                 continue;
@@ -109,6 +113,9 @@ impl Body {
                 p.inner(rect(0.0, -y, self.area.w, self.total), |p| {
                     let mut ui = Ui::new(p, cx.st, cx.ctx);
                     views::body(&mut ui, w);
+                    for s in ui.out.sprites.drain(..).filter(|s| s.r.bottom() > y && s.r.y < y + h) {
+                        visible.insert(s.key.clone(), s);
+                    }
                     *out = ui.out;
                 })
             })?;
@@ -120,6 +127,35 @@ impl Body {
                 }
                 kids.InsertAtBottom(&l.visual)?;
             }
+        }
+        self.sprites.retain(|key, l| {
+            if visible.contains_key(key) || (!again && l.sprite.r.bottom() >= *buffer.start() as f32 * TILE && l.sprite.r.y < (*buffer.end() + 1) as f32 * TILE) {
+                return true;
+            }
+            if let Some((holder, _)) = &l.pic {
+                let _ = kids.Remove(holder);
+            }
+            false
+        });
+        for (key, s) in visible {
+            let Drawn::Tactile(tile) = &s.draw else { continue };
+            let live = self.sprites.entry(key).or_insert_with(|| Live { hot: false, motion: Default::default(), sprite: s.clone(), pic: None, dot: None });
+            let fresh = live.pic.is_none();
+            if fresh {
+                let holder = cx.gfx.compositor.CreateContainerVisual()?;
+                let layer = cx.gfx.layer()?;
+                holder.Children()?.InsertAtTop(&layer.visual)?;
+                kids.InsertAtTop(&holder)?;
+                live.pic = Some((holder, layer));
+            }
+            let (holder, layer) = live.pic.as_ref().unwrap();
+            let r = px(s.r, k);
+            if fresh || live.sprite.draw != s.draw || layer.stale() {
+                layer.paint(s.r.w, s.r.h, k, |p| tile.draw(p, p.area(), live.motion.frame))?;
+                layer.visual.SetSize(Vector2 { X: r.w, Y: r.h })?;
+            }
+            holder.SetOffset(Vector3 { X: r.x, Y: r.y, Z: 0. })?;
+            live.sprite = s;
         }
         match self.out.ring {
             Some((r, q)) => {
@@ -676,7 +712,7 @@ impl Page {
     pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {
         let k = cx.scale;
         let key = p.and_then(|p| self.spot(p)?.pic.clone());
-        for live in self.sprites.values_mut() {
+        for live in self.sprites.values_mut().chain(self.body.iter_mut().flat_map(|b| b.sprites.values_mut())) {
             if !matches!(live.sprite.draw, Drawn::Jelly(_) | Drawn::Tactile(_)) {
                 continue;
             }
@@ -693,7 +729,7 @@ impl Page {
             let physical = px(r, k);
             layer.visual.SetSize(Vector2 { X: physical.w, Y: physical.h })?;
             if !cx.motion.reduced {
-                let dy = if cx.st.cfg.bar.edge == Edge::Bottom { -2.5 } else { 2.5 };
+                let dy = if cx.st.cfg.bar.edge == Edge::Bottom || !live.sprite.magnify { -2.5 } else { 2.5 };
                 go(&layer.visual, h!("Offset.Y"), None, if hot { dy * k } else { 0. }, cx.motion.feedback(), Duration::ZERO)?;
             }
         }
@@ -811,6 +847,7 @@ impl Page {
         let k = self.animation_scale?;
         self.sprites
             .values_mut()
+            .chain(self.body.iter_mut().flat_map(|b| b.sprites.values_mut()))
             .filter_map(|live| {
                 let Drawn::Tactile(tile) = &live.sprite.draw else { return None };
                 let (_, layer) = live.pic.as_ref()?;
@@ -851,7 +888,7 @@ pub struct Surface {
 }
 
 fn surface_palette(st: &State, what: &What) -> smooth_core::color::Palette {
-    if matches!(what, What::Island(smooth_core::config::Island::Apps)) {
+    if views::tactile(what) || matches!(what, What::Island(smooth_core::config::Island::Apps)) {
         crate::tactile3d::palette(st.material())
     } else {
         st.pal

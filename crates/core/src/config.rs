@@ -17,6 +17,7 @@ macro_rules! choice {
 }
 
 choice!(MaterialTheme { MatteObsidian, PorcelainWhite, TranslucentFrost });
+choice!(WallpaperMode { FollowMaterial, BlackGold, WhiteGold, Shadow, Off });
 choice!(IconStyle { Tactile3D, Jelly3D, Classic });
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -492,6 +493,7 @@ pub struct Bar {
     #[serde(alias = "jelly_icons", deserialize_with = "read_icon_style")]
     pub icon_style: IconStyle,
     pub material_mode: MaterialMode,
+    pub wallpaper: WallpaperMode,
     pub prefer_frost: bool,
     pub group_apps: bool,
     pub drawer_groups: BTreeMap<String, String>,
@@ -900,6 +902,7 @@ impl Default for Bar {
             drawer_columns: 0,
             icon_style: IconStyle::default(),
             material_mode: MaterialMode::default(),
+            wallpaper: WallpaperMode::default(),
             prefer_frost: false,
             group_apps: true,
             drawer_groups: Default::default(),

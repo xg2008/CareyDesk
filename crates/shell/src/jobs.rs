@@ -24,6 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 /// Everything that arrives from other threads.
 pub enum Msg {
     Bin(Option<crate::dock::Bin>),
+    WallImported(std::io::Result<()>),
     Selected(crate::pick::Purpose, Vec<String>),
     Converted(String, String, Option<String>),
     Folders(std::collections::HashMap<String, Vec<String>>),

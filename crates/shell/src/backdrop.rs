@@ -1,0 +1,500 @@
+//! A reversible child of Explorer. Never call SPI_SETDESKWALLPAPER or change
+//! Explorer styles: destroying our targets reveals even slideshows and per-display pictures.
+use smooth_compose::{Bitmap, Gfx, Layer};
+use smooth_core::config::{MaterialTheme as Theme, WallpaperMode as Mode};
+use smooth_platform::{util, wallpaper, wins};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::{Duration, Instant, SystemTime},
+};
+use windows::{
+    core::{w, Error, Interface, Result, BOOL, HSTRING},
+    Media::{
+        Core::MediaSource,
+        Playback::{MediaPlaybackState, MediaPlayer, MediaPlayerSurface},
+    },
+    Storage::StorageFile,
+    Win32::{
+        Foundation::*,
+        Graphics::Gdi::*,
+        System::{Power::*, WinRT::Composition::ICompositorDesktopInterop},
+        UI::WindowsAndMessaging::*,
+    },
+    UI::Composition::{CompositionStretch, CompositionSurfaceBrush, Desktop::DesktopWindowTarget},
+};
+use windows_numerics::Vector2;
+
+pub fn slot(mode: Mode, theme: Theme) -> Theme {
+    match mode {
+        Mode::BlackGold => Theme::MatteObsidian,
+        Mode::WhiteGold => Theme::PorcelainWhite,
+        Mode::Shadow => Theme::TranslucentFrost,
+        Mode::FollowMaterial | Mode::Off => theme,
+    }
+}
+fn stem(m: Theme) -> &'static str {
+    match m {
+        Theme::MatteObsidian => "blackgold",
+        Theme::PorcelainWhite => "whitegold",
+        Theme::TranslucentFrost => "shadow",
+    }
+}
+const TYPES: [&str; 5] = ["mp4", "jpg", "png", "webp", "jpeg"];
+fn roots() -> Vec<PathBuf> {
+    let mut r = vec![crate::app::file("wallpapers")];
+    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_owned)) {
+        r.push(dir.join("wallpapers"));
+    }
+    r
+}
+fn candidates(m: Theme, dirs: &[PathBuf]) -> Vec<PathBuf> {
+    dirs.iter().flat_map(|d| TYPES.map(|ext| d.join(format!("{}.{ext}", stem(m))))).filter(|p| p.metadata().is_ok_and(|f| f.is_file() && f.len() > 0)).collect()
+}
+pub fn resolve(m: Theme) -> Option<PathBuf> {
+    candidates(m, &roots()).into_iter().next()
+}
+
+// Run on the picker thread. Stage on the same volume, keep the old file and
+// publish only a complete copy. The desktop never has to read a partial MP4.
+pub fn import(m: Theme, src: &Path) -> io::Result<()> {
+    let ext = src.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    if !TYPES.contains(&ext.as_str()) || src.metadata()?.len() == 0 {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let dir = crate::app::file("wallpapers");
+    fs::create_dir_all(&dir)?;
+    let dest = dir.join(format!("{}.{ext}", stem(m)));
+    if src == dest {
+        return Ok(());
+    }
+    let id = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let tmp = dir.join(format!(".import-{id}"));
+    let save = || {
+        fs::copy(src, &tmp)?;
+        if dest.exists() {
+            fs::hard_link(&dest, dir.join(format!("{}-{id}.{ext}", stem(m))))?;
+        }
+        fs::rename(&tmp, &dest)
+    };
+    let result = save();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
+}
+
+#[derive(PartialEq, Debug)]
+enum Action {
+    Restore,
+    Pause,
+    Play,
+}
+fn action(enabled: bool, has_asset: bool, visible: bool, saver: bool, fullscreen: bool, covered: bool) -> Action {
+    if !enabled || !has_asset {
+        Action::Restore
+    } else if !visible || saver || fullscreen || covered {
+        Action::Pause
+    } else {
+        Action::Play
+    }
+}
+
+fn worker() -> Result<HWND> {
+    unsafe {
+        let pg = FindWindowW(w!("Progman"), None)?;
+        let mut out = 0;
+        SendMessageTimeoutW(pg, 0x052c, WPARAM(0xd), LPARAM(1), SMTO_ABORTIFHUNG, 800, Some(&mut out));
+        let valid = |h: HWND| wins::pid(h) == wins::pid(pg) && FindWindowExW(Some(h), None, w!("SHELLDLL_DefView"), None).is_err();
+        // Windows 11 raised desktop: both the wallpaper WorkerW and DefView
+        // are children of Progman. Older shells use two top-level siblings.
+        if FindWindowExW(Some(pg), None, w!("SHELLDLL_DefView"), None).is_ok() {
+            if let Ok(h) = FindWindowExW(Some(pg), None, w!("WorkerW"), None) {
+                if valid(h) {
+                    return Ok(h);
+                }
+            }
+        }
+        let mut h = GetTopWindow(None)?;
+        loop {
+            if wins::pid(h) == wins::pid(pg) && FindWindowExW(Some(h), None, w!("SHELLDLL_DefView"), None).is_ok() {
+                let next = FindWindowExW(None, Some(h), w!("WorkerW"), None)?;
+                if valid(next) {
+                    return Ok(next);
+                }
+                return Err(Error::from(E_FAIL));
+            }
+            h = GetWindow(h, GW_HWNDNEXT)?;
+        }
+    }
+}
+
+struct Coverage {
+    region: HRGN,
+    full: bool,
+    covered: bool,
+}
+unsafe extern "system" fn subtract(h: HWND, l: LPARAM) -> BOOL {
+    let c = unsafe { &mut *(l.0 as *mut Coverage) };
+    unsafe {
+        if !IsWindowVisible(h).as_bool()
+            || IsIconic(h).as_bool()
+            || wins::pid(h) == std::process::id()
+            || wins::cloaked(h)
+            || matches!(wins::class(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+        {
+            return BOOL(1);
+        }
+        if wins::fullscreen(util::id(h)).is_some() {
+            c.full = true;
+            return BOOL(0);
+        }
+        let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+        if ex & (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0 | WS_EX_TOOLWINDOW.0) == 0 {
+            let mut r = RECT::default();
+            if GetWindowRect(h, &mut r).is_ok() {
+                let cut = CreateRectRgnIndirect(&r);
+                c.covered = CombineRgn(Some(c.region), Some(c.region), Some(cut), RGN_DIFF) == NULLREGION;
+                let _ = DeleteObject(cut.into());
+                if c.covered {
+                    return BOOL(0);
+                }
+            }
+        }
+    }
+    BOOL(1)
+}
+fn blocked(monitors: &[util::Monitor]) -> (bool, bool) {
+    unsafe {
+        let mut c = Coverage { region: CreateRectRgn(0, 0, 0, 0), full: false, covered: false };
+        for m in monitors {
+            let r = CreateRectRgn(m.x, m.y, m.x + m.w, m.y + m.h);
+            CombineRgn(Some(c.region), Some(c.region), Some(r), RGN_OR);
+            let _ = DeleteObject(r.into());
+        }
+        let _ = EnumWindows(Some(subtract), LPARAM((&mut c as *mut Coverage) as isize));
+        let _ = DeleteObject(c.region.into());
+        (c.full, c.covered)
+    }
+}
+
+struct Child(HWND);
+impl Drop for Child {
+    fn drop(&mut self) {
+        unsafe {
+            if wins::pid(self.0) == std::process::id() {
+                let _ = DestroyWindow(self.0);
+            }
+        }
+    }
+}
+struct Screen {
+    _original: wallpaper::Picture,
+    _target: DesktopWindowTarget,
+    child: Child,
+}
+struct Movie {
+    player: MediaPlayer,
+    _surface: MediaPlayerSurface,
+    running: bool,
+}
+impl Drop for Movie {
+    fn drop(&mut self) {
+        let _ = self.player.Pause();
+        let _ = self.player.Close();
+    }
+}
+struct Scene {
+    screens: Vec<Screen>,
+    movie: Option<Movie>,
+    _still: Option<Layer>,
+    shown: bool,
+    opened: Instant,
+}
+impl Scene {
+    fn create(gfx: &Rc<Gfx>, monitors: &[util::Monitor], path: &Path) -> Result<Self> {
+        let c = &gfx.compositor;
+        let mut movie = None;
+        let mut still = None;
+        let brush: CompositionSurfaceBrush;
+        if path.extension().is_some_and(|e| e == "mp4") {
+            // Windows.Media.Playback uses the system MF pipeline and gives DWM
+            // its DXGI surface directly. No frame polling, audio session or CPU copy.
+            let player = MediaPlayer::new()?;
+            player.CommandManager()?.SetIsEnabled(false)?;
+            player.SetAutoPlay(false)?;
+            player.SetIsMuted(true)?;
+            player.SetIsLoopingEnabled(true)?;
+            let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_os_str()))?.join()?;
+            let source = MediaSource::CreateFromStorageFile(&file)?;
+            let surface = player.GetSurface(c)?;
+            brush = c.CreateSurfaceBrushWithSurface(&surface.CompositionSurface()?)?;
+            player.SetSource(&source)?;
+            movie = Some(Movie { player, _surface: surface, running: false });
+        } else {
+            let image = smooth_platform::image::load(&path.to_string_lossy(), 8192)?;
+            let layer = gfx.layer()?;
+            let b = Bitmap::new(image.w, image.h, image.bgra);
+            layer.paint(image.w as f32, image.h as f32, 1., |p| p.image(&b, p.area(), 0., 1.))?;
+            brush = layer.brush().clone();
+            still = Some(layer);
+        }
+        brush.SetStretch(CompositionStretch::UniformToFill)?;
+        brush.SetHorizontalAlignmentRatio(0.5)?;
+        brush.SetVerticalAlignmentRatio(0.5)?;
+        let host = worker()?;
+        if monitors.is_empty() {
+            return Err(Error::from(E_FAIL));
+        }
+        let mut screens = Vec::new();
+        for m in monitors {
+            let original = wallpaper::current(m.x, m.y);
+            let mut pos = POINT { x: m.x, y: m.y };
+            let (child, target) = unsafe {
+                ScreenToClient(host, &mut pos).ok()?;
+                let child = Child(CreateWindowExW(
+                    WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP,
+                    w!("Static"),
+                    w!("CareyDesk.Wallpaper"),
+                    WS_CHILD | WS_DISABLED,
+                    pos.x,
+                    pos.y,
+                    m.w,
+                    m.h,
+                    Some(host),
+                    None,
+                    None,
+                    None,
+                )?);
+                let target = c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(child.0, false)?;
+                (child, target)
+            };
+            let v = c.CreateSpriteVisual()?;
+            v.SetSize(Vector2 { X: m.w as f32, Y: m.h as f32 })?;
+            v.SetBrush(&brush)?;
+            target.SetRoot(&v)?;
+            screens.push(Screen { _original: original, child, _target: target });
+        }
+        Ok(Self { screens, movie, _still: still, shown: false, opened: Instant::now() })
+    }
+    fn update(&mut self, play: bool) -> Result<()> {
+        if self.screens.iter().any(|s| unsafe { !IsWindow(Some(s.child.0)).as_bool() }) {
+            return Err(Error::from(E_FAIL));
+        }
+        if let Some(m) = &mut self.movie {
+            if play != m.running {
+                if play {
+                    m.player.Play()?;
+                    self.opened = Instant::now();
+                } else {
+                    m.player.Pause()?;
+                }
+                m.running = play;
+            }
+            if !play {
+                return Ok(());
+            }
+            let session = m.player.PlaybackSession()?;
+            if session.PlaybackState()? == MediaPlaybackState::None && self.opened.elapsed() > Duration::from_secs(2) {
+                return Err(Error::from(E_FAIL));
+            }
+            if !self.shown && (session.NaturalVideoWidth()? == 0 || session.Position()?.Duration <= 0) {
+                if self.opened.elapsed() > Duration::from_secs(10) {
+                    return Err(Error::from(E_FAIL));
+                }
+                return Ok(());
+            }
+        }
+        if play && !self.shown {
+            for s in &self.screens {
+                unsafe {
+                    SetWindowPos(s.child.0, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW)?;
+                }
+            }
+            self.shown = true;
+        }
+        Ok(())
+    }
+}
+#[derive(Default)]
+pub struct Engine {
+    scene: Option<Scene>,
+    files: Vec<(PathBuf, Option<SystemTime>)>,
+    index: usize,
+    monitors: Vec<util::Monitor>,
+    generation: u64,
+}
+impl Engine {
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+    pub fn tick(&mut self, gfx: &Rc<Gfx>, mode: Mode, theme: Theme, visible: bool) -> u64 {
+        let files: Vec<_> = if mode == Mode::Off {
+            vec![]
+        } else {
+            candidates(slot(mode, theme), &roots())
+                .into_iter()
+                .map(|p| {
+                    let modified = p.metadata().and_then(|m| m.modified()).ok();
+                    (p, modified)
+                })
+                .collect()
+        };
+        let monitors = if files.is_empty() { Vec::new() } else { util::monitors() };
+        if self.files != files || self.monitors != monitors || self.generation != gfx.generation() {
+            self.reset();
+            self.files = files;
+            self.monitors = monitors;
+            self.generation = gfx.generation();
+        }
+        let mut status = SYSTEM_POWER_STATUS::default();
+        let saver = !self.files.is_empty() && unsafe { GetSystemPowerStatus(&mut status).is_ok() && status.SystemStatusFlag != 0 };
+        let (full, covered) = if visible && !saver && !self.monitors.is_empty() { blocked(&self.monitors) } else { (false, false) };
+        match action(mode != Mode::Off, !self.files.is_empty(), visible, saver, full, covered) {
+            Action::Restore => {
+                self.reset();
+                return 5000;
+            }
+            Action::Pause => {
+                if let Some(s) = &mut self.scene {
+                    if s.update(false).is_err() {
+                        self.scene = None;
+                    }
+                }
+                return 1000;
+            }
+            Action::Play => {}
+        }
+        while let Some((path, _)) = self.files.get(self.index) {
+            if self.scene.is_none() {
+                self.scene = Scene::create(gfx, &self.monitors, path).ok();
+            }
+            if let Some(scene) = &mut self.scene {
+                if scene.update(true).is_ok() {
+                    return if !scene.shown {
+                        100
+                    } else if scene.movie.is_some() {
+                        500
+                    } else {
+                        3000
+                    };
+                }
+            }
+            self.scene = None;
+            self.index += 1;
+        }
+        // A missing codec or invalid file must never expose a blank child.
+        // Retry transient failures after Explorer or the graphics driver recovers.
+        self.index = 0;
+        30_000
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn priority_and_empty_fallback() {
+        let root = std::env::temp_dir().join(format!("carey-slot-{}-{:?}", std::process::id(), SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos()));
+        let dirs = [root.join("user"), root.join("app")];
+        for d in &dirs {
+            fs::create_dir_all(d).unwrap();
+        }
+        for (theme, fixed, name) in [(Theme::MatteObsidian, Mode::BlackGold, "blackgold"), (Theme::PorcelainWhite, Mode::WhiteGold, "whitegold"), (Theme::TranslucentFrost, Mode::Shadow, "shadow")] {
+            assert_eq!(slot(Mode::default(), theme), theme);
+            assert_eq!(slot(fixed, Theme::TranslucentFrost), theme);
+            assert!(candidates(theme, &dirs).is_empty());
+            for (dir, ext) in [(1, "jpg"), (1, "mp4"), (0, "webp"), (0, "mp4")] {
+                let p = dirs[dir].join(format!("{name}.{ext}"));
+                fs::write(&p, [1]).unwrap();
+                assert_eq!(candidates(theme, &dirs)[0], p);
+            }
+            for p in candidates(theme, &dirs) {
+                fs::remove_file(p).unwrap();
+            }
+        }
+        for d in &dirs {
+            fs::remove_dir(d).unwrap();
+        }
+        fs::remove_dir(root).unwrap();
+    }
+    #[test]
+    fn power_visibility_and_restore() {
+        for bits in 0..64 {
+            let b = |n| bits & (1 << n) != 0;
+            let a = action(b(0), b(1), b(2), b(3), b(4), b(5));
+            assert_eq!(
+                a,
+                if bits & 3 != 3 {
+                    Action::Restore
+                } else if bits == 7 {
+                    Action::Play
+                } else {
+                    Action::Pause
+                }
+            );
+        }
+        let mut e = Engine::default();
+        e.files.push(("mock".into(), None));
+        e.reset();
+        e.reset();
+        assert!(e.files.is_empty() && e.scene.is_none());
+    }
+}
+
+/// Optional integration fixture, ordinary CI never touches Explorer. No target
+/// is shown and the Windows setting is not written, even during this probe.
+#[test]
+fn native_hidden_target_and_loop() -> Result<()> {
+    let Some(dir) = std::env::var_os("CAREY_WALL_FIXTURES") else { return Ok(()) };
+    use windows::Win32::System::WinRT::*;
+    unsafe {
+        RoInitialize(RO_INIT_SINGLETHREADED)?;
+    }
+    let _q =
+        unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
+    let gfx = Gfx::new()?;
+    let monitors = util::monitors();
+    assert!(!monitors.is_empty());
+    for name in ["frame.jpg", "frame.png", "frame.webp", "h264.mp4", "h265.mp4"] {
+        let path = Path::new(&dir).join(name);
+        if !path.exists() {
+            continue;
+        }
+        eprintln!("opening {name}");
+        let mut s = Scene::create(&gfx, &monitors, &path)?;
+        let h = s.screens[0].child.0;
+        assert!(!unsafe { IsWindowVisible(h) }.as_bool());
+        if let Some(m) = &s.movie {
+            let session = m.player.PlaybackSession()?;
+            m.player.Play()?;
+            let start = Instant::now();
+            let mut last = 0;
+            let mut loops = 0;
+            while start.elapsed() < Duration::from_secs(6) && loops < 2 {
+                unsafe {
+                    let mut msg = MSG::default();
+                    while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                        DispatchMessageW(&msg);
+                    }
+                }
+                let pos = session.Position()?.Duration;
+                if pos < last {
+                    loops += 1;
+                }
+                last = pos;
+                std::thread::sleep(Duration::from_millis(24));
+            }
+            eprintln!("{name} loops {loops}, size {}x{}, state {:?}", session.NaturalVideoWidth()?, session.NaturalVideoHeight()?, session.PlaybackState()?);
+            assert!(loops >= 1 && session.NaturalVideoWidth()? > 0);
+            assert!(m.player.IsMuted()?);
+            m.player.Pause()?;
+            m.player.Play()?;
+        }
+        s.update(false)?;
+        drop(s);
+        assert!(!unsafe { IsWindow(Some(h)) }.as_bool());
+    }
+    Ok(())
+}

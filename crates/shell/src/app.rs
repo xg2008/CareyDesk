@@ -36,6 +36,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    Backdrop,
     Layout,
     Shutdown,
     Bin,
@@ -151,6 +152,7 @@ pub struct Run {
 }
 
 pub struct App {
+    backdrop: crate::backdrop::Engine,
     pub gfx: Rc<Gfx>,
     pub st: State,
     pub motion: Motion,
@@ -356,6 +358,7 @@ impl App {
             revealed: None,
             game: false,
             visible: true,
+            backdrop: Default::default(),
             listening: false,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
@@ -403,7 +406,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Folders, Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Backdrop, Tick::Folders, Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -623,6 +626,14 @@ impl App {
 
     fn tick(&mut self, t: Tick) {
         match t {
+            Tick::Backdrop => {
+                if !self.run.trial && !self.run.hands_off {
+                    let delay = self.backdrop.tick(&self.gfx, self.st.cfg.bar.wallpaper, self.st.material(), self.visible);
+                    if self.st.cfg.bar.wallpaper != smooth_core::config::WallpaperMode::Off {
+                        self.after(Tick::Backdrop, delay);
+                    }
+                }
+            }
             Tick::Layout => self.layout_retry(),
             Tick::Shutdown => self.shutdown_tick(),
             Tick::Desktop => {
@@ -845,6 +856,7 @@ impl App {
                 let look = util::system_look();
                 if look != self.st.look {
                     self.st.look = look;
+                    self.after(Tick::Backdrop, 0);
                     self.look();
                     self.restyle();
                     self.wallpaper();
@@ -863,10 +875,16 @@ impl App {
             Ev::Visible(on) => {
                 self.screen_time();
                 self.visible = on;
+                self.after(Tick::Backdrop, 0);
                 self.dirty |= topic::CLOCK;
             }
-            Ev::Power => self.power(),
+            Ev::Power => {
+                self.power();
+                self.after(Tick::Backdrop, 0);
+            }
             Ev::Explorer => {
+                self.backdrop.reset();
+                self.after(Tick::Backdrop, 1000);
                 // A new taskbar knows nothing about the old one, nor about our strips.
                 if !self.run.trial {
                     taskbar::cover_again();
@@ -1027,6 +1045,14 @@ impl App {
                 self.after(Tick::Bin, 2000);
             }
             Msg::ExitFailed => self.say("未能完全退出", "Windows 拒绝操作或无法安全识别进程"),
+            Msg::WallImported(result) => match result {
+                Ok(()) => {
+                    self.after(Tick::Backdrop, 0);
+                    self.dirty |= topic::VIEW;
+                    self.say("壁纸已导入", "当前槽位优先使用 MP4");
+                }
+                Err(e) => self.say("导入壁纸失败", &e.to_string()),
+            },
             Msg::Selected(purpose, paths) => self.selected_paths(purpose, paths),
             Msg::Converted(title, body, path) => {
                 self.say(&title, &body);
@@ -2469,6 +2495,9 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.drawer_pins != now.bar.drawer_pins {
             crate::search::pins_changed(&mut self.st);
         }
+        if was.bar.wallpaper != now.bar.wallpaper || was.bar.material_mode != now.bar.material_mode || was.bar.prefer_frost != now.bar.prefer_frost {
+            self.after(Tick::Backdrop, 0);
+        }
         if was.bar.icons != now.bar.icons
             || was.bar.magnify != now.bar.magnify
             || was.bar.icon_style != now.bar.icon_style
@@ -2511,6 +2540,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        self.backdrop.reset();
         crate::dock::bind(self.host, None);
         crate::dock::bind_key(self.host, crate::dock::TOPMOST, None);
         if let Some(sync) = self.photo_sync.take() {

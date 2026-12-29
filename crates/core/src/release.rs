@@ -29,6 +29,9 @@ impl Version {
         if matches!(s, "v2.21" | "2.21") {
             return Some(Version(2, 2, 1));
         }
+        if matches!(s, "v2.30" | "2.30") {
+            return Some(Version(2, 3, 0));
+        }
         let mut n = s.strip_prefix('v').unwrap_or(s).split('.').map(|p| p.parse::<u32>().ok().filter(|_| p.bytes().all(|b| b.is_ascii_digit())));
         let v = Version(n.next()??, n.next()??, n.next().unwrap_or(Some(0))?);
         n.next().is_none().then_some(v)

@@ -1,4 +1,4 @@
-# CareyDesk v2.21
+# CareyDesk v2.30
 
 CareyDesk 是 Windows 11 x64 上的桌面栏和应用启动器。它基于 [Smooth](https://github.com/fursonek/smooth) 独立开发，退出后会恢复 Windows 原生任务栏。
 
@@ -56,9 +56,21 @@ CareyDesk 贡献者于 2026-12-27 基于 [Smooth 54532c4](https://github.com/fur
 - 调整悬浮窗口的布局，减少 Wallpaper Engine 将桌面栏误判为全屏应用而暂停壁纸的情况。
 - 与支持联动的 CareyClash 实时毛玻璃窗口共享图标位置，窗口底边与栏顶保持 10 px 间距。
 
+## 材质与可选壁纸
+
+在「设置 → 外观与任务栏」选择跟随系统或点击材质预览。默认按材质查找本地壁纸，关闭后立即显示 Windows 原桌面。安装包不含壁纸，不会自动下载。可用「导入本地壁纸」将单个文件复制到当前槽位，也可将可选的 `CareyDesk-wallpapers.zip` 解压到 `%LOCALAPPDATA%\CareyDesk\wallpapers`。该目录优先于程序旁的 `wallpapers` 文件夹。
+
+| 材质 | 文件主名 |
+| --- | --- |
+| 哑光黑曜石 | `blackgold` |
+| 陶瓷白 | `whitegold` |
+| 半透明冰晶 | `shadow` |
+
+同一目录优先播放 MP4，再尝试 JPG、PNG、WebP 或 JPEG。视频静音循环，H.265 需要系统具备 HEVC 解码能力。找不到可用文件时保持原桌面。壁纸在 Explorer 图标下方单独显示，关闭、退出或卸载均不改写系统壁纸。为保护个人文件，替换同名资源时会保留带时间戳的旧文件。
+
 ## 安装、更新与还原
 
-核对 `SHA256SUMS.txt` 后运行 `CareyDesk_v2.21_Setup.exe`。安装器和所有程序均使用当前用户权限（`asInvoker`）。首次安装可取消勾选实用工具箱。再次运行安装器可选“升级 / 修复”或“一键卸载并还原”。卸载会退出本安装目录的程序，还原任务栏和看图器关联，移除自启、快捷方式和安装文件。个人配置与待办默认保留，可勾选清除。
+核对 `SHA256SUMS.txt` 后运行 `CareyDesk_v2.30_Setup.exe`。安装器和所有程序均使用当前用户权限（`asInvoker`）。首次安装可取消勾选实用工具箱。再次运行安装器可选“升级 / 修复”或“一键卸载并还原”。卸载会退出本安装目录的程序，还原任务栏和看图器关联，移除自启、快捷方式和安装文件。个人配置与待办默认保留，可勾选清除。
 
 安装工具箱后，CareyDesk 和 CareyFiles 默认用 CareyPhoto 打开图片，不弹出默认应用设置。Windows 已保护的默认选择保持不变。关闭“设置 → 实用工具 → 默认使用秒开看图器”即可还原 CareyDesk 改过的关联。升级保留 `config.toml` 中的 `photo_viewer_default = false`。
 
@@ -85,11 +97,18 @@ cargo build --workspace --release --locked
 
 ```powershell
 $env:RUSTFLAGS = '-C link-self-contained=yes -C linker=rust-lld -C linker-flavor=ld.lld'
+$env:RUSTFLAGS += " --remap-path-prefix=$HOME=/build/home --remap-path-prefix=$((Get-Location).Path)=/build/CareyDesk"
 $env:WINDRES = (Get-Command windres.exe).Source
 $env:AR = (Get-Command ar.exe).Source
 ```
 
-Cargo 版本为 `2.2.1`，公开显示为 `2.21`。发布标签请使用 `v2.2.1`，以便旧版更新器正确识别。安装包的 `--verify-payload` 只核验内置文件并输出 SHA-256，不执行安装。v1.01 的内置更新只下载主程序，首次升级请用安装包补齐工具箱。发布时上传 `CareyDesk_v2.21_Setup.exe`、`CareyDesk.exe` 和 `CareyDesk-tools.zip`。可附上 `SHA256SUMS.txt` 供手动核对。对外分发时请提供同一提交的完整对应源码和构建脚本。
+Cargo 版本为 `2.3.0`，公开显示为 `2.30`。发布标签请使用 `v2.3.0`，以便旧版更新器正确识别。安装包的 `--verify-payload` 只核验内置文件并输出 SHA-256，不执行安装。v1.01 的内置更新只下载主程序，首次升级请用安装包补齐工具箱。发布时上传 `CareyDesk_v2.30_Setup.exe`、`CareyDesk.exe` 和 `CareyDesk-tools.zip`。可附上 `SHA256SUMS.txt` 供手动核对。对外分发时请提供同一提交的完整对应源码和构建脚本。
+
+### 本地验证
+
+用 `CareyDesk.exe --render tactile-panels panels.png` 渲染示例面板，另可选 `tactile-3materials` 和 `tactile-8sculptures`。示例不读取个人剪贴板。
+
+在有交互桌面的 Windows 机器上，可将环境变量 `CAREY_WALL_FIXTURES` 设为测试素材目录，再运行 `cargo test -p smooth-shell --locked native_hidden_target_and_loop -- --nocapture`。测试仅读取该目录里存在的 `frame.jpg`、`frame.png`、`frame.webp`、`h264.mp4` 和 `h265.mp4`。视频请用一秒左右的短片。测试在隐藏窗口检查循环、静音和窗口回收，不改写系统壁纸。
 
 ## Credits and licence
 

@@ -67,6 +67,8 @@ pub enum Call {
 }
 
 thread_local! {
+    static LOCKED:Cell<bool>=const {Cell::new(false)};
+    static SCREEN_ON:Cell<bool>=const {Cell::new(true)};
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
     static TEXT_CURSOR: Cell<bool> = const { Cell::new(false) };
     static HIGH: Cell<u16> = const { Cell::new(0) };
@@ -194,14 +196,21 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 PBT_POWERSETTINGCHANGE => {
                     let s = &*(l.0 as *const POWERBROADCAST_SETTING);
                     if s.PowerSetting == windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE {
-                        push(Ev::Visible(s.Data[0] != 0));
+                        SCREEN_ON.set(s.Data[0] != 0);
+                        push(Ev::Visible(SCREEN_ON.get() && !LOCKED.get()));
                     }
                 }
                 _ => push(Ev::Power),
             },
             WM_WTSSESSION_CHANGE => match w.0 as u32 {
-                WTS_SESSION_LOCK => push(Ev::Visible(false)),
-                WTS_SESSION_UNLOCK => push(Ev::Visible(true)),
+                WTS_SESSION_LOCK => {
+                    LOCKED.set(true);
+                    push(Ev::Visible(false));
+                }
+                WTS_SESSION_UNLOCK => {
+                    LOCKED.set(false);
+                    push(Ev::Visible(SCREEN_ON.get()));
+                }
                 _ => {}
             },
             WM_QUERYENDSESSION => {

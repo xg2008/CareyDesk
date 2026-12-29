@@ -233,14 +233,24 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
     t.starts_with('#').then(|| smooth_core::color::Color::parse(t)).flatten()
 }
 
-/// Corner radius of the glass (CareyDesk v2.1: crisp rectangular cards with subtle corners).
+pub fn tactile(w: &What) -> bool {
+    matches!(w, What::Home | What::Drawer | What::DrawerEdit(..) | What::Settings(_) | What::PowerDialog(_) | What::ConfirmUninstall | What::Menu(_) | What::Clips)
+}
+
+fn panel_style(ui: &mut Ui, w: &What) {
+    if tactile(w) {
+        ui.c = crate::tactile3d::palette(ui.st.material());
+        ui.tactile = true;
+    }
+}
 pub fn radius(w: &What, _h: f32) -> f32 {
     match w {
         What::TopBar | What::Player { fullscreen: true } => 0.0,
         What::TopIsland(smooth_core::config::IslandStyle::Notch) => topbar::NOTCH_RADIUS,
         What::TopIsland(_) => _h / 2.0,
         What::Island(_) => _h * 0.46,
-        What::Menu(_) => 8.0,
+        What::Menu(_) => 16.,
+        _ if tactile(w) => 24.,
         What::Carried(_) => 8.0,
         What::Tip(_) => 6.0,
         What::Widget(_) | What::Weather | What::Windows(_) => 10.0,
@@ -270,6 +280,13 @@ fn whole_page(w: &What) -> bool {
     )
 }
 pub fn draw(ui: &mut Ui, w: &What) {
+    panel_style(ui, w);
+    if tactile(w) {
+        let r = ui.p.area().inset(0.8, 0.8);
+        let q = radius(w, r.h);
+        ui.p.fill_gradient(r, q, &[(0., ui.c.tint.0), (1., ui.c.tint.1)], false);
+        ui.p.stroke(r, q, 1., ui.c.rim);
+    }
     if whole_page(w) {
         let h = size(ui.st, ui.p.shared(), ui.ctx, w).1;
         if h > ui.p.area().h + 0.01 {
@@ -321,6 +338,7 @@ fn draw_page(ui: &mut Ui, w: &What) {
 
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
 pub fn body(ui: &mut Ui, w: &What) {
+    panel_style(ui, w);
     if whole_page(w) {
         return draw_page(ui, w);
     }

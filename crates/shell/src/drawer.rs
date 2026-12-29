@@ -132,9 +132,18 @@ fn tile(ui: &mut Ui, r: Rect, id: &str) {
     let name = st.cfg.bar.drawer_names.get(id).cloned().unwrap_or_else(|| st.app_name(id));
     let menu = Act::Open(What::Menu(Menu::DrawerTile(id.into())));
     let q = r.inset(2., 2.);
-    ui.spot(q, &name, 12., Act::Launch(id.into())).alt = menu.clone();
+    let sprite = format!("drawer:{id}");
+    let spot = ui.spot(q, &name, 12., Act::Launch(id.into()));
+    spot.alt = menu.clone();
+    spot.pic = Some(sprite.clone());
     let key = st.cfg.bar.icons.get(id).map_or(id, String::as_str);
-    ui.picture(&IconRef::App(key.into()), rect(q.cx() - 20., q.y + 9., 40., 40.));
+    use crate::{
+        tactile3d::{AppIcon, Content, Tile},
+        ui::{Drawn, Sprite},
+    };
+    let disk = rect(q.cx() - 28., q.y - 1., 56., 56.);
+    let icon = AppIcon(ui.p.sees(disk).then(|| st.icon(key)).flatten());
+    ui.out.sprites.push(Sprite { key: sprite, r: disk, draw: Drawn::Tactile(Tile(st.material(), Content::App(icon, name.clone(), None))), magnify: false });
     ui.center(&name, rect(q.x + 2., q.y + 54., q.w - 4., 21.), 12., 450, ui.c.text);
     let (pin, opacity) = dot(st.pins().iter().any(|x| x == id), st.drawer.hover.as_deref() == Some(id), st.drawer.manage);
     let hit = rect(q.x, q.y, 18., 18.);
@@ -158,7 +167,7 @@ pub fn body(ui: &mut Ui) {
     for (title, apps) in rows {
         let mut head = a.cut_top(TITLE).inset(6., 0.);
         let width = (ui.p.measure(&title, 14., 600) + 12.).min(head.w - 48.);
-        ui.text(&title, head.cut_left(width), 14., 600, ui.c.text);
+        ui.text(&title, head.cut_left(width), 14., 600, ui.c.accent);
         ui.text(&apps.len().to_string(), head, 12., 500, ui.c.dim);
         for row in apps.chunks(n) {
             for (id, r) in row.iter().zip(a.cut_top(TILE).columns(n, 0.)) {

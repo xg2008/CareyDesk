@@ -28,8 +28,17 @@ impl App {
     pub fn act(&mut self, a: Act, at: At) {
         let (front, full, down) = self.st.desktop.take_focus(self.st.active);
         // Keep the minimized-window snapshot available until removal is confirmed.
-        if !matches!(a, Act::ReturnDesktop | Act::ToggleShowDesktop | Act::Toggle(What::TopMenu)
-            | Act::Open(What::Settings(_) | What::ConfirmUninstall) | Act::ToggleUninstallData | Act::ConfirmRemoval | Act::Quit) && self.st.desktop.reset() {
+        if !matches!(
+            a,
+            Act::ReturnDesktop
+                | Act::ToggleShowDesktop
+                | Act::Toggle(What::TopMenu)
+                | Act::Open(What::Settings(_) | What::ConfirmUninstall)
+                | Act::ToggleUninstallData
+                | Act::ConfirmRemoval
+                | Act::Quit
+        ) && self.st.desktop.reset()
+        {
             self.dirty |= topic::VIEW;
         }
         // A menu is gone once something was chosen from it.
@@ -105,6 +114,8 @@ impl App {
             Act::StartCountdown => self.submit(Field::Timer),
             Act::Browse(purpose) => crate::pick::browse(self.link.clone(), purpose),
             Act::Convert(target) => self.convert(target),
+            Act::Arroxy => self.arroxy(),
+            Act::Project(action) => self.project_action(action),
             Act::AddFence => self.add_fence(),
             Act::FencePage(i, next) => {
                 let page = self.st.fence_pages.entry(i).or_default();
@@ -257,6 +268,7 @@ impl App {
             Act::StashPin(id) => {
                 if let Some(i) = self.st.stash.items.iter_mut().find(|i| i.id == id) {
                     i.pinned ^= true;
+                    self.st.stash.items.sort_by_key(|i| !i.pinned);
                 }
                 self.forget_pictures(vec![]);
             }
@@ -407,16 +419,16 @@ impl App {
             }
 
             Act::Tray(i) => {
-                if self.st.tray.get(i).is_some_and(|t| {
-                    t.tip.to_lowercase().contains("careyclash") || t.pin_key.to_lowercase().contains("careyclash")
-                }) {
+                if self.st.tray.get(i).is_some_and(|t| t.tip.to_lowercase().contains("careyclash") || t.pin_key.to_lowercase().contains("careyclash")) {
                     return self.clash(at, front, down);
                 }
                 if let Some(t) = self.st.tray.get(i) {
                     let pid = tray::owner_pid(t);
                     if !wins::is_shell(pid) {
                         let handles: Vec<_> = self.st.wins.iter().filter(|w| w.pid == pid && wins::exists(w.hwnd)).map(|w| w.hwnd).collect();
-                        if self.toggle_windows(&handles, front, None) { return; }
+                        if self.toggle_windows(&handles, front, None) {
+                            return;
+                        }
                     }
                 }
                 let again = self.tray_click.take().is_some_and(|(k, t)| k == i && t.elapsed() < tray::double_click_time());
@@ -457,7 +469,9 @@ impl App {
                     Act::PhotoViewer => tools::open_photo_viewer,
                     _ => tools::launch_disk_cleaner,
                 };
-                util::thread("companion", move || { launch(); });
+                util::thread("companion", move || {
+                    launch();
+                });
             }
             Act::Url(u) => {
                 self.expect();
@@ -496,30 +510,16 @@ impl App {
                 crate::careydesk::open_in_t3_and_web(t3_id, "http://127.0.0.1:4399/".into(), false);
             }
             Act::DispatchTask(date, task_id) => {
-                let existing_thread = self
-                    .st
-                    .hub
-                    .tasks
-                    .iter()
-                    .find(|t| t.id == task_id)
-                    .map(|t| t.dispatched_thread_id.clone())
-                    .unwrap_or_default();
+                let existing_thread = self.st.hub.tasks.iter().find(|t| t.id == task_id).map(|t| t.dispatched_thread_id.clone()).unwrap_or_default();
                 let t3_id = self.st.t3().map(|a| a.id.clone());
-                self.st.hub_msg = if existing_thread.is_empty() {
-                    "正在一键生成提示词并跳转 T3 对话…".into()
-                } else {
-                    "正在跳转已安排的 T3 对话…".into()
-                };
+                self.st.hub_msg = if existing_thread.is_empty() { "正在一键生成提示词并跳转 T3 对话…".into() } else { "正在跳转已安排的 T3 对话…".into() };
                 self.dirty |= topic::VIEW;
                 self.expect();
                 self.close(false);
                 crate::careydesk::dispatch_workbench_task(date, task_id, existing_thread, t3_id, self.link.clone());
             }
             Act::OpenMediaFeature(idx) => {
-                let url = crate::careydesk::MEDIA_MODULES
-                    .get(idx)
-                    .map(|(_, u)| (*u).to_string())
-                    .unwrap_or_else(|| "http://127.0.0.1:4399/media".into());
+                let url = crate::careydesk::MEDIA_MODULES.get(idx).map(|(_, u)| (*u).to_string()).unwrap_or_else(|| "http://127.0.0.1:4399/media".into());
                 let t3_id = self.st.t3().map(|a| a.id.clone());
                 self.expect();
                 self.close(false);
@@ -552,13 +552,7 @@ impl App {
                 let new_idx = self.st.cfg.bar.categories.len();
                 let new_name = name.clone();
                 self.set(move |c| {
-                    c.bar.categories.push(smooth_core::config::CustomCategory {
-                        slot,
-                        name: new_name,
-                        enabled: true,
-                        customized: true,
-                        apps: vec![],
-                    });
+                    c.bar.categories.push(smooth_core::config::CustomCategory { slot, name: new_name, enabled: true, customized: true, apps: vec![] });
                     c.bar.sync_category_order();
                 });
                 self.st.cat_selected = new_idx.min(self.st.cfg.bar.categories.len().saturating_sub(1));
@@ -581,10 +575,7 @@ impl App {
                     if let Some(cat) = c.bar.categories.get(idx) {
                         if matches!(
                             cat.slot,
-                            smooth_core::config::Island::DeskCustom1
-                                | smooth_core::config::Island::DeskCustom2
-                                | smooth_core::config::Island::DeskCustom3
-                                | smooth_core::config::Island::DeskCustom4
+                            smooth_core::config::Island::DeskCustom1 | smooth_core::config::Island::DeskCustom2 | smooth_core::config::Island::DeskCustom3 | smooth_core::config::Island::DeskCustom4
                         ) {
                             c.bar.categories.remove(idx);
                             c.bar.sync_category_order();
@@ -770,23 +761,9 @@ impl App {
             let k = s.scale;
             let icon_cx = s.m.x + (at.from.cx() * k).round() as i32;
             let bar_top = s.m.y + s.m.h - ((crate::layout::STRIP + 4.0) * k).round() as i32;
-            crate::careydesk::AnchorPx {
-                icon_cx,
-                bar_top,
-                work_left: s.m.x,
-                work_top: s.m.y,
-                work_right: s.m.x + s.m.w,
-                work_bottom: s.m.y + s.m.h,
-            }
+            crate::careydesk::AnchorPx { icon_cx, bar_top, work_left: s.m.x, work_top: s.m.y, work_right: s.m.x + s.m.w, work_bottom: s.m.y + s.m.h }
         } else {
-            crate::careydesk::AnchorPx {
-                icon_cx: 960,
-                bar_top: 1000,
-                work_left: 0,
-                work_top: 0,
-                work_right: 1920,
-                work_bottom: 1080,
-            }
+            crate::careydesk::AnchorPx { icon_cx: 960, bar_top: 1000, work_left: 0, work_top: 0, work_right: 1920, work_bottom: 1080 }
         }
     }
 
@@ -794,22 +771,26 @@ impl App {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
     fn is_clash(&self, id: &str) -> bool {
-        crate::careydesk::clash_exe(id) || self.st.app(id).is_some_and(|a| crate::careydesk::clash_exe(&a.target))
+        crate::careydesk::clash_exe(id)
+            || self.st.app(id).is_some_and(|a| crate::careydesk::clash_exe(&a.target))
             || self.st.wins.iter().any(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id) && crate::careydesk::clash_exe(&w.exe))
     }
     fn clash(&mut self, at: At, front: isize, down: Instant) {
         self.close(false);
-        crate::careydesk::toggle_clash(self.anchor_px(at), crate::careydesk::find_careyclash_tray(&self.st),
-            crate::careydesk::find_careyclash_app_id(&self.st), down, front);
+        crate::careydesk::toggle_clash(self.anchor_px(at), crate::careydesk::find_careyclash_tray(&self.st), crate::careydesk::find_careyclash_app_id(&self.st), down, front);
     }
     fn app(&mut self, id: &str, monitor: isize, front: isize) {
         let mut handles = self.windows_of(id, monitor);
         handles.retain(|&h| wins::exists(h));
-        if self.toggle_windows(&handles, front, Some(id)) { return; }
+        if self.toggle_windows(&handles, front, Some(id)) {
+            return;
+        }
         if id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
             self.expect();
             self.close(false);
-            util::thread("explorer", || { util::run("explorer.exe", "", false); });
+            util::thread("explorer", || {
+                util::run("explorer.exe", "", false);
+            });
         } else {
             self.launch(id.to_string(), false);
         }
@@ -818,10 +799,14 @@ impl App {
         let Some(&first) = windows.first() else { return false };
         self.close(false);
         if windows.contains(&front) && crate::desktop::visible(front) {
-            if let Some(id) = id { self.poke(id, Poke::Dip); }
+            if let Some(id) = id {
+                self.poke(id, Poke::Dip);
+            }
             wins::minimize(front);
         } else {
-            if let Some(id) = id { self.poke(id, Poke::Hop(STEP)); }
+            if let Some(id) = id {
+                self.poke(id, Poke::Hop(STEP));
+            }
             wins::activate(first);
         }
         true
@@ -951,6 +936,10 @@ impl App {
             Field::LayoutName => self.layout_action(crate::arrange::Action::Save, self.st.monitor),
             Field::Keyword => self.layout_action(crate::arrange::Action::Keyword, self.st.monitor),
             Field::FenceName => {
+                if let Some(What::Project(p)) = self.panel().cloned() {
+                    self.submit_project(p, &text);
+                    return;
+                }
                 if let Some(What::RenameFence(i)) = self.panel().cloned().filter(|_| !text.is_empty()) {
                     self.set(|c| {
                         if let Some(z) = c.fences.zones.get_mut(i) {
@@ -1050,7 +1039,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::DesktopKey | Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::TopmostKey | Field::DesktopKey | Field::Name | Field::Font | Field::Github => self.set_field(None),
             Field::CategoryNew => {
                 let at = self.keyboard();
                 self.act(Act::CatAdd, at);
@@ -1071,6 +1060,8 @@ impl App {
         let Some(f) = self.st.field else { return };
         let t = self.st.draft(f).trim().to_string();
         match f {
+            Field::TopmostKey if crate::dock::valid(&t) => self.set(|c| c.general.topmost_key = t),
+            Field::TopmostKey => self.say("置顶快捷键格式无效", "例如 Alt + T"),
             Field::DesktopKey if crate::dock::valid(&t) => self.set(|c| c.general.desktop_key = t),
             Field::DesktopKey => self.say("快捷键格式无效", "请使用修饰键和字母、数字、空格或功能键"),
             Field::Name => self.set(|c| c.general.name = t),

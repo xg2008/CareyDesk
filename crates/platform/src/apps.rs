@@ -397,7 +397,7 @@ pub fn recent(max: usize) -> Vec<(String, String)> {
     }
     out
 }
-fn link_target(lnk: &str) -> Option<String> {
+pub fn link_target(lnk: &str) -> Option<String> {
     unsafe {
         let i: IShellItem2 = SHCreateItemFromParsingName(&HSTRING::from(lnk), None).ok()?;
         Some(prop(&i, &PKEY_Link_TargetParsingPath)).filter(|t| !t.is_empty())

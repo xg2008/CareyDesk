@@ -152,8 +152,9 @@ impl Stash {
         gone.extend(self.limit_history());
         gone
     }
-    /// A shared FIFO for both kinds, including history read from older profiles.
+    /// Keep pinned entries first, preserving arrival order within each group.
     pub fn limit_history(&mut self) -> Vec<String> {
+        self.items.sort_by_key(|x| !x.pinned);
         if self.items.len() <= Self::HISTORY {
             return vec![];
         }
@@ -242,6 +243,18 @@ mod tests {
     }
     const PICTURE: Picture = Picture { w: 8, h: 6, bytes: 900 };
 
+    #[test]
+    fn pinned_survives_overflow() {
+        let mut s = Stash::default();
+        s.push(image(0), 0, None);
+        s.items[0].pinned = true;
+        for i in 1..30 {
+            s.push(text(&i.to_string()), i, None);
+        }
+        assert_eq!(s.items.len(), 10);
+        assert_eq!(s.items[0].kind, image(0));
+        assert_eq!(s.items[1].kind, text("29"));
+    }
     #[test]
     fn moves_up_and_forgets() {
         let mut s = Stash::default();

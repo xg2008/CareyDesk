@@ -18,12 +18,19 @@ pub enum Purpose {
     ConvertFiles,
     Output,
     Documents,
+    DefaultRoot,
+    MoveRoot(String, bool),
+    Profile(bool),
     Fence(String),
 }
 
 pub fn browse(link: Link, purpose: Purpose) {
     smooth_platform::util::thread("picker", move || {
-        let paths = selected(matches!(purpose, Purpose::ConvertFiles), matches!(purpose, Purpose::Music)).unwrap_or_default();
+        let paths = if let Purpose::Profile(export) = purpose {
+            crate::profile::choose(export).into_iter().collect()
+        } else {
+            selected(matches!(purpose, Purpose::ConvertFiles), matches!(purpose, Purpose::Music)).unwrap_or_default()
+        };
         link.send(Msg::Selected(purpose, paths));
     });
 }

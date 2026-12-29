@@ -104,13 +104,9 @@ pub fn read_changed(owner: isize, last: &mut u32) -> Option<Clip> {
 fn read_open() -> Option<Clip> {
     unsafe {
         let has = |f: u32| IsClipboardFormatAvailable(f).is_ok();
-        for name in [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("Clipboard Viewer Ignore")] {
-            if has(RegisterClipboardFormatW(name)) {
-                return None;
-            }
-        }
+        let excluded = [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("Clipboard Viewer Ignore")].iter().any(|name| has(RegisterClipboardFormatW(*name)));
         let history = RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory"));
-        if has(history) && bytes(history).is_some_and(|b| b.first() == Some(&0)) {
+        if !allowed_history(excluded, has(history).then(|| bytes(history).unwrap_or_default()).as_deref()) {
             return None;
         }
         if has(CF_HDROP.0 as u32) {
@@ -243,4 +239,16 @@ mod tests {
         assert_eq!((back.w, back.h), (3, 2));
         assert_eq!(back.bgra, want.into_iter().chain([[0, 0, 0, 255]; 3]).flatten().collect::<Vec<u8>>());
     }
+}
+
+fn allowed_history(excluded: bool, flag: Option<&[u8]>) -> bool {
+    !excluded && flag.is_none_or(|b| b.starts_with(&1u32.to_le_bytes()))
+}
+#[test]
+fn sensitive_flags() {
+    assert!(allowed_history(false, None));
+    assert!(allowed_history(false, Some(&[1, 0, 0, 0])));
+    assert!(!allowed_history(true, None));
+    assert!(!allowed_history(false, Some(&[0; 4])));
+    assert!(!allowed_history(false, Some(&[])));
 }

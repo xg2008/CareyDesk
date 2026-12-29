@@ -157,7 +157,7 @@ impl ToolSwap {
         let Ok(mut entries) = fs::read_dir(dir) else { return false };
         entries.all(|entry| {
             let Ok(entry) = entry else { return false };
-            entry.file_type().is_ok_and(|t| t.is_file()) && tools::COMPANIONS.iter().chain(tools::NOTICES).any(|name| entry.file_name() == *name)
+            entry.file_type().is_ok_and(|t| t.is_file()) && (entry.file_name() == crate::arroxy::FILE || tools::COMPANIONS.iter().chain(tools::NOTICES).any(|name| entry.file_name() == *name))
         })
     }
 
@@ -168,6 +168,11 @@ impl ToolSwap {
         // A portable executable can be next to somebody else's tools directory.
         // Only switch folders we can identify as companion installations.
         if live.exists() && !Self::owned_folder(&live) {
+            let _ = fs::remove_dir_all(stage);
+            return None;
+        }
+        let portable = live.join(crate::arroxy::FILE);
+        if portable.is_file() && fs::copy(&portable, stage.join(crate::arroxy::FILE)).is_err() {
             let _ = fs::remove_dir_all(stage);
             return None;
         }
@@ -337,6 +342,9 @@ mod tests {
     use super::*;
     #[test]
     fn validates_both_tag_styles_and_asset_bytes() {
+        let target = release::Version::parse("v2.2.0").unwrap();
+        assert!(target > release::Version::parse("2.1.1").unwrap());
+        assert!(version_matches("CareyDesk 2.2.0", target));
         for tag in ["v2.00", "v2.0.0"] {
             assert!(version_matches("CareyDesk 2.0.0", release::Version::parse(tag).unwrap()));
         }
@@ -393,11 +401,13 @@ mod tests {
         assert!(ToolSwap::activate(&dir).is_none());
         assert_eq!(fs::read(live.join("unrelated")).unwrap(), b"keep");
         fs::remove_file(live.join("unrelated")).unwrap();
+        fs::write(live.join(crate::arroxy::FILE), b"external").unwrap();
         for keep in [false, true] {
             assert!(stage_tools(&dir, &zip));
             let swap = ToolSwap::activate(&dir).unwrap();
             assert_eq!(fs::read(live.join("CareyPhoto.exe")).unwrap(), b"new");
             swap.finish(keep);
+            assert_eq!(fs::read(live.join(crate::arroxy::FILE)).unwrap(), b"external");
             let expected: &[u8] = if keep { b"new" } else { b"original" };
             assert_eq!(fs::read(live.join("CareyFiles.exe")).unwrap(), expected);
             assert_eq!(live.join("CareyPhoto.exe").exists(), keep);

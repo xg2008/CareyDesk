@@ -48,7 +48,7 @@ pub fn set_autostart(on: bool) -> Done {
 fn folder(var: &str, rest: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(var).unwrap_or_default()).join(rest)
 }
-fn home() -> PathBuf {
+pub fn home() -> PathBuf {
     folder("LOCALAPPDATA", r"Programs\CareyDesk")
 }
 fn shortcut() -> PathBuf {
@@ -149,6 +149,7 @@ fn remove_payload(dir: &Path) -> std::io::Result<std::process::Child> {
         }) {
             continue;
         }
+        crate::arroxy::cleanup(&path)?;
         if tools::COMPANIONS.iter().any(|tool| path.join(tool).is_file()) {
             for file in tools::COMPANIONS.iter().chain(tools::NOTICES) {
                 if let Err(e) = std::fs::remove_file(path.join(file)) {

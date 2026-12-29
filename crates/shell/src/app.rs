@@ -249,7 +249,11 @@ fn read_config(startup: bool) -> Config {
 
 fn load_profile(local: &std::path::Path, roaming: Option<&std::path::Path>, startup: bool) -> Config {
     let path = roaming.filter(|path| !local.exists() && path.is_file()).unwrap_or(local);
-    if startup { Config::load_at_startup(path, local) } else { Config::load(path) }
+    if startup {
+        Config::load_at_startup(path, local)
+    } else {
+        Config::load(path)
+    }
 }
 
 #[test]
@@ -284,9 +288,11 @@ impl App {
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
         let enabled = st.cfg.tools.photo_viewer_default;
-        let photo_sync = (!run.trial && std::env::var_os("SMOOTH_TEST").is_none()).then(|| std::thread::spawn(move || {
-            let _ = os::tools::sync_photo_viewer_default(enabled);
-        }));
+        let photo_sync = (!run.trial && std::env::var_os("SMOOTH_TEST").is_none()).then(|| {
+            std::thread::spawn(move || {
+                let _ = os::tools::sync_photo_viewer_default(enabled);
+            })
+        });
         st.user = util::user_name();
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
@@ -372,6 +378,9 @@ impl App {
             a.forget_pictures(old);
         }
         a.build()?;
+        if !run.trial && !run.hands_off {
+            crate::project::desktop_icons(Some(&a.st.cfg.fences));
+        }
         a.take_over();
         a.after(Tick::Bin, 1);
         // Everything else arrives while the bar is already there.
@@ -685,7 +694,7 @@ impl App {
                     self.widgets.repair();
                 }
                 self.look_around();
-                self.after(Tick::Look, 2000);
+                self.after(Tick::Look, if self.st.cfg.bar.follow_mouse { 200 } else { 2000 });
             }
             Tick::Cover => taskbar::cover(),
             Tick::Tip => self.show_tip(),
@@ -868,6 +877,10 @@ impl App {
                 self.screen_time();
                 self.save();
             }
+            Ev::Topmost => {
+                let label = crate::dock::toggle_topmost();
+                self.say(label, "");
+            }
             Ev::ShowDesktop => {
                 self.close(false);
                 self.st.desktop.toggle(self.st.active, false);
@@ -1015,6 +1028,20 @@ impl App {
                 self.say(&title, &body);
                 if let (Some(t), Some(path)) = (&mut self.st.toast, path) {
                     t.to = To::Output(path);
+                }
+            }
+            Msg::Migrated(result) => self.complete_project(result),
+            Msg::VideoProgress(pct) => {
+                st.video_progress = Some(pct);
+                self.dirty |= topic::VIEW;
+            }
+            Msg::VideoDone(result) => {
+                st.video_progress = None;
+                if self.panel() == Some(&What::Video) {
+                    self.close(false);
+                }
+                if let Err(e) = result {
+                    self.say("视频下载工具启动失败", &e);
                 }
             }
             Msg::Folders(folders) => {
@@ -1398,6 +1425,7 @@ impl App {
         }
         self.st.monitor = self.screens.first().map_or(0, |s| s.m.id);
         self.st.main = self.st.monitor;
+        self.st.mouse_screen = self.st.main;
         let px = if self.screens.iter().any(|s| s.scale > 1.55) { 96 } else { 64 };
         if crate::icons::SIZE.swap(px, Relaxed) != px {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:") || k.starts_with("carey:"));
@@ -1451,6 +1479,10 @@ impl App {
         let on = !self.run.trial;
         if !crate::dock::bind(self.host, (on && !self.run.hands_off && g.desktop_enabled).then_some(g.desktop_key.as_str())) {
             self.say("回桌面快捷键不可用", "请在快捷键设置中更换组合键");
+        }
+        let g = &self.st.cfg.general;
+        if !crate::dock::bind_key(self.host, crate::dock::TOPMOST, (on && !self.run.hands_off && g.topmost_enabled).then_some(&g.topmost_key)) {
+            self.say("置顶快捷键不可用", "请更换组合键");
         }
         let g = &self.st.cfg.general;
         keys::WIN.store(on && g.win_key, Relaxed);
@@ -1578,6 +1610,16 @@ impl App {
 
     /// Step aside on screens where something covers everything; let go of the keys during games.
     pub fn look_around(&mut self) {
+        if self.st.cfg.bar.follow_mouse {
+            let (x, y) = self.pointer();
+            let id = util::monitor_at(x, y);
+            if self.st.mouse_screen != id && self.screen(id).is_some() && self.panel().is_none() {
+                self.st.mouse_screen = id;
+                self.revealed = None;
+                self.reserve();
+                self.dirty |= topic::VIEW;
+            }
+        }
         let front = wins::foreground();
         let mut covered: Vec<isize> = vec![];
         self.reached.clear();
@@ -1621,7 +1663,7 @@ impl App {
         if self.covered != covered || game != was_game {
             for s in &self.screens {
                 let hide = !crate::views::topbar::enabled(&self.st, s.m.id) || self.st.cfg.top_bar.hide_in_fullscreen;
-                s.vanish(game && covered.contains(&s.m.id) && hide);
+                s.vanish(self.st.cfg.bar.hide_in_fullscreen && game && covered.contains(&s.m.id) && hide);
             }
             self.dirty |= topic::VIEW;
             if self.st.cfg.top_bar.hide_in_fullscreen && self.shown.panel.as_ref().is_some_and(|p| p.top && covered.contains(&p.monitor)) {
@@ -1635,8 +1677,9 @@ impl App {
     pub fn aside(&mut self) {
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
-            let full = self.covered.contains(&id);
-            self.screens[n].keep_off(&self.st, full);
+            let covered = self.covered.contains(&id);
+            let full = self.st.cfg.bar.hide_in_fullscreen && covered;
+            self.screens[n].keep_off(&self.st, covered);
             let s = &self.screens[n];
             let away = !s.has_dock(&self.st) || full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
@@ -1822,6 +1865,10 @@ impl App {
         let watch = matches!(w, What::Quick(Quick::Sound));
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
+            What::Project(crate::project::Panel::New(_) | crate::project::Panel::Child(_)) => {
+                self.st.drafts.insert(Field::FenceName, TextBox::default());
+                self.set_field(Some(Field::FenceName));
+            }
             What::RenameFence(i) => {
                 if let Some(zone) = self.st.cfg.fences.zones.get(*i) {
                     self.st.drafts.insert(Field::FenceName, TextBox::new(&zone.title));
@@ -1890,7 +1937,13 @@ impl App {
             What::ConfirmUninstall => self.st.uninstall_data = false,
             What::Settings(page) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::DesktopKey, &c.general.desktop_key), (Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [
+                    (Field::TopmostKey, &c.general.topmost_key),
+                    (Field::DesktopKey, &c.general.desktop_key),
+                    (Field::Name, &c.general.name),
+                    (Field::Font, &c.look.font),
+                    (Field::Github, &c.feeds.github),
+                ] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 if *page == Page::Groups {
@@ -2278,7 +2331,9 @@ impl App {
         self.unsaved.config = true;
         if was.tools.photo_viewer_default != now.tools.photo_viewer_default {
             self.save();
-            if let Some(sync) = self.photo_sync.take() { let _ = sync.join(); }
+            if let Some(sync) = self.photo_sync.take() {
+                let _ = sync.join();
+            }
             if std::env::var_os("SMOOTH_TEST").is_none() {
                 let _ = os::tools::sync_photo_viewer_default(now.tools.photo_viewer_default);
             }
@@ -2286,7 +2341,9 @@ impl App {
             self.after(Tick::Save, 400);
         }
         if was.look.theme != now.look.theme || was.look.accent != now.look.accent {
-            if self.unsaved.config { self.save(); }
+            if self.unsaved.config {
+                self.save();
+            }
             if !self.unsaved.config && std::env::var_os("SMOOTH_TEST").is_none() {
                 unsafe {
                     let msg = RegisterWindowMessageW(windows::core::w!("WinRustStyleChanged"));
@@ -2310,6 +2367,7 @@ impl App {
             || was.bar.edge != now.bar.edge
             || needs_all_screens(&was) != needs_all_screens(&now)
             || was.bar.all_screens != now.bar.all_screens
+            || was.bar.follow_mouse != now.bar.follow_mouse
             || (was.top_bar.enabled && was.top_bar.all_screens) != (now.top_bar.enabled && now.top_bar.all_screens)
         {
             let open = self.shown.panel.clone();
@@ -2324,10 +2382,19 @@ impl App {
             (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.bar.reserve_space, c.bar.hide)
         };
         if was.fences != now.fences {
+            if !self.run.trial && !self.run.hands_off {
+                crate::project::desktop_icons(Some(&now.fences));
+            }
             self.st.fence_pages.clear();
             self.after(Tick::Folders, 0);
         }
-        if was.top_bar != now.top_bar {
+        if was.bar.hide_in_fullscreen != now.bar.hide_in_fullscreen {
+            self.covered.clear();
+            for screen in &self.screens {
+                screen.vanish(false);
+            }
+        }
+        if was.top_bar != now.top_bar || was.bar.hide_in_fullscreen != now.bar.hide_in_fullscreen {
             if was.top_bar.reserve_space != now.top_bar.reserve_space || was.top_bar.enabled != now.top_bar.enabled {
                 self.reserve();
             }
@@ -2336,6 +2403,8 @@ impl App {
         if g(&was) != g(&now)
             || was.general.desktop_enabled != now.general.desktop_enabled
             || was.general.desktop_key != now.general.desktop_key
+            || was.general.topmost_key != now.general.topmost_key
+            || was.general.topmost_enabled != now.general.topmost_enabled
             || was.search.double_ctrl_enabled != now.search.double_ctrl_enabled
             || was.search.double_ctrl_ms != now.search.double_ctrl_ms
             || was.converter.ring_enabled != now.converter.ring_enabled
@@ -2411,10 +2480,14 @@ impl App {
     }
     fn leave(&mut self) {
         crate::dock::bind(self.host, None);
+        crate::dock::bind_key(self.host, crate::dock::TOPMOST, None);
         if let Some(sync) = self.photo_sync.take() {
             let _ = sync.join();
         }
         self.st.desktop.restore();
+        if !self.run.trial && !self.run.hands_off {
+            crate::project::desktop_icons(None);
+        }
         self.screen_time();
         self.save();
         if !self.run.trial {
@@ -2442,7 +2515,7 @@ impl App {
 }
 
 fn needs_all_screens(cfg: &Config) -> bool {
-    cfg.fences.enabled || cfg.bar.all_screens || cfg.top_bar.enabled && cfg.top_bar.all_screens || cfg.widgets.items.iter().any(|w| w.enabled)
+    cfg.fences.enabled || cfg.bar.follow_mouse || cfg.bar.all_screens || cfg.top_bar.enabled && cfg.top_bar.all_screens || cfg.widgets.items.iter().any(|w| w.enabled)
 }
 
 /// Start the interface and stay in it until the end.

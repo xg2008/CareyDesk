@@ -4,6 +4,7 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
 
+pub const TOPMOST: i32 = 0x4345;
 pub const HOTKEY: i32 = 0x4344;
 
 fn chord(text: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
@@ -32,12 +33,15 @@ fn chord(text: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
 }
 
 pub fn bind(host: isize, key: Option<&str>) -> bool {
+    bind_key(host, HOTKEY, key)
+}
+pub fn bind_key(host: isize, id: i32, key: Option<&str>) -> bool {
     let hwnd = Some(HWND(host as _));
     unsafe {
-        let _ = UnregisterHotKey(hwnd, HOTKEY);
+        let _ = UnregisterHotKey(hwnd, id);
     }
     let Some(key) = key else { return true };
-    chord(key).is_some_and(|(mods, vk)| unsafe { RegisterHotKey(hwnd, HOTKEY, mods | MOD_NOREPEAT, vk).is_ok() })
+    chord(key).is_some_and(|(mods, vk)| unsafe { RegisterHotKey(hwnd, id, mods | MOD_NOREPEAT, vk).is_ok() })
 }
 pub fn valid(key: &str) -> bool {
     chord(key).is_some()
@@ -51,9 +55,7 @@ pub struct Bin {
 pub fn recycle(link: crate::jobs::Link) {
     smooth_platform::util::thread("bin", move || {
         let mut info = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as _, ..Default::default() };
-        let result = unsafe { SHQueryRecycleBinW(PCWSTR::null(), &mut info) }
-            .ok()
-            .map(|_| Bin { count: info.i64NumItems as u64, bytes: info.i64Size as u64 });
+        let result = unsafe { SHQueryRecycleBinW(PCWSTR::null(), &mut info) }.ok().map(|_| Bin { count: info.i64NumItems as u64, bytes: info.i64Size as u64 });
         link.send(crate::jobs::Msg::Bin(result));
     });
 }
@@ -86,6 +88,9 @@ mod tests {
     fn desktop_shortcut() {
         let mut g = smooth_core::config::General::default();
         assert!(g.desktop_enabled);
+        assert!(g.topmost_enabled);
+        assert_eq!(chord(&g.topmost_key), Some((MOD_ALT, VK_T.0.into())));
+        assert_ne!(TOPMOST, HOTKEY);
         assert_eq!(chord(&g.desktop_key), Some((MOD_ALT, VK_OEM_3.0.into())));
         g.desktop_enabled = false;
         g.desktop_key = "Ctrl + Shift + F8".into();
@@ -108,6 +113,27 @@ mod tests {
                 assert_eq!(seen, names[..if first { 1 } else { 2 }]);
             }
             assert!(!tool.launch(|_| false));
+        }
+    }
+}
+
+pub fn toggle_topmost() -> &'static str {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    unsafe {
+        let h = GetForegroundWindow();
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        if h.is_invalid() || pid == std::process::id() || h == GetShellWindow() || h == GetDesktopWindow() {
+            return "请选择应用窗口";
+        }
+        let pinned = GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
+        if SetWindowPos(h, Some(if pinned { HWND_NOTOPMOST } else { HWND_TOPMOST }), 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE).is_err() {
+            return "无法更改该窗口的置顶状态";
+        }
+        if pinned {
+            "已取消置顶"
+        } else {
+            "当前窗口已置顶"
         }
     }
 }

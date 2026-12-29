@@ -2,26 +2,30 @@
 mod acts;
 mod app;
 mod arrange;
+mod arroxy;
 mod badges;
 mod careydesk;
+mod clips;
+mod convert;
 mod desktop;
+mod desktop_widgets;
 mod dock;
 mod drawer;
-mod energy;
-mod convert;
-mod fences;
-mod desktop_widgets;
-mod exit_app;
-mod clips;
 mod drop;
+mod energy;
+mod exit_app;
+mod fences;
 mod guard;
 mod icons;
 mod input;
 mod install;
 mod jobs;
 mod layout;
+mod migration;
 mod overlay;
 mod pick;
+mod profile;
+mod project;
 mod render;
 mod search;
 mod state;
@@ -71,11 +75,7 @@ fn main() {
     match first {
         "" | "--try" | "--background" => run(first == "--try", first == "--background"),
         "--prepare-upgrade" | "--sync-photo" => {
-            let result = if first == "--prepare-upgrade" {
-                install::prepare_upgrade(std::path::Path::new(arg(1)))
-            } else {
-                install::sync_photo()
-            };
+            let result = if first == "--prepare-upgrade" { install::prepare_upgrade(std::path::Path::new(arg(1))) } else { install::sync_photo() };
             if let Err(e) = result {
                 eprintln!("{e}");
                 std::process::exit(1);

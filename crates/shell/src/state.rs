@@ -24,6 +24,8 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     Convert,
+    Video,
+    Project(crate::project::Panel),
     RenameFence(usize),
     TopBar,
     TopIsland(smooth_core::config::IslandStyle),
@@ -78,6 +80,7 @@ pub enum Menu {
     Bin,
     Music,
     Files,
+    Transfer(usize, String),
     Fence(usize),
     DesktopWidget(smooth_core::config::DesktopWidgetKind),
     App(String),
@@ -148,6 +151,7 @@ pub enum Field {
     DrawerName,
     LayoutName,
     Keyword,
+    TopmostKey,
     DesktopKey,
     FenceName,
     QishuiShare,
@@ -212,6 +216,8 @@ pub enum Act {
     StartCountdown,
     Browse(crate::pick::Purpose),
     Convert(crate::convert::Target),
+    Project(crate::project::Action),
+    Arroxy,
     AddFence,
     FencePage(usize, bool),
     None,
@@ -442,6 +448,8 @@ pub struct State {
     pub energy: crate::energy::Energy,
     pub ring: crate::convert::Ring,
     pub folders: HashMap<String, Vec<String>>,
+    pub video_progress: Option<u8>,
+    pub mouse_screen: isize,
     pub fence_pages: HashMap<usize, usize>,
     pub cfg: Config,
     pub files_available: bool,
@@ -560,6 +568,8 @@ impl State {
         State {
             ring: Default::default(),
             folders: Default::default(),
+            video_progress: None,
+            mouse_screen: 0,
             fence_pages: Default::default(),
             pal: Palette::with_preset(true, accent, cfg.look.tint, cfg.look.preset),
             cfg,
@@ -809,9 +819,7 @@ impl State {
     /// T3 Code, if it is installed (skip bare Electron wrappers).
     pub fn t3(&self) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| {
-            !a.name.trim().eq_ignore_ascii_case("electron")
-                && !a.target.to_lowercase().ends_with("\\electron.exe")
-                && (a.name.starts_with("T3 Code") || a.name.trim().eq_ignore_ascii_case("t3"))
+            !a.name.trim().eq_ignore_ascii_case("electron") && !a.target.to_lowercase().ends_with("\\electron.exe") && (a.name.starts_with("T3 Code") || a.name.trim().eq_ignore_ascii_case("t3"))
         })
     }
     /// The agents that wait for the user, or else those at work, if that is of interest.
@@ -861,9 +869,7 @@ mod tests {
         track.position = 0.0;
         track.at = Instant::now();
         let line = smooth_core::lyrics::LyricLine { time_ms: 30_000, text: "test".into(), translation: None };
-        st.lyrics = Some(smooth_core::lyrics::SyncedLyrics {
-            source: smooth_core::config::LyricsSource::Lrclib, title: String::new(), artist: String::new(), instrumental: false, lines: vec![line],
-        });
+        st.lyrics = Some(smooth_core::lyrics::SyncedLyrics { source: smooth_core::config::LyricsSource::Lrclib, title: String::new(), artist: String::new(), instrumental: false, lines: vec![line] });
         assert!(matches!(st.next_lyric_delay(None), Some(1..=30_000)));
         assert_eq!(st.next_lyric_delay(Some(0)), None);
         st.cfg.lyrics.default_offset_ms = 31_000;

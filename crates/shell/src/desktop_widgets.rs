@@ -338,7 +338,13 @@ impl App {
         let at = At { monitor: t.ctx.monitor, slot: Slot::Sheet, from: rect(px, py, 0.0, 0.0), x: px, y: py };
         let k = t.scale;
         match e {
-            Ev::Release(_, Button::Right, ..) => self.open_menu(What::Menu(Menu::Fence(i)), at.monitor, px, py),
+            Ev::Release(_, Button::Right, ..) => {
+                let menu = match t.hit(x, y).map(|j| &t.spots[j].act) {
+                    Some(Act::Url(path)) if std::path::Path::new(path).is_dir() => Menu::Transfer(i, path.clone()),
+                    _ => Menu::Fence(i),
+                };
+                self.open_menu(What::Menu(menu), at.monitor, px, py);
+            }
             Ev::Press(_, Button::Left, ..) => {
                 let edge = |v: i32, len: f32| {
                     if v as f32 <= 7.0 * k {

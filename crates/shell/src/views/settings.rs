@@ -20,10 +20,10 @@ pub fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::TopBar => (g::WINDOW, "顶栏与灵动岛"),
         Page::Player => (g::HEADPHONES, "播放器与歌词"),
-        Page::Widgets => (g::APPS, "小组件与收纳分区"),
+        Page::Widgets => (g::APPS, "桌面项目分区"),
         Page::General => (g::SETTINGS, tr("General")),
         Page::Look => (g::BRUSH, tr("Appearance")),
-        Page::Bar => (g::APPS, tr("Bar")),
+        Page::Bar => (g::APPS, "外观与任务栏"),
         Page::Groups => (g::FOLDER, "分类与图标"),
         Page::Home => (g::HOME, "工具与剪贴板"),
         Page::Search => (g::SEARCH, "搜索与抽屉"),
@@ -33,7 +33,7 @@ pub fn page(p: Page) -> (char, &'static str) {
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::Tools => (g::SPEED, tr("Utilities")),
-        Page::About => (g::INFO, tr("About")),
+        Page::About => (g::INFO, "关于与维护"),
     }
 }
 
@@ -266,17 +266,25 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Widgets => {
             let f = &cfg.fences;
-            l.section("桌面收纳");
+            l.section("桌面项目分区");
+            l.button(
+                "新建项目分区默认存放位置",
+                &f.default_project_fence_root.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "用户桌面".into()),
+                "选择文件夹",
+                Act::Browse(crate::pick::Purpose::DefaultRoot),
+            );
+            l.toggle("创建桌面快捷方式", "新建非桌面项目时，生成标准 .lnk", f.desktop_links, |c| c.fences.desktop_links ^= true);
+            l.toggle("桌面原图标去重", "显示项目分区时隐藏对应的桌面图标", f.dedup_desktop, |c| c.fences.dedup_desktop ^= true);
+            l.button("新建项目分区", "创建独立的物理项目目录", "新建", Act::AddFence);
             l.toggle("收纳分区", "双击标题栏卷起，拖动边缘调整大小", f.enabled, crate::fences::toggle);
             if f.enabled {
-                l.button("虚拟分区", "拖入文件只添加快捷方式，原文件留在原处", "新增分区", Act::AddFence);
                 for (i, z) in f.zones.iter().enumerate() {
-                    let detail = z.folder_path.as_deref().unwrap_or("虚拟分区");
+                    let detail = z.root().unwrap_or("虚拟分区");
                     if let Some(mut r) = l.row(&z.title, detail, 194.0) {
                         for (glyph, label, act) in [
                             (g::DELETE, "删除分区，保留文件", crate::fences::remove(i)),
                             (g::EDIT, "重命名", Act::Open(What::RenameFence(i))),
-                            (g::FOLDER, "绑定目录", Act::Browse(crate::pick::Purpose::Fence(z.id.clone()))),
+                            (g::SETTINGS, "分区设置", Act::Open(What::Project(crate::project::Panel::Settings(i)))),
                             (if z.locked { g::LOCK } else { g::PIN }, "锁定或解锁位置", crate::fences::change(i, |z| z.locked ^= true)),
                             (if z.collapsed { g::DOWN } else { g::UP }, "卷起或展开", crate::fences::change(i, |z| z.collapsed ^= true)),
                         ] {
@@ -396,7 +404,37 @@ fn rows(l: &mut List, p: Page) {
             }
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
-            l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
+            l.toggle("全屏应用自动隐藏底栏", "", cfg.bar.hide_in_fullscreen, |c| c.bar.hide_in_fullscreen ^= true);
+            l.pick(
+                "多屏模式",
+                "",
+                &[
+                    (
+                        "仅主屏",
+                        !cfg.bar.follow_mouse && !cfg.bar.all_screens,
+                        Rc::new(|c| {
+                            c.bar.follow_mouse = false;
+                            c.bar.all_screens = false;
+                        }),
+                    ),
+                    (
+                        "跟随鼠标屏",
+                        cfg.bar.follow_mouse,
+                        Rc::new(|c| {
+                            c.bar.follow_mouse = true;
+                            c.bar.all_screens = false;
+                        }),
+                    ),
+                    (
+                        "全部屏幕",
+                        cfg.bar.all_screens,
+                        Rc::new(|c| {
+                            c.bar.follow_mouse = false;
+                            c.bar.all_screens = true;
+                        }),
+                    ),
+                ],
+            );
             if cfg.bar.all_screens {
                 l.pick(
                     tr("Open apps"),
@@ -609,6 +647,9 @@ fn rows(l: &mut List, p: Page) {
             l.button(tr("Windows shows its own banners too"), tr("You can switch them off there"), tr("Open settings"), Act::Url("ms-settings:notifications".into()));
         }
         Page::Keys => {
+            l.section("当前窗口置顶");
+            l.toggle("置顶快捷键", "再按一次取消置顶", cfg.general.topmost_enabled, |c| c.general.topmost_enabled ^= true);
+            l.field("自定义置顶组合键", "输入组合键并回车", Field::TopmostKey, "Alt + T");
             l.section("回桌面");
             l.toggle("启用全局快捷键", "再次按下恢复窗口", cfg.general.desktop_enabled, |c| c.general.desktop_enabled ^= true);
             l.field("自定义组合键", "输入组合键并回车，如 Ctrl + Shift + D", Field::DesktopKey, "Alt + `");
@@ -782,6 +823,9 @@ fn rows(l: &mut List, p: Page) {
             }
         }
         Page::About => {
+            l.section("配置迁移");
+            l.button("导出配置", "保存完整设置到单个 JSON 文件", "导出", Act::Browse(crate::pick::Purpose::Profile(true)));
+            l.button("导入配置", "校验后自动备份当前设置", "导入", Act::Browse(crate::pick::Purpose::Profile(false)));
             l.section(smooth_core::APP);
             let u = &st.update;
             let title = format!("{} {}", tr("Version"), smooth_core::DISPLAY_VERSION);
@@ -859,11 +903,7 @@ pub fn confirm_uninstall(ui: &mut Ui) {
     ui.p.icon(g::DELETE, head.cut_left(34.0), 20.0, c.bad);
     ui.text(tr("Uninstall and restore"), head, 20.0, 600, c.text);
     a.cut_top(10.0);
-    for line in [
-        tr("Quit CareyDesk and its companion tools."),
-        tr("Restore the Windows taskbar and photo associations."),
-        tr("Remove startup entries, shortcuts and the installation folder."),
-    ] {
+    for line in [tr("Quit CareyDesk and its companion tools."), tr("Restore the Windows taskbar and photo associations."), tr("Remove startup entries, shortcuts and the installation folder.")] {
         let mut row = a.cut_top(30.0);
         ui.p.circle(row.x + 8.0, row.cy(), 2.2, c.dim);
         row.cut_left(22.0);

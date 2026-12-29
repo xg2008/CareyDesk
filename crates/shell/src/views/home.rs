@@ -10,7 +10,7 @@ use smooth_core::{rect, Rect};
 
 const W: f32 = 488.0;
 const PAD: f32 = 18.0;
-const TOOLS: f32 = 24.0 + 58.0 * 2.0 + 8.0;
+const TOOLS: f32 = 24.0 + 58.0 * 3.0 + 16.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
@@ -60,13 +60,14 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     (W.min(ctx.w - 16.0), y)
 }
 
-fn shortcuts() -> [(char, &'static str, Act); 8] {
+fn shortcuts() -> [(char, &'static str, Act); 9] {
     use crate::dock::Console;
     [
         (g::SPEED, "任务管理", Act::TaskManager),
+        (g::DOWN, "视频下载", Act::Arroxy),
+        (g::CALC, "计算器", Act::Url("calc.exe".into())),
         (g::CLOCK, "计时", Act::TimerView(false)),
         (g::TIMER, "倒计时", Act::TimerView(true)),
-        (g::CALC, "计算器", Act::Url("calc.exe".into())),
         (g::CODE, "PowerShell", Act::Console(Console::PowerShell)),
         (g::WINDOW, "终端", Act::Console(Console::Terminal)),
         (g::SCREEN, "System 设置", Act::Url("ms-settings:".into())),
@@ -78,8 +79,8 @@ fn toolbox(ui: &mut Ui, mut r: Rect) {
     let c = ui.c;
     ui.text("实用工具箱", r.cut_top(24.0).inset(3.0, 0.0), 12.5, 600, c.dim);
     let mut tools = shortcuts().into_iter();
-    for _ in 0..2 {
-        for cell in r.cut_top(58.0).columns(4, 8.0) {
+    for _ in 0..3 {
+        for cell in r.cut_top(58.0).columns(3, 8.0) {
             let (glyph, name, act) = tools.next().unwrap();
             let on = matches!(act, Act::TimerView(v) if ui.st.timer_view == Some(v));
             ui.p.fill_gradient(cell, 12.0, &[(0.0, if on { c.accent.alpha(0.26) } else { c.track }), (1.0, c.card)], true);
@@ -276,8 +277,20 @@ pub fn ago(st: &State, utc: i64) -> String {
     let s = (super::bar::utc(st) - utc).max(0);
     match s {
         0..=59 => tr("now").into(),
-        60..=3599 => if smooth_core::i18n::chinese() { format!("{} 分钟前", s / 60) } else { format!("{} min", s / 60) },
-        3600..=86399 => if smooth_core::i18n::chinese() { format!("{} 小时前", s / 3600) } else { format!("{} h", s / 3600) },
+        60..=3599 => {
+            if smooth_core::i18n::chinese() {
+                format!("{} 分钟前", s / 60)
+            } else {
+                format!("{} min", s / 60)
+            }
+        }
+        3600..=86399 => {
+            if smooth_core::i18n::chinese() {
+                format!("{} 小时前", s / 3600)
+            } else {
+                format!("{} h", s / 3600)
+            }
+        }
         _ => smooth_core::i18n::plural((s / 86400) as u64, "day", "days", ["dzień", "dni", "dni"]),
     }
 }
@@ -290,7 +303,7 @@ fn draw_list(ui: &mut Ui, t: Tab, mut a: Rect) {
         Tab::Stash => {
             for i in &st.stash.items {
                 let mut r = a.cut_top(h);
-                let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
+                let hit = rect(r.x, r.y + 1.0, r.w - 60.0, h - 2.0);
                 let title = super::clips::title(i);
                 let sub = if matches!(i.kind, StashKind::Code { .. } | StashKind::Image(_)) { super::clips::about(i) } else { String::new() };
                 let s = ui.spot(hit, &format!("{}: {title}", tr("Copy")), 12.0, Act::StashCopy(i.id));
@@ -305,9 +318,11 @@ fn draw_list(ui: &mut Ui, t: Tab, mut a: Rect) {
                 }
                 r.cut_left(10.0);
                 ui.icon_button(r.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Delete"), Act::StashDelete(i.id));
+                let pin = r.cut_right(30.0).center(28.0, 28.0);
                 if i.pinned {
-                    ui.p.icon(g::PIN, r.cut_right(20.0), 12.0, c.accent);
+                    ui.p.fill(pin, 8.0, c.accent.alpha(0.3));
                 }
+                ui.icon_button(pin, if i.pinned { g::UNPIN } else { g::PIN }, if i.pinned { "取消置顶" } else { "置顶" }, Act::StashPin(i.id));
                 ui.right(&ago(st, i.at), r.cut_right(58.0), 11.5, 400, c.faint);
                 r.cut_right(8.0);
                 if sub.is_empty() {
@@ -323,7 +338,7 @@ fn draw_list(ui: &mut Ui, t: Tab, mut a: Rect) {
         Tab::Todo => {
             for (i, t) in st.todos.iter().enumerate() {
                 let mut r = a.cut_top(h);
-                let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
+                let hit = rect(r.x, r.y + 1.0, r.w - 60.0, h - 2.0);
                 let s = ui.spot(hit, &t.text, 10.0, Act::TodoDone(i));
                 s.role = Role::Toggle(t.done);
                 r.cut_left(8.0);
@@ -342,7 +357,7 @@ fn draw_list(ui: &mut Ui, t: Tab, mut a: Rect) {
         Tab::Notes => {
             for n in &st.notes {
                 let mut r = a.cut_top(h);
-                let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
+                let hit = rect(r.x, r.y + 1.0, r.w - 60.0, h - 2.0);
                 ui.spot(hit, &format!("{}: {}. {}", n.app, n.title, n.body), 12.0, Act::NoteOpen(n.id));
                 r.cut_left(8.0);
                 ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
@@ -369,11 +384,7 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     if st.day != today {
         ui.button(head.cut_right(68.0).inset(2.0, 3.0), None, tr("Today"), Kind::Normal, Act::Day(today));
     }
-    let title = if smooth_core::i18n::chinese() {
-        format!("{}年 {}", st.day.y, month(st.day.m))
-    } else {
-        format!("{} {}", month(st.day.m), st.day.y)
-    };
+    let title = if smooth_core::i18n::chinese() { format!("{}年 {}", st.day.y, month(st.day.m)) } else { format!("{} {}", month(st.day.m), st.day.y) };
     let w = ui.p.measure(&title, 14.0, 600) + 34.0;
     let mut t = head.cut_left(w);
     ui.spot(t.inset(-4.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(st.month);

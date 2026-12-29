@@ -35,6 +35,7 @@ pub enum Ev {
     Active(isize, bool),
     /// The shell hook: code and window.
     Shell(u32, isize),
+    Topmost,
     ShowDesktop,
     Clipboard,
     Settings(u32),
@@ -183,6 +184,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 // This is what gives the window the keyboard.
                 return DefWindowProcW(h, m, w, l);
             }
+            WM_HOTKEY if w.0 == crate::dock::TOPMOST as usize => push(Ev::Topmost),
             WM_HOTKEY if w.0 == crate::dock::HOTKEY as usize => push(Ev::ShowDesktop),
             WM_CLIPBOARDUPDATE => push(Ev::Clipboard),
             WM_SETTINGCHANGE => push(Ev::Settings(w.0 as u32)),
@@ -378,7 +380,9 @@ pub fn call_for(c: Call, expected: Option<&std::path::Path>) -> Option<u32> {
         GetWindowThreadProcessId(h, Some(&mut pid));
         if let Some(file) = expected {
             let path = smooth_platform::util::process_path(pid)?;
-            if std::path::Path::new(&path).canonicalize().ok()? != file.canonicalize().ok()? { return None; }
+            if std::path::Path::new(&path).canonicalize().ok()? != file.canonicalize().ok()? {
+                return None;
+            }
         }
         PostMessageW(Some(h), call_message(), WPARAM(c as usize), LPARAM(0)).ok().map(|_| pid)
     }

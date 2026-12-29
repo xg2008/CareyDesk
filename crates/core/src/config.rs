@@ -395,6 +395,8 @@ pub struct General {
     pub music_player: String,
     pub desktop_enabled: bool,
     pub desktop_key: String,
+    pub topmost_enabled: bool,
+    pub topmost_key: String,
     pub win_key: bool,
     pub alt_tab: bool,
     pub media_keys: bool,
@@ -446,6 +448,8 @@ impl Default for CustomCategory {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
+    pub follow_mouse: bool,
+    pub hide_in_fullscreen: bool,
     pub drawer_columns: usize,
     pub drawer_groups: BTreeMap<String, String>,
     pub drawer_names: BTreeMap<String, String>,
@@ -493,20 +497,9 @@ impl Bar {
         ]
     }
     pub fn next_free_custom_slot(&self) -> Option<Island> {
-        [
-            Island::DeskCustom1,
-            Island::DeskCustom2,
-            Island::DeskCustom3,
-            Island::DeskCustom4,
-            Island::DeskGames,
-            Island::DeskMedia,
-            Island::DeskWeb,
-            Island::DeskCloud,
-            Island::DeskChat,
-            Island::DeskAi,
-        ]
-        .into_iter()
-        .find(|s| !self.categories.iter().any(|c| c.slot == *s))
+        [Island::DeskCustom1, Island::DeskCustom2, Island::DeskCustom3, Island::DeskCustom4, Island::DeskGames, Island::DeskMedia, Island::DeskWeb, Island::DeskCloud, Island::DeskChat, Island::DeskAi]
+            .into_iter()
+            .find(|s| !self.categories.iter().any(|c| c.slot == *s))
     }
     pub fn sync_category_order(&mut self) {
         // Keep user categories grouped right after Pill in their exact `categories` sequence
@@ -564,6 +557,12 @@ pub struct DesktopFenceZone {
     pub title: String,
     #[serde(default)]
     pub folder_path: Option<String>,
+    #[serde(default)]
+    pub storage_root: Option<std::path::PathBuf>,
+    #[serde(default)]
+    pub desktop_link: Option<std::path::PathBuf>,
+    #[serde(default)]
+    pub excluded: Vec<String>,
     /// Project shortcuts, independent of the legacy single-directory drop target.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folder_paths: Vec<String>,
@@ -607,6 +606,9 @@ impl Default for DesktopFenceZone {
             id: String::new(),
             title: String::new(),
             folder_path: None,
+            storage_root: None,
+            desktop_link: None,
+            excluded: vec![],
             folder_paths: vec![],
             placed: false,
             x: 0.0,
@@ -625,6 +627,9 @@ impl Default for DesktopFenceZone {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FencesCfg {
+    pub default_project_fence_root: Option<std::path::PathBuf>,
+    pub desktop_links: bool,
+    pub dedup_desktop: bool,
     #[serde(default)]
     pub enabled: bool,
     #[serde(default)]
@@ -634,6 +639,9 @@ pub struct FencesCfg {
 }
 
 impl DesktopFenceZone {
+    pub fn root(&self) -> Option<&str> {
+        self.storage_root.as_ref().and_then(|p| p.to_str()).or(self.folder_path.as_deref())
+    }
     pub fn bind_folder(&mut self, path: String) -> bool {
         if path.trim().is_empty() || self.folder_paths.iter().any(|p| p.eq_ignore_ascii_case(&path)) {
             return false;
@@ -785,6 +793,8 @@ impl Default for General {
             music_player: String::new(),
             desktop_enabled: true,
             desktop_key: "Alt + `".into(),
+            topmost_enabled: true,
+            topmost_key: "Alt + T".into(),
             win_key: true,
             alt_tab: true,
             media_keys: true,
@@ -829,6 +839,8 @@ impl Default for Bar {
             edge: Edge::Bottom,
             order: vec![Pill, DeskGames, DeskMedia, DeskWeb, DeskCloud, DeskChat, DeskAi, DeskWork, Apps, Tray, Status, DeskHome],
             all_screens: true,
+            follow_mouse: false,
+            hide_in_fullscreen: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
             hide: Hide::Never,
@@ -1008,9 +1020,7 @@ impl Config {
         self.bar.order.retain(|i| !matches!(i, Island::DeskFolders | Island::DeskIme | Island::Ai));
         // Remove auto-pinned CareyClash from tray_pins since CareyClash now lives in DeskWork
         self.bar.tray_pins.retain(|k| !k.to_lowercase().contains("careyclash"));
-        if !self.bar.order.contains(&Island::DeskWork)
-            || self.bar.order.starts_with(&[Island::Pill, Island::DeskAi, Island::DeskWork])
-        {
+        if !self.bar.order.contains(&Island::DeskWork) || self.bar.order.starts_with(&[Island::Pill, Island::DeskAi, Island::DeskWork]) {
             let extras: Vec<Island> = self
                 .bar
                 .order
@@ -1018,18 +1028,7 @@ impl Config {
                 .copied()
                 .filter(|i| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network | Island::Github | Island::ScreenTime | Island::Wallpaper))
                 .collect();
-            let mut next = vec![
-                Island::Pill,
-                Island::DeskGames,
-                Island::DeskMedia,
-                Island::DeskWeb,
-                Island::DeskCloud,
-                Island::DeskChat,
-                Island::DeskAi,
-                Island::DeskWork,
-                Island::Apps,
-                Island::Tray,
-            ];
+            let mut next = vec![Island::Pill, Island::DeskGames, Island::DeskMedia, Island::DeskWeb, Island::DeskCloud, Island::DeskChat, Island::DeskAi, Island::DeskWork, Island::Apps, Island::Tray];
             next.extend(extras);
             next.push(Island::Status);
             next.push(Island::DeskHome);
@@ -1163,7 +1162,7 @@ mod tests {
 
     #[test]
     fn desktop_origin_and_top_bar_routing_survive_a_restart() {
-        for (dedup, route) in [(false,true),(true,false),(false,false)] {
+        for (dedup, route) in [(false, true), (true, false), (false, false)] {
             let mut c = Config::default();
             c.top_bar.auto_dedup_bottom_status = dedup;
             c.top_bar.route_alerts_to_island = route;

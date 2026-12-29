@@ -60,23 +60,24 @@ pub fn run(args: &[String]) -> Result<()> {
             return layers(&gfx, staged, icons, &dir, &names, scale);
         }
         if !has("pl")
-            && (has("zh") || matches!(
-                name,
-                "search-pinyin-doc"
-                    | "settings-search"
-                    | "convert-ring"
-                    | "fences"
-                    | "home"
-                    | "bar"
-                    | "settings-topbar"
-                    | "settings-widgets"
-                    | "settings-player"
-                    | "settings-look"
-                    | "settings-tools"
-                    | "confirm-uninstall"
-                    | "about"
-                    | "top-menu"
-            ))
+            && (has("zh")
+                || matches!(
+                    name,
+                    "search-pinyin-doc"
+                        | "settings-search"
+                        | "convert-ring"
+                        | "fences"
+                        | "home"
+                        | "bar"
+                        | "settings-topbar"
+                        | "settings-widgets"
+                        | "settings-player"
+                        | "settings-look"
+                        | "settings-tools"
+                        | "confirm-uninstall"
+                        | "about"
+                        | "top-menu"
+                ))
         {
             smooth_core::i18n::set_lang(smooth_core::config::Lang::Zh, false);
         }
@@ -93,6 +94,23 @@ pub fn run(args: &[String]) -> Result<()> {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
+        if name == "drawer" {
+            // Use installed icon resources for the fixture, without exposing the live app list.
+            let apps = os::apps::installed();
+            let tools = crate::install::home().join("tools");
+            for app in &st.apps {
+                let tool = tools.join(format!("{}.exe", app.name));
+                let key = match app.name.as_str() {
+                    "CareyDock" => Some(crate::careydesk::ICON_CROWN.to_string()),
+                    "CareyClash" => Some(crate::careydesk::ICON_CLASH.to_string()),
+                    _ if tool.is_file() => Some(tool.display().to_string()),
+                    _ => apps.iter().find(|a| a.name.eq_ignore_ascii_case(&app.name) || a.name.starts_with(&format!("{} ", app.name))).map(|a| a.id.clone()),
+                };
+                if let Some(key) = key {
+                    st.cfg.bar.icons.insert(app.id.clone(), key);
+                }
+            }
+        }
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
@@ -160,6 +178,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 };
                 st.stash.push(kind, utc - (9 - i as i64) * 90, info);
             }
+            st.stash.items[0].pinned = true;
         }
         st.cfg.bar.order = Config::default().bar.order;
         st.cfg.top_bar.enabled = false;
@@ -657,23 +676,24 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     out
 }
 fn fences(gfx: &Rc<Gfx>, st: &mut State, scale: f32, path: &str) -> Result<()> {
-    let mut work = crate::fences::new_zone("常用工作区");
-    work.folder_path = Some("桌面".into());
-    st.folders.insert("桌面".into(), ["项目简报.pdf", "工作资料", "季度排期.xlsx", "灵感素材", "产品演示.pptx", "预算表.xlsx", "会议纪要.docx", "封面.png"].map(String::from).to_vec());
-    let mut quick = crate::fences::new_zone("快捷收纳");
-    quick.entries = ["常用工具", "微信.lnk", "设计稿", "参考图.jpg", "工作台.lnk", "本周计划.pdf"].map(String::from).to_vec();
-    let mut folded = crate::fences::new_zone("已归档");
-    folded.collapsed = true;
-    folded.locked = true;
-    st.cfg.fences.zones = vec![work, quick, folded];
-    let ctx = Ctx { apps: 0, monitor: 1, w: 752.0, h: 392.0 };
+    let mut work = crate::fences::new_zone("产品研发");
+    work.storage_root = Some(r"D:\Projects\产品研发".into());
+    st.folders.insert(work.root().unwrap().into(), ["CareyDesk", "MediaDock", "T3 插件", "设计稿", "会议纪要.docx", "项目计划.xlsx", "参考图.png", "演示.pdf"].map(String::from).to_vec());
+    let mut quick = crate::fences::new_zone("视频制作");
+    quick.storage_root = Some(r"E:\Studio\视频制作".into());
+    st.folders.insert(quick.root().unwrap().into(), ["脚本", "成片", "素材", "分镜表.xlsx"].map(String::from).to_vec());
+    st.cfg.fences.zones = vec![work, quick];
+    let ctx = Ctx { apps: 0, monitor: 1, w: 932., h: 526. };
     let (w, h) = ((ctx.w * scale) as u32, (ctx.h * scale) as u32);
     let bgra = gfx.offscreen(w, h, scale, |p| {
-        p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x304a70)), (0.54, rgb(0x685785)), (1.0, rgb(0xb46a7f))], true);
-        for (i, r) in [rect(40.0, 40.0, 328.0, 240.0), rect(384.0, 40.0, 328.0, 240.0), rect(40.0, 300.0, 328.0, 44.0)].into_iter().enumerate() {
-            glass(p, st, r, 22.0);
+        p.fill_gradient(p.area(), 0., &[(0., rgb(0x1d4266)), (0.54, rgb(0x554b79)), (1., rgb(0xb46a7f))], true);
+        for (i, r) in [rect(32., 32., 380., 270.), rect(32., 322., 380., 172.)].into_iter().enumerate() {
+            glass(p, st, r, 22.);
             p.inner(r, |p| crate::fences::draw(&mut Ui::new(p, st, ctx), i));
         }
+        let r = rect(436., 90., 464., 344.);
+        glass(p, st, r, 22.);
+        view(p, st, ctx, &What::Project(crate::project::Panel::Settings(0)), r);
     })?;
     os::image::save_png(std::path::Path::new(path), &Pixels { w, h, bgra })
 }
@@ -709,7 +729,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
     let (w, h) = match list.first() {
         _ if combined => {
             ctx.w = 1140.0;
-            ctx.h = 1000.0;
+            ctx.h = 1120.0;
             (ctx.w, ctx.h)
         }
         None => (1920.0, 130.0),
@@ -1038,8 +1058,11 @@ mod tests {
 
     #[test]
     fn bottom_home_and_menu_have_unique_reachable_actions() -> Result<()> {
-        unsafe { RoInitialize(RO_INIT_SINGLETHREADED)?; }
-        let _queue = unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
+        unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED)?;
+        }
+        let _queue =
+            unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
         let gfx = Gfx::new()?;
         let mut st = demo(true, None, None);
         pick(&mut st, "home").unwrap();
@@ -1125,15 +1148,19 @@ mod tests {
                             assert!(out.body.is_none());
                             assert!(matches!(&out.spots[0].act, Act::Url(u) if u=="ms-settings:signinoptions"));
                             assert_eq!(out.spots[0].tip.as_deref(), Some("打开账户登录选项"));
-                            let power = &out.spots[9..13];
+                            let power = &out.spots[10..14];
                             assert!(power.iter().all(|s| matches!(s.act, Act::Energy(_)) && s.r.bottom() <= size.1));
                             assert!(power.windows(2).all(|s| s[0].r.right() < s[1].r.x));
-                            let tools = &out.spots[1..9];
-                            assert_eq!(tools.iter().map(|s| s.label.as_str()).collect::<Vec<_>>(), ["任务管理", "计时", "倒计时", "计算器", "PowerShell", "终端", "System 设置", "CareyDesk 设置"]);
-                            assert!(tools[..4].iter().zip(&tools[4..]).all(|(a, b)| a.r.x == b.r.x && a.r.w == b.r.w && a.r.bottom() < b.r.y));
+                            let tools = &out.spots[1..10];
+                            assert_eq!(
+                                tools.iter().map(|s| s.label.as_str()).collect::<Vec<_>>(),
+                                ["任务管理", "视频下载", "计算器", "计时", "倒计时", "PowerShell", "终端", "System 设置", "CareyDesk 设置"]
+                            );
+                            assert!(tools[..6].iter().zip(&tools[3..]).all(|(a, b)| a.r.x == b.r.x && a.r.w == b.r.w && a.r.bottom() < b.r.y));
                             assert!(!out.spots.iter().any(|s| matches!(s.act, Act::DiskAnalyzer | Act::DiskCleaner | Act::Open(What::Convert | What::Search | What::Player { .. }))));
                             let copies = out.spots.iter().filter(|s| matches!(s.act, Act::StashCopy(_))).count();
                             assert_eq!(copies, 10);
+                            assert_eq!(out.spots.iter().filter(|s| matches!(s.act, Act::StashPin(_))).count(), 10);
                             assert_eq!(out.spots.iter().filter(|s| matches!(s.act, Act::StashDelete(_))).count(), 10);
                             assert!(matches!(out.spots.last().unwrap().act, Act::StashClear));
                             assert!(out.spots.iter().all(|s| s.r.bottom() <= size.1));

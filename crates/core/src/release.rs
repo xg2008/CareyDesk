@@ -23,6 +23,9 @@ impl Version {
         if matches!(s, "v2.11" | "2.11") {
             return Some(Version(2, 1, 1));
         }
+        if matches!(s, "v2.20" | "2.20") {
+            return Some(Version(2, 2, 0));
+        }
         let mut n = s.strip_prefix('v').unwrap_or(s).split('.').map(|p| p.parse::<u32>().ok().filter(|_| p.bytes().all(|b| b.is_ascii_digit())));
         let v = Version(n.next()??, n.next()??, n.next().unwrap_or(Some(0))?);
         n.next().is_none().then_some(v)
@@ -230,6 +233,8 @@ mod tests {
             assert!(release.version > Version::parse("2.1.0").unwrap());
             assert_eq!(Version::parse("2.11"), Some(release.version));
         }
+        assert!(Version::parse("v2.2.0") > Version::parse("2.1.1"));
+        assert_eq!(Version::parse("v2.2.0"), Version::parse("v2.20"));
         assert_eq!(Version::parse("2.11.0"), Some(Version(2, 11, 0)));
     }
     #[test]

@@ -39,6 +39,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v
         }
         Menu::Layout | Menu::Bind(_) | Menu::Plans => crate::arrange::menu(st, m).into_iter().map(|(glyph, label, act)| i(glyph, &label, act)).collect(),
+        Menu::Transfer(n, path) => vec![i(g::FOLDER, "转移到其他分区", Act::Open(What::Project(crate::project::Panel::Targets(*n, path.clone()))))],
         Menu::Fence(index) => {
             use crate::fences::{change, remove};
             let n = *index;
@@ -47,8 +48,12 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(g::ADD, "新增分区", Act::AddFence),
                 i(g::EDIT, "重命名", Act::Open(What::RenameFence(n))),
                 i(g::LOCK, if z.locked { "解锁位置" } else { "锁定位置" }, change(n, |z| z.locked ^= true)),
-                i(g::FOLDER, "绑定目录…", Act::Browse(crate::pick::Purpose::Fence(z.id.clone()))),
+                i(g::SETTINGS, "分区设置", Act::Open(What::Project(crate::project::Panel::Settings(n)))),
+                i(g::ADD, "新建子文件夹", Act::Open(What::Project(crate::project::Panel::Child(n)))),
             ];
+            if z.storage_root.is_none() {
+                items.push(i(g::FOLDER, "绑定目录…", Act::Browse(crate::pick::Purpose::Fence(z.id.clone()))));
+            }
             if let Some(path) = &z.folder_path {
                 items.push(i(g::RIGHT, "打开目录", Act::Url(path.clone())));
                 items.push(i(g::UNPIN, "改为虚拟分区", change(n, |z| z.folder_path = None)));

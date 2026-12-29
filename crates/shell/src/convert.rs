@@ -49,11 +49,7 @@ impl Target {
 }
 
 fn documents(files: &[String]) -> bool {
-    !files.is_empty() && files.iter().all(|p| {
-        Path::new(p).extension().and_then(|s| s.to_str()).is_some_and(|ext| {
-            matches!(ext.to_ascii_lowercase().as_str(), "docx" | "xlsx" | "pptx" | "pdf")
-        })
-    })
+    !files.is_empty() && files.iter().all(|p| Path::new(p).extension().and_then(|s| s.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "docx" | "xlsx" | "pptx" | "pdf")))
 }
 
 pub fn supported(files: &[String]) -> bool {
@@ -139,7 +135,13 @@ pub fn draw(ui: &mut Ui) {
     }
     let mid = rect(cx - 71.0, cy - 70.0, 142.0, 140.0);
     ui.p.icon(g::PICTURE, rect(cx - 16.0, cy - 44.0, 32.0, 32.0), 26.0, c.accent);
-    let title = if ring.files.is_empty() { "选择图片或文档".into() } else if docs { format!("{} 份文档", ring.files.len()) } else { format!("{} 张图片", ring.files.len()) };
+    let title = if ring.files.is_empty() {
+        "选择图片或文档".into()
+    } else if docs {
+        format!("{} 份文档", ring.files.len())
+    } else {
+        format!("{} 张图片", ring.files.len())
+    };
     ui.center(&title, rect(cx - 70.0, cy - 4.0, 140.0, 24.0), 15.0, 600, c.text);
     ui.center(if ring.files.is_empty() { "或拖到这里" } else { "点击重新选择" }, rect(cx - 70.0, cy + 20.0, 140.0, 20.0), 12.0, 400, c.dim);
     ui.spot(mid, "选择图片或文档", 70.0, Act::Browse(Purpose::ConvertFiles));
@@ -182,6 +184,24 @@ impl App {
                     });
                 }
                 Page::Search
+            }
+            Purpose::Profile(export) => {
+                if let Some(path) = first {
+                    self.profile_file(export, &path);
+                }
+                return;
+            }
+            Purpose::DefaultRoot => {
+                if let Some(path) = first {
+                    self.set(|c| c.fences.default_project_fence_root = Some(path.into()));
+                }
+                Page::Widgets
+            }
+            Purpose::MoveRoot(id, migrate) => {
+                if let Some(path) = first {
+                    self.move_project(&id, path.into(), migrate);
+                }
+                return;
             }
             Purpose::Fence(id) => {
                 if let Some(path) = first {

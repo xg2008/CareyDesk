@@ -3,11 +3,11 @@ pub mod bar;
 pub mod clips;
 pub mod desktop_widgets;
 pub mod home;
+pub mod launcher;
 pub mod menu;
 pub mod player;
 pub mod quick;
 pub mod settings;
-pub mod launcher;
 pub mod switcher;
 pub mod topbar;
 pub mod update;
@@ -55,6 +55,8 @@ pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
     match w {
         What::Convert => "图片格式转换".into(),
+        What::Video => "视频下载".into(),
+        What::Project(_) => "项目分区".into(),
         What::RenameFence(_) => "重命名分区".into(),
         What::TopBar => "菜单栏".into(),
         What::TopIsland(_) => "灵动岛".into(),
@@ -89,7 +91,7 @@ pub fn topics(w: &What) -> u32 {
     use smooth_core::config::Island as I;
     use topic::*;
     match w {
-        What::Convert | What::RenameFence(_) => VIEW | EDIT,
+        What::Video | What::Project(_) | What::Convert | What::RenameFence(_) => VIEW | EDIT,
         What::TopBar => CLOCK | APPS | NET | SOUND | POWER | WEATHER | PRIVACY | VIEW,
         What::TopIsland(_) => PILL | TIMER | NOTES | SOUND | MEDIA | ICONS | VIEW | LYRICS,
         What::IslandMedia => MEDIA | ICONS | VIEW | LYRICS,
@@ -188,6 +190,8 @@ pub fn key(st: &State, w: &What) -> Key {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Convert => crate::convert::SIZE,
+        What::Video => (340., 120.),
+        What::Project(p) => p.size(st),
         What::RenameFence(_) => (360.0, 148.0),
         What::TopBar => (ctx.w, topbar::HEIGHT),
         What::TopIsland(_) => {
@@ -251,6 +255,7 @@ fn whole_page(w: &What) -> bool {
     matches!(
         w,
         What::Home
+            | What::Project(_)
             | What::DrawerEdit(_, _)
             | What::LayoutEditor
             | What::PowerDialog(_)
@@ -278,6 +283,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
 fn draw_page(ui: &mut Ui, w: &What) {
     match w {
         What::Convert => crate::convert::draw(ui),
+        What::Video => crate::arroxy::draw(ui),
+        What::Project(p) => p.draw(ui),
         What::RenameFence(_) => crate::fences::rename(ui),
         What::TopBar => topbar::draw(ui),
         What::TopIsland(_) => topbar::island(ui),

@@ -1,4 +1,4 @@
-//! Desktop zones are views of a directory or a list of references. Never move originals.
+//! Desktop project directories and shortcuts. Drops copy, never move.
 use crate::{
     app::{App, Tick},
     jobs::Msg,
@@ -53,7 +53,7 @@ pub fn rename(ui: &mut Ui) {
     ui.button(row.cut_right(90.0), None, "取消", Kind::Quiet, Act::Close);
 }
 pub fn trigger(width: f32) -> Rect {
-    rect(width - 104.0, 6.0, 32.0, 32.0)
+    rect(width - 136.0, 6.0, 32.0, 32.0)
 }
 
 pub fn draw(ui: &mut Ui, i: usize) {
@@ -62,7 +62,8 @@ pub fn draw(ui: &mut Ui, i: usize) {
     let mut a = ui.p.area();
     let mut head = a.cut_top(HEADER).inset(8.0, 0.0);
     let menu = head.cut_right(32.0).center(32.0, 32.0);
-    ui.icon_button(menu, g::SETTINGS, "管理分区", Act::Open(What::Menu(Menu::Fence(i))));
+    ui.icon_button(menu, g::SETTINGS, "分区设置", Act::Open(What::Project(crate::project::Panel::Settings(i))));
+    ui.icon_button(head.cut_right(32.).center(32., 32.), g::ADD, "新建子文件夹", Act::Open(What::Project(crate::project::Panel::Child(i))));
     ui.icon_button(head.cut_right(32.0).center(32.0, 32.0), if zone.locked { g::LOCK } else { g::PIN }, if zone.locked { "解锁位置" } else { "锁定位置" }, change(i, |z| z.locked ^= true));
     if st.cfg.converter.ring_enabled {
         head.cut_right(32.0);
@@ -74,10 +75,19 @@ pub fn draw(ui: &mut Ui, i: usize) {
         return;
     }
     ui.p.line((14.0, a.y), (a.right() - 14.0, a.y), 1.0, c.track);
-    let entries = match &zone.folder_path {
-        None => zone.entries.as_slice(),
-        Some(path) => st.folders.get(path).map_or(&[][..], Vec::as_slice),
+    let mut entries = match zone.root() {
+        None => zone.entries.clone(),
+        Some(path) => st.folders.get(path).cloned().unwrap_or_default(),
     };
+    entries.retain(|p| !zone.excluded.iter().any(|q| p.eq_ignore_ascii_case(q)));
+    if st.cfg.fences.dedup_desktop && zone.storage_root.is_none() {
+        entries.retain(|p| !st.cfg.fences.zones.iter().any(|z| z.storage_root.as_deref() == Some(Path::new(p)) || z.desktop_link.as_deref() == Some(Path::new(p))));
+    }
+    for path in &zone.folder_paths {
+        if !entries.iter().any(|p| p.eq_ignore_ascii_case(path)) {
+            entries.push(path.clone());
+        }
+    }
     let mut foot = a.cut_bottom(26.0).inset(14.0, 0.0);
     foot.cut_right(12.0);
     a = a.inset(8.0, 2.0);
@@ -98,15 +108,14 @@ pub fn draw(ui: &mut Ui, i: usize) {
             ui.icon_button(foot.cut_right(26.0), g::LEFT, "上一页", Act::FencePage(i, false));
         }
     }
-    let kind = if zone.folder_path.is_some() { "目录" } else { "快捷方式" };
-    ui.text(&format!("{kind}  ·  {} 项", entries.len()), foot, 11.0, 400, c.dim);
+    ui.text(&format!("{} 项  ·  {}", entries.len(), zone.root().unwrap_or("快捷方式")), foot, 11., 400, c.dim);
     if !zone.locked {
         for d in [11.0, 16.0] {
             ui.p.line((a.right() + 1.0 - d, foot.bottom() - 6.0), (a.right() + 1.0, foot.bottom() - 6.0 - d), 1.1, c.dim);
         }
     }
     if entries.is_empty() {
-        ui.center(if zone.folder_path.is_some() { "拖入文件以复制到目录" } else { "拖入文件或文件夹以添加快捷方式" }, a, 12.0, 400, c.dim);
+        ui.center(if zone.root().is_some() { "拖入文件以复制到目录" } else { "拖入文件或文件夹以添加快捷方式" }, a, 12.0, 400, c.dim);
     }
     let (w, h) = (a.w / cols as f32, a.h / rows as f32);
     for (j, path) in entries.iter().skip(page * per).take(per).enumerate() {
@@ -129,15 +138,13 @@ pub fn draw(ui: &mut Ui, i: usize) {
 
 // create_new is atomic, including when source and destination refer to the same file.
 fn copy_into(src: &Path, folder: &Path) -> std::io::Result<()> {
-    use std::{fs::File, io};
-    let name = src.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-    let mut input = File::open(src)?;
-    if !input.metadata()?.is_file() {
-        return Err(io::ErrorKind::InvalidInput.into());
+    let name = src.file_name().ok_or(std::io::ErrorKind::InvalidInput)?;
+    if src.is_dir() {
+        crate::migration::prepare(src.to_owned(), folder.join(name)).map_err(std::io::Error::other)?;
+        Ok(())
+    } else {
+        crate::migration::copy_file(src, &folder.join(name))
     }
-    let mut out = File::create_new(folder.join(name))?;
-    io::copy(&mut input, &mut out)?;
-    Ok(())
 }
 
 impl App {
@@ -150,7 +157,7 @@ impl App {
         if self.folder_scan {
             return;
         }
-        let paths: std::collections::HashSet<_> = self.st.cfg.fences.zones.iter().filter_map(|z| z.folder_path.clone()).collect();
+        let paths: std::collections::HashSet<_> = self.st.cfg.fences.zones.iter().filter_map(|z| z.root().map(str::to_owned)).collect();
         if paths.is_empty() {
             self.st.folders.clear();
             return;
@@ -174,7 +181,7 @@ impl App {
         if files.is_empty() {
             return true;
         }
-        if let Some(path) = zone.folder_path.clone() {
+        if let Some(path) = zone.root().map(str::to_owned) {
             let files = files.to_vec();
             let link = self.link.clone();
             util::thread("fence-copy", move || {
@@ -194,11 +201,7 @@ impl App {
         true
     }
     pub fn add_fence(&mut self) {
-        let z = new_zone(&format!("项目分区 {}", self.st.cfg.fences.zones.len() + 1));
-        self.set(|c| {
-            c.fences.enabled = true;
-            c.fences.zones.push(z);
-        });
+        self.open(What::Project(crate::project::Panel::New(None)), None, None);
     }
 }
 

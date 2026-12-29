@@ -127,14 +127,31 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             if st.update.newer().is_some() {
                 v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
             }
+            let search = if st.cfg.search.double_ctrl_enabled { "全局搜索    双击 Ctrl" } else { "全局搜索" };
             v.extend([
-                i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+                i(g::SEARCH, search, Act::Open(What::Start)),
+                i(g::HEADPHONES, "黑胶歌词播放器", Act::Open(What::Player { fullscreen: false })),
+                None,
+                i(QUESTION, "实用工具箱", Act::None),
+                i(g::FOLDER, "文件管理器", Act::Files),
+            ]);
+            for (glyph, name, act) in super::home::shortcuts(st) {
+                let label = match act {
+                    Act::Set(_) => if st.cfg.fences.enabled { "关闭桌面分区" } else { "开启桌面分区" },
+                    Act::Open(What::Settings(_)) => {
+                        v.push(None);
+                        name
+                    }
+                    _ => name,
+                };
+                v.push(i(glyph, label, act));
+            }
+            v.extend([
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
-                None,
-                i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
-                None,
                 i(g::CLOSE, tr("Quit"), Act::Quit),
+                None,
+                bad(g::DELETE, "一键卸载并还原", Act::Open(What::ConfirmUninstall)),
             ]);
             v
         }
@@ -149,7 +166,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::ExplorerRecent => {
             let mut v = vec![
                 i(g::FOLDER, tr("Open CareyFiles"), Act::Files),
-                i(g::WINDOW, tr("Open Windows Explorer"), Act::Url("explorer.exe".into())),
+                i(g::WINDOW, "用系统资源管理器打开", Act::Url("explorer.exe".into())),
                 bad(g::STOP, "完全退出", Act::EndTask(smooth_core::tasks::EXPLORER.into())),
                 None,
                 i(QUESTION, tr("Recent folders"), Act::None),

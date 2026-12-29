@@ -376,6 +376,7 @@ fn rows(l: &mut List, p: Page) {
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
             }
             accent(l);
+            l.toggle("顶部菜单栏", "默认关闭，更多选项见「顶栏与灵动岛」", cfg.top_bar.enabled, |c| c.top_bar.enabled ^= true);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
@@ -739,12 +740,12 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Tools => {
             let cv = &cfg.converter;
-            l.section("图片格式转换");
-            l.toggle("拖拽转换环", "拖入底栏、灵动岛或分区图片按钮", cv.ring_enabled, |c| c.converter.ring_enabled ^= true);
+            l.section("离线格式转换");
+            l.toggle("拖拽转换环", "图片或 Office、PDF 文档可拖入底栏或灵动岛", cv.ring_enabled, |c| c.converter.ring_enabled ^= true);
             if cv.ring_enabled {
                 l.button("离线转换", "Win + Shift + I  ·  多张图片可合并为 PDF", "打开转换环", Act::Open(What::Convert));
                 let path = cv.output_mode.output_dir().and_then(|p| p.to_str());
-                l.button("输出目录", path.unwrap_or("原图所在目录"), "选择目录", Act::Browse(crate::pick::Purpose::Output));
+                l.button("输出目录", path.unwrap_or("原文件所在目录"), "选择目录", Act::Browse(crate::pick::Purpose::Output));
                 if path.is_some() {
                     l.button("跟随原图", "", "恢复默认", Act::Set(Rc::new(|c| c.converter.output_mode = OutputMode::SameDirectory)));
                 }

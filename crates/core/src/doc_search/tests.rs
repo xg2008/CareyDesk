@@ -172,3 +172,20 @@ fn unreadable_broken_or_oversize_documents_are_skipped() {
     assert!(DocumentIndex::default().search(&[&root], "private", TIME, 10).is_empty());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn document_outputs_escape_markup_and_never_overwrite() {
+    let root = crate::test_dir("document-export");
+    let source = root.join("input.pdf");
+    fs::write(&source, pdf(b"BT /F1 12 Tf (<b> & notes) Tj ET", false)).unwrap();
+    let txt = export_text(&source, false, None).unwrap();
+    assert!(fs::read_to_string(&txt.path).unwrap().contains("<b> & notes"));
+    assert_ne!(txt.path, export_text(&source, false, None).unwrap().path);
+    let html = export_text(&source, true, None).unwrap();
+    let body = fs::read_to_string(&html.path).unwrap();
+    assert!(body.contains("&lt;b&gt; &amp; notes") && !body.contains("<b>"));
+    let scan = root.join("scan.pdf");
+    fs::write(&scan, pdf(b"q /Image1 Do Q", false)).unwrap();
+    assert!(export_text(&scan, false, None).is_err());
+    assert!(!root.join("scan_converted.txt").exists());
+}

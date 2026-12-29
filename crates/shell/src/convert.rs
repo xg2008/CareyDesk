@@ -28,17 +28,49 @@ const GAP: f32 = 0.053;
 #[derive(Default)]
 pub struct Ring {
     pub files: Vec<String>,
-    pub hover: Option<Format>,
+    pub hover: Option<Target>,
 }
 
-pub fn images(files: &[String]) -> bool {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Image(Format),
+    Text,
+    Html,
+}
+
+impl Target {
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Image(f) => f.extension(),
+            Self::Text => "txt",
+            Self::Html => "html",
+        }
+    }
+}
+
+fn documents(files: &[String]) -> bool {
+    !files.is_empty() && files.iter().all(|p| {
+        Path::new(p).extension().and_then(|s| s.to_str()).is_some_and(|ext| {
+            matches!(ext.to_ascii_lowercase().as_str(), "docx" | "xlsx" | "pptx" | "pdf")
+        })
+    })
+}
+
+pub fn supported(files: &[String]) -> bool {
+    documents(files) || images(files)
+}
+
+fn images(files: &[String]) -> bool {
     !files.is_empty() && files.iter().all(|p| !available_targets(Path::new(p)).is_empty())
 }
 
 impl Ring {
-    fn targets(&self) -> Vec<Format> {
+    fn targets(&self) -> Vec<Target> {
+        if documents(&self.files) {
+            return vec![Target::Text, Target::Html];
+        }
         if self.files.is_empty() {
-            return Format::ALL.to_vec();
+            return Format::ALL.map(Target::Image).to_vec();
         }
         // Mixed selections can include an already converted file. Never re-encode it.
         let mut enabled = Vec::new();
@@ -52,9 +84,9 @@ impl Ring {
                 break;
             }
         }
-        Format::ALL.into_iter().filter(|f| enabled.contains(f)).collect()
+        Format::ALL.into_iter().filter(|f| enabled.contains(f)).map(Target::Image).collect()
     }
-    pub fn hit(&self, x: f32, y: f32) -> Option<Format> {
+    pub fn hit(&self, x: f32, y: f32) -> Option<Target> {
         let (x, y) = (x - CENTER.0, y - CENTER.1);
         if (x.hypot(y) - R).abs() > BAND / 2.0 {
             return None;
@@ -79,12 +111,13 @@ impl Ring {
 pub fn draw(ui: &mut Ui) {
     let (c, ring) = (ui.c, &ui.st.ring);
     let (cx, cy) = CENTER;
-    ui.text("图片格式转换", rect(20.0, 10.0, 210.0, 26.0), 15.0, 600, c.text);
+    let docs = documents(&ring.files);
+    ui.text(if docs { "文档转换 · 仅提取文字" } else { "离线格式转换" }, rect(20.0, 10.0, 270.0, 26.0), 15.0, 600, c.text);
     ui.icon_button(rect(310.0, 7.0, 32.0, 32.0), g::CLOSE, "关闭", Act::Close);
     let targets = ring.targets();
     let n = targets.len() as f32;
     for (i, &target) in targets.iter().enumerate() {
-        let merge = target == Format::Pdf && ring.files.len() > 1;
+        let merge = target == Target::Image(Format::Pdf) && ring.files.len() > 1;
         let turn = i as f32 / n;
         let (sin, cos) = (turn * TAU).sin_cos();
         let (x, y) = (cx + R * sin, cy - R * cos);
@@ -93,7 +126,7 @@ pub fn draw(ui: &mut Ui) {
         let half = 0.5 / n - GAP;
         ui.p.arc(cx, cy, R, BAND, turn - half, turn + half, bg);
         let mut name = target.extension().to_uppercase();
-        if target == Format::WebP {
+        if target == Target::Image(Format::WebP) {
             name = "WebP".into();
         }
         if merge {
@@ -101,16 +134,16 @@ pub fn draw(ui: &mut Ui) {
         }
         let r = rect(x - 34.0, y - 13.0, 68.0, 26.0);
         ui.center(&name, r.offset(0.0, if merge { 8.0 } else { 0.0 }), 14.0, 650, fg);
-        let act = if ring.files.is_empty() { Act::Browse(Purpose::Images) } else { Act::Convert(target) };
+        let act = if ring.files.is_empty() { Act::Browse(Purpose::ConvertFiles) } else { Act::Convert(target) };
         ui.spot(r.inset(0.0, -8.0), if merge { "合并为 PDF" } else { &name }, 18.0, act);
     }
     let mid = rect(cx - 71.0, cy - 70.0, 142.0, 140.0);
     ui.p.icon(g::PICTURE, rect(cx - 16.0, cy - 44.0, 32.0, 32.0), 26.0, c.accent);
-    let title = if ring.files.is_empty() { "选择图片".into() } else { format!("{} 张图片", ring.files.len()) };
+    let title = if ring.files.is_empty() { "选择图片或文档".into() } else if docs { format!("{} 份文档", ring.files.len()) } else { format!("{} 张图片", ring.files.len()) };
     ui.center(&title, rect(cx - 70.0, cy - 4.0, 140.0, 24.0), 15.0, 600, c.text);
     ui.center(if ring.files.is_empty() { "或拖到这里" } else { "点击重新选择" }, rect(cx - 70.0, cy + 20.0, 140.0, 20.0), 12.0, 400, c.dim);
-    ui.spot(mid, "选择图片", 70.0, Act::Browse(Purpose::Images));
-    let dest = ui.st.cfg.converter.output_mode.output_dir().map(|p| p.display().to_string()).unwrap_or_else(|| "原图所在目录".into());
+    ui.spot(mid, "选择图片或文档", 70.0, Act::Browse(Purpose::ConvertFiles));
+    let dest = ui.st.cfg.converter.output_mode.output_dir().map(|p| p.display().to_string()).unwrap_or_else(|| "原文件所在目录".into());
     ui.center(&format!("保存到  {dest}"), rect(18.0, 366.0, 320.0, 22.0), 11.5, 400, c.dim);
 }
 
@@ -118,9 +151,12 @@ impl App {
     pub fn selected_paths(&mut self, purpose: Purpose, paths: Vec<String>) {
         let first = paths.first().cloned();
         let page = match purpose {
-            Purpose::Images => {
-                if images(&paths) {
+            Purpose::ConvertFiles => {
+                if supported(&paths) {
                     self.st.ring = Ring { files: paths, hover: None };
+                } else if !paths.is_empty() {
+                    self.say("请分别选择图片或文档", "文档支持 DOCX、XLSX、PPTX 和 PDF");
+                    return;
                 }
                 self.open(What::Convert, None, None);
                 return;
@@ -155,22 +191,24 @@ impl App {
         self.open(What::Settings(page), None, None);
     }
 
-    pub fn convert(&mut self, target: Format) {
-        if !self.st.cfg.converter.ring_enabled || self.st.ring.files.is_empty() {
+    pub fn convert(&mut self, target: Target) {
+        if !self.st.cfg.converter.ring_enabled || !self.st.ring.targets().contains(&target) || self.st.ring.files.is_empty() {
             return;
         }
         let paths: Vec<PathBuf> = std::mem::take(&mut self.st.ring).files.into_iter().map(PathBuf::from).collect();
         let mode = self.st.cfg.converter.output_mode.clone();
         let link = self.link.clone();
         self.close(false);
-        self.say("正在转换图片", &format!("共 {} 张", paths.len()));
+        self.say("正在转换", &format!("共 {} 个文件", paths.len()));
         if let Err(e) = std::thread::Builder::new().name("image-convert".into()).spawn(move || {
             let start = Instant::now();
             let dest = mode.output_dir();
-            let outputs = if paths.len() > 1 && target == Format::Pdf {
+            let outputs = if paths.len() > 1 && target == Target::Image(Format::Pdf) {
                 vec![images_to_pdf(&paths, dest)]
+            } else if let Target::Image(format) = target {
+                paths.iter().filter(|p| available_targets(p).contains(&format)).map(|p| convert_file(p, format, dest)).collect()
             } else {
-                paths.iter().filter(|p| available_targets(p).contains(&target)).map(|p| convert_file(p, target, dest)).collect()
+                paths.iter().map(|p| smooth_core::doc_search::export_text(p, target == Target::Html, dest)).collect()
             };
             let done = outputs.iter().flatten().count();
             let failed = outputs.len() - done;
@@ -191,7 +229,7 @@ impl App {
 
     // A drag can cross from a desktop target into the overlay. Keep its position in screen DIPs.
     pub fn ring_drag(&mut self, h: isize, point: (i32, i32), drop: bool) -> bool {
-        if !self.st.cfg.converter.ring_enabled || self.drag_images.is_empty() {
+        if !self.st.cfg.converter.ring_enabled || self.drag_inputs.is_empty() {
             return false;
         }
         let (monitor, x, y, trigger) = if let Some(screen) = self.screens.iter().find(|s| s.input == h) {
@@ -213,8 +251,8 @@ impl App {
             return false;
         }
         self.cancel(Tick::Unhover);
-        if self.st.ring.files != self.drag_images {
-            self.st.ring.files.clone_from(&self.drag_images);
+        if self.st.ring.files != self.drag_inputs {
+            self.st.ring.files.clone_from(&self.drag_inputs);
             self.dirty |= topic::VIEW;
         }
         let hit = local.and_then(|(x, y)| self.st.ring.hit(x, y));
@@ -239,6 +277,17 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn document_drop_uses_only_text_exports() {
+        for path in ["slides.PPTX", "table.xlsx", "letter.docx", "paper.pdf"] {
+            let ring = Ring { files: vec![path.into()], hover: None };
+            assert!(supported(&ring.files));
+            assert_eq!(ring.hit(CENTER.0, CENTER.1 - R), Some(Target::Text));
+            assert_eq!(ring.hit(CENTER.0, CENTER.1 + R), Some(Target::Html));
+        }
+        assert!(!supported(&["paper.pdf".into(), "photo.jpg".into()]));
+    }
+
     #[test]
     fn sector_centers_and_dead_zones() {
         for files in [vec!["a.jpg".into()], vec!["a.bmp".into(), "b.png".into()]] {

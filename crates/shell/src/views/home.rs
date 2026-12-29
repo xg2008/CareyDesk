@@ -14,7 +14,7 @@ const LIST: f32 = 186.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
-    [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
+    [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes), (h.calendar, Tab::Calendar)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
 }
 /// The tab on show; the chosen one may have been switched off.
 fn tab(st: &State) -> Option<Tab> {
@@ -38,22 +38,93 @@ fn agenda_height(st: &State) -> f32 {
     }
 }
 
+fn calendar_height(st: &State) -> f32 {
+    34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0
+}
+
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
-    let h = &st.cfg.home;
-    let mut y = PAD + 50.0 + 12.0;
-    if st.cfg.show_home_media() && st.track.is_some() {
-        y += 116.0 + 10.0;
+    // The calendar uses its own scrollable tab, including in six-week months.
+    let mut y = PAD * 2.0 + 62.0;
+    if !st.cfg.top_bar.enabled {
+        y += 50.0 + 94.0;
     }
-    if h.timer {
-        y += 52.0 + 10.0;
+    if st.cfg.show_home_media() {
+        y += 72.0;
     }
-    if tab(st).is_some() {
-        y += 36.0 + 10.0 + LIST + 10.0;
+    if st.cfg.home.timer {
+        y += 62.0;
     }
-    if h.calendar {
-        y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
+    if let Some(t) = tab(st) {
+        y += 46.0 + if t == Tab::Calendar { calendar_height(st) } else { LIST };
     }
-    (W, y.min(ctx.h - 24.0))
+    let panel = crate::layout::popover(st, ctx, Rect::default(), (W, y));
+    (panel.w, panel.h)
+}
+
+pub(super) fn shortcuts(st: &State) -> Vec<(char, &'static str, Act)> {
+    let mut tools = Vec::new();
+    if st.cfg.tools.enable_task_manager {
+        tools.push((g::SPEED, "任务管理", Act::TaskManager));
+    }
+    if st.cfg.tools.enable_disk_tools {
+        tools.push((g::DISK, "磁盘分析", Act::DiskAnalyzer));
+        tools.push((g::BRUSH, "磁盘维护", Act::DiskCleaner));
+    }
+    if st.cfg.converter.ring_enabled {
+        tools.push((g::PICTURE, "格式转换", Act::Open(What::Convert)));
+    }
+    tools.push((g::APPS, "桌面分区", Act::Set(std::rc::Rc::new(crate::fences::toggle))));
+    tools.push((g::SETTINGS, "设置", Act::Open(What::Settings(Page::General))));
+    tools
+}
+
+fn toolbox(ui: &mut Ui, mut r: Rect) {
+    let c = ui.c;
+    ui.text("实用工具箱", r.cut_top(24.0).inset(3.0, 0.0), 12.5, 600, c.dim);
+    let items = shortcuts(ui.st);
+    for ((glyph, name, act), cell) in items.iter().zip(r.columns(items.len(), 6.0)) {
+        let fences = *glyph == g::APPS;
+        let on = fences && ui.st.cfg.fences.enabled;
+        ui.p.fill_gradient(cell, 12.0, &[(0.0, if on { c.accent.alpha(0.26) } else { c.track }), (1.0, c.card)], true);
+        ui.p.stroke(cell, 12.0, 0.8, if on { c.accent } else { c.line });
+        ui.p.icon(*glyph, rect(cell.x, cell.y + 6.0, cell.w, 24.0), 17.0, c.accent);
+        ui.center(name, rect(cell.x, cell.y + 32.0, cell.w, 21.0), 12.0, 500, c.text);
+        let s = ui.spot(cell, name, 12.0, act.clone());
+        if fences {
+            s.role = Role::Toggle(on);
+            s.alt = Act::Open(What::Settings(Page::Widgets));
+            s.tip = Some("点击开关桌面分区，右键管理".into());
+        }
+    }
+}
+
+fn mini_player(ui: &mut Ui, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let tint = music_color(st);
+    ui.p.fill_gradient(r, 14.0, &[(0.0, tint.alpha(0.24)), (1.0, c.card)], true);
+    let mut a = r.inset(10.0, 9.0);
+    if let Some(t) = &st.track {
+        let keys = a.cut_right(132.0);
+        use smooth_platform::media::Cmd;
+        transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+    } else {
+        ui.p.icon(g::RIGHT, a.cut_right(26.0), 13.0, c.dim);
+    }
+    let hit = if st.track.is_some() { rect(r.x, r.y, a.right() - r.x, r.h) } else { r };
+    ui.spot(hit, "黑胶歌词播放器", 12.0, Act::Open(What::Player { fullscreen: false }));
+    let cover = a.cut_left(44.0);
+    if let Some((_, image, _)) = &st.cover {
+        ui.p.image(image, cover, 22.0, 1.0);
+    } else {
+        ui.p.fill(cover, 22.0, c.track);
+        ui.p.icon(g::HEADPHONES, cover, 19.0, c.text);
+    }
+    a.cut_left(12.0);
+    a.cut_right(6.0);
+    let title = st.track.as_ref().map_or("黑胶歌词播放器", |t| t.title.as_str());
+    let detail = st.track.as_ref().map_or_else(|| "暂未播放".to_owned(), |t| if t.artist.is_empty() { "黑胶歌词  ›".into() } else { format!("{}  ·  黑胶歌词  ›", t.artist) });
+    ui.text(title, a.cut_top(23.0), 14.0, 600, c.text);
+    ui.text(&detail, a, 12.0, 400, c.dim);
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -62,8 +133,11 @@ pub fn draw(ui: &mut Ui) {
     let mut a = ui.p.area().inset(PAD, PAD);
     let mut head = a.cut_top(50.0);
     a.cut_top(12.0);
-    let set = head.cut_right(36.0);
-    ui.icon_button(set.center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
+    let work = head.cut_right(88.0).center(80.0, 32.0);
+    ui.button(work, Some(g::CODE), "工作台", Kind::Normal, Act::Toggle(What::Widget(smooth_core::config::Island::DeskWork)));
+    if st.cfg.top_bar.enabled {
+        ui.icon_button(head.cut_right(36.0).center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
+    }
     if let Some(r) = st.update.newer() {
         let b = head.cut_right(36.0).center(30.0, 30.0);
         ui.p.fill(b, 15.0, c.accent.alpha(0.18));
@@ -78,8 +152,23 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
-    if st.cfg.show_home_media() && st.track.is_some() {
-        media(ui, a.cut_top(116.0));
+    if !st.cfg.top_bar.enabled {
+        let search = a.cut_top(40.0);
+        ui.p.fill(search, 12.0, c.track);
+        let mut line = search.inset(12.0, 0.0);
+        ui.p.icon(g::SEARCH, line.cut_left(22.0), 15.0, c.accent);
+        line.cut_left(8.0);
+        let hint = if st.cfg.search.double_ctrl_enabled { "双击 Ctrl 秒搜文件、拼音与文档" } else { "搜索文件、拼音与文档" };
+        ui.text(hint, line, 13.0, 400, c.dim);
+        ui.spot(search, hint, 12.0, Act::Open(What::Start));
+        a.cut_top(10.0);
+    }
+    if st.cfg.show_home_media() {
+        mini_player(ui, a.cut_top(62.0));
+        a.cut_top(10.0);
+    }
+    if !st.cfg.top_bar.enabled {
+        toolbox(ui, a.cut_top(84.0));
         a.cut_top(10.0);
     }
     if h.timer {
@@ -94,14 +183,18 @@ pub fn draw(ui: &mut Ui) {
                     Tab::Stash => (tr("Stash"), 0),
                     Tab::Todo => (tr("To do"), st.todos.iter().filter(|t| !t.done).count()),
                     Tab::Notes => (tr("Notifications"), st.unread()),
+                    Tab::Calendar => ("日历", 0),
                 };
                 (if n > 0 { format!("{name}  {n}") } else { name.to_string() }, t == on, Act::Tab(t))
             })
             .collect();
         ui.segments(a.cut_top(36.0), &items);
         a.cut_top(10.0);
-        let mut list = a.cut_top(LIST);
-        a.cut_top(10.0);
+        if on == Tab::Calendar {
+            ui.out.body = Some((a, calendar_height(st)));
+            return;
+        }
+        let mut list = a;
         if on == Tab::Todo {
             ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
             list.cut_bottom(6.0);
@@ -109,6 +202,7 @@ pub fn draw(ui: &mut Ui) {
         let rows = rows(st, on);
         if rows == 0 {
             match on {
+                Tab::Calendar => unreachable!(),
                 Tab::Stash => ui.empty(list, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you")),
                 Tab::Todo => ui.empty(list, g::TODO, tr("All done"), tr("Write down what you must not forget")),
                 Tab::Notes if st.notes_denied => {
@@ -122,9 +216,6 @@ pub fn draw(ui: &mut Ui) {
             let extra = if on == Tab::Todo { 0.0 } else { 34.0 };
             ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
         }
-    }
-    if h.calendar {
-        calendar(ui, a);
     }
 }
 
@@ -235,6 +326,7 @@ fn rows(st: &State, t: Tab) -> usize {
         Tab::Stash => st.stash.items.len(),
         Tab::Todo => st.todos.len(),
         Tab::Notes => st.notes.len(),
+        Tab::Calendar => 0,
     }
 }
 fn row_height(t: Tab) -> f32 {
@@ -242,6 +334,7 @@ fn row_height(t: Tab) -> f32 {
         Tab::Stash => 46.0,
         Tab::Todo => 36.0,
         Tab::Notes => 62.0,
+        Tab::Calendar => 0.0,
     }
 }
 pub fn ago(st: &State, utc: i64) -> String {
@@ -260,6 +353,7 @@ pub fn body(ui: &mut Ui) {
     let mut a = ui.p.area();
     let h = row_height(t);
     match t {
+        Tab::Calendar => calendar(ui, a),
         Tab::Stash => {
             for i in &st.stash.items {
                 let mut r = a.cut_top(h);

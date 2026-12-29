@@ -168,6 +168,24 @@ pub fn extract_text(path: &Path) -> Option<String> {
     extract(&ext, bounded_read(File::open(path).ok()?, MAX_FILE, until)?, until)
 }
 
+/// Export only the text available to local search, without running Office or embedding active content.
+pub fn export_text(src: &Path, html: bool, dir: Option<&Path>) -> Result<crate::converter::ConvertOutput, crate::converter::ConvertError> {
+    use std::io::{self, Write};
+    let text = extract_text(src).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "无法提取文字，请检查文档大小、加密状态或是否为扫描件"))?;
+    crate::converter::write_output(src, if html { "html" } else { "txt" }, dir, 1, |out| {
+        if html {
+            out.write_all(b"<!doctype html><meta charset=utf-8><pre style='white-space:pre-wrap'>")?;
+            for line in text.split_inclusive('\n') {
+                out.write_all(line.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").as_bytes())?;
+            }
+            out.write_all(b"</pre>")?;
+        } else {
+            out.write_all(text.as_bytes())?;
+        }
+        Ok(())
+    })
+}
+
 fn bounded_read(mut reader: impl Read, max: usize, until: Instant) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let mut buf = [0; 16384];

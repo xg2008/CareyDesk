@@ -658,7 +658,7 @@ fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
         Pill::Idle => {
-            // Left: Start Menu icon + Middle: Greeting (both open Start Menu) + Right: File Explorer icon
+            // Start, Home and the file manager share the original pill footprint.
             f.gap(8.0);
             f.add(30.0, |ui, r| {
                 let a = r.center(28.0, 28.0);
@@ -672,10 +672,9 @@ fn pill(f: &mut Flow, st: &State) {
             let gw = f.sh.measure(&greet, 13.5, 600, None).0.ceil() + 4.0;
             f.add(gw, |ui, r| {
                 ui.text(&greet, r, 13.5, 600, c.text);
-                // Clicking "问候语" opens the native CareyDock + 分工 + 媒体工作台 Hub panel!
-                let s = ui.spot(rect(r.x - 4.0, 4.0, r.w + 8.0, r.h - 8.0), &greet, 7.0, Act::Toggle(What::Widget(Island::DeskWork)));
-                s.alt = Act::Open(What::Settings(Page::Groups));
-                s.tip = Some("CareyDock · 分工与媒体工作台（点击展开）".into());
+                let s = ui.spot(rect(r.x - 4.0, 4.0, r.w + 8.0, r.h - 8.0), &greet, 7.0, Act::Toggle(What::Home));
+                s.alt = Act::Open(What::Menu(Menu::Bar));
+                s.tip = Some("主页 · 右键打开快捷菜单".into());
             });
             f.gap(8.0);
             f.add(1.0, |ui, r| {

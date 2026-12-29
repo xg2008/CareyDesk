@@ -111,7 +111,21 @@ pub fn run(args: &[String]) -> Result<()> {
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
+    if matches!(name, "home" | "bar" | "home-bar") {
+        st.cfg.general.name = "方舟".into();
+        st.cfg.bar.order = Config::default().bar.order;
+        st.cfg.top_bar.enabled = false;
+        st.code = None;
+        st.events.clear();
+        st.files_available = os::tools::tool_path("CareyFiles.exe").is_some();
+    }
     Some(vec![match name {
+        "home-bar" => return Some(vec![What::Home, What::Island(Island::Pill)]),
+        "bar-menu" => What::Menu(Menu::Bar),
+        "convert-doc" => {
+            st.ring.files = vec!["通知.docx".into()];
+            What::Convert
+        }
         "bar" => {
             if st.wallpaper.is_none() {
                 st.cfg.bar.order.retain(|i| *i != Island::Wallpaper);
@@ -316,7 +330,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             Some(("pill", mode)) => {
                 st.cfg.top_bar.enabled = false;
                 // Keep the demo's upcoming meeting out of the Start and playback previews.
-                if matches!(mode, "idle" | "music" | "paused") {
+                if matches!(mode, "idle" | "music" | "paused" | "agent" | "agents") {
                     st.events.clear();
                 }
                 match (mode, &mut st.track) {
@@ -603,7 +617,13 @@ fn gallery(gfx: &Rc<Gfx>, st: &State, scale: f32, path: &str) -> Result<()> {
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    let combined = matches!(list, [What::Home, What::Island(Island::Pill)]);
     let (w, h) = match list.first() {
+        _ if combined => {
+            ctx.w = 1140.0;
+            ctx.h = 726.0;
+            (ctx.w, ctx.h)
+        }
         None => (1920.0, 130.0),
         Some(What::TopBar) => (ctx.w, 88.0),
         Some(What::Player { fullscreen: true }) => (ctx.w, ctx.h),
@@ -629,9 +649,17 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
             Some(b) => p.image(b, p.area(), 0.0, 1.0),
             None => p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x3a4a7a)), (1.0, rgb(0xb0688c))], true),
         }
-        match list.first() {
+        match if combined { None } else { list.first() } {
             None => {
                 let all = layout::islands(st, sh, &mut ctx, None);
+                if combined {
+                    if let Some((_, pill)) = all.iter().find(|(i, _)| *i == Island::Pill) {
+                        let size = views::size(st, sh, ctx, &What::Home);
+                        let r = layout::popover(st, ctx, *pill, size);
+                        glass(p, st, r, views::radius(&What::Home, r.h));
+                        view(p, st, ctx, &What::Home, r);
+                    }
+                }
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
                     let what = What::Island(i);
@@ -859,6 +887,58 @@ pub(crate) fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> Sta
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bottom_alerts_without_top_island() {
+        for (name, expected) in [("pill-code", Pill::Code), ("pill-toast", Pill::Toast), ("pill-timer", Pill::Timer), ("pill-agent", Pill::Agents)] {
+            let mut st = demo(true, None, None);
+            pick(&mut st, name).unwrap();
+            assert!(!st.cfg.top_bar.enabled);
+            assert_eq!(st.pill(), expected);
+        }
+    }
+
+    #[test]
+    fn bottom_home_and_menu_have_unique_reachable_actions() -> Result<()> {
+        unsafe { RoInitialize(RO_INIT_SINGLETHREADED)?; }
+        let _queue = unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
+        let gfx = Gfx::new()?;
+        let mut st = demo(true, None, None);
+        pick(&mut st, "home").unwrap();
+        st.files_available = true;
+        for height in [600.0, 720.0, 1080.0] {
+            let ctx = Ctx { apps: 0, monitor: 1, w: 1280.0, h: height };
+            for page in [What::Island(Island::Pill), What::Home, What::Menu(Menu::Bar)] {
+                let (w, h) = views::size(&st, &gfx.shared, ctx, &page);
+                assert!(h < height - 50.0);
+                gfx.offscreen(w as u32, h as u32, 1.0, |p| {
+                    let out = view(p, &st, ctx, &page, p.area());
+                    assert!(out.spots.iter().all(|s| s.r.x >= 0.0 && s.r.y >= 0.0 && s.r.right() <= w + 0.01 && s.r.bottom() <= h + 0.01), "{page:?}");
+                    if matches!(page, What::Island(_)) {
+                        assert!(out.spots.iter().any(|s| matches!(s.act, Act::Toggle(What::Home)) && matches!(s.alt, Act::Open(What::Menu(Menu::Bar)))));
+                        assert!(out.spots.iter().any(|s| matches!(s.act, Act::Files) && matches!(s.alt, Act::Open(What::Menu(Menu::ExplorerRecent)))));
+                        return;
+                    }
+                    for act in [Act::TaskManager, Act::DiskAnalyzer, Act::DiskCleaner] {
+                        assert_eq!(out.spots.iter().filter(|s| std::mem::discriminant(&s.act) == std::mem::discriminant(&act)).count(), 1);
+                    }
+                    for what in [What::Start, What::Convert, What::Settings(Page::General), What::Player { fullscreen: false }] {
+                        assert_eq!(out.spots.iter().filter(|s| matches!(&s.act, Act::Open(w) if *w == what)).count(), 1, "{what:?}");
+                    }
+                    assert_eq!(out.spots.iter().filter(|s| matches!(s.act, Act::Set(_))).count(), 1);
+                    if matches!(page, What::Menu(_)) {
+                        assert!(out.spots.iter().any(|s| matches!(s.act, Act::Open(What::ConfirmUninstall))));
+                        assert!(!out.spots.iter().any(|s| matches!(s.act, Act::ConfirmRemoval)));
+                    } else {
+                        let (a, _) = out.body.unwrap();
+                        assert!(a.h > 0.0 && a.bottom() <= h);
+                        assert!(out.spots.iter().all(|s| s.r.bottom() <= a.y));
+                    }
+                })?;
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn player_and_scrollable_settings_expose_their_controls() -> Result<()> {

@@ -154,7 +154,7 @@ pub struct App {
     pub motion: Motion,
     pub run: Run,
     pub link: Link,
-    pub drag_images: Vec<String>,
+    pub drag_inputs: Vec<String>,
     pub folder_scan: bool,
     documents: jobs::Documents,
     rx: Receiver<Msg>,
@@ -318,7 +318,7 @@ impl App {
             to,
             screens: vec![],
             widgets: Default::default(),
-            drag_images: vec![],
+            drag_inputs: vec![],
             folder_scan: false,
             documents: Default::default(),
             shown: Shown::default(),
@@ -865,13 +865,13 @@ impl App {
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
-            Ev::DragFiles(files) => self.drag_images = if crate::convert::images(&files) { files } else { vec![] },
+            Ev::DragFiles(files) => self.drag_inputs = if crate::convert::supported(&files) { files } else { vec![] },
             Ev::Drop(h, point, files, text) => {
-                self.drag_images = if crate::convert::images(&files) { files.clone() } else { vec![] };
+                self.drag_inputs = if crate::convert::supported(&files) { files.clone() } else { vec![] };
                 if !self.ring_drag(h, point, true) && !self.fence_drop(h, &files) {
                     self.dropped(h, files, text);
                 }
-                self.drag_images.clear();
+                self.drag_inputs.clear();
             }
             Ev::Drag(h, at) => self.dragged(h, at),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
@@ -1864,7 +1864,7 @@ impl App {
         let Some(p) = self.shown.panel.take() else { return };
         if p.what == What::Convert {
             self.st.ring = Default::default();
-            self.drag_images.clear();
+            self.drag_inputs.clear();
         }
         self.commit_field();
         self.set_field(None);

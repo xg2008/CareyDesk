@@ -100,7 +100,7 @@ fn decode(path: &Path) -> Result<DynamicImage, ConvertError> {
     Ok(DynamicImage::from_decoder(decoder)?)
 }
 
-fn write_output(src: &Path, target: ConvertTarget, dir: Option<&Path>, pages: usize, encode: impl FnOnce(&mut BufWriter<File>) -> Result<(), ConvertError>) -> Result<ConvertOutput, ConvertError> {
+pub(crate) fn write_output(src: &Path, extension: &str, dir: Option<&Path>, pages: usize, encode: impl FnOnce(&mut BufWriter<File>) -> Result<(), ConvertError>) -> Result<ConvertOutput, ConvertError> {
     let stem = src.file_stem().ok_or(ConvertError::UnsupportedInput)?;
     let dir = dir.or_else(|| src.parent()).ok_or(ConvertError::UnsupportedInput)?;
     fs::create_dir_all(dir)?;
@@ -111,7 +111,7 @@ fn write_output(src: &Path, target: ConvertTarget, dir: Option<&Path>, pages: us
             name.push(format!(" ({n})"));
         }
         name.push(".");
-        name.push(target.extension());
+        name.push(extension);
         let path = dir.join(name);
         let file = match File::create_new(&path) {
             Ok(f) => f,
@@ -157,14 +157,14 @@ pub fn convert_file(src: &Path, target: ConvertTarget, output_dir: Option<&Path>
         _ => DynamicImage::ImageRgba8(img.into_rgba8()),
     };
     let format = ImageFormat::from_extension(target.extension()).ok_or(ConvertError::UnsupportedInput)?;
-    write_output(src, target, output_dir, 1, |out| Ok(img.write_to(out, format)?))
+    write_output(src, target.extension(), output_dir, 1, |out| Ok(img.write_to(out, format)?))
 }
 
 /// One losslessly compressed 8-bit RGB image per page, in input order.
 /// The first path determines the suggested name and default destination.
 pub fn images_to_pdf(sources: &[impl AsRef<Path>], output_dir: Option<&Path>) -> Result<ConvertOutput, ConvertError> {
     let first = sources.first().ok_or(ConvertError::EmptyInput)?.as_ref();
-    write_output(first, ConvertTarget::Pdf, output_dir, sources.len(), |out| {
+    write_output(first, ConvertTarget::Pdf.extension(), output_dir, sources.len(), |out| {
         let mut pdf = Pdf { out, offsets: vec![] };
         pdf.out.write_all(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")?;
         pdf.object()?;

@@ -295,8 +295,14 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
         let mut st = State::new(Default::default(), look);
         let ctx = Ctx { w: 2560.0, h: 1600.0, monitor: 1, apps: 1 };
+        st.cfg.home.media = false;
+        let bottom_only = home::size(&st, ctx).1;
         st.cfg.home.media = true;
-        let without_player = home::size(&st, ctx).1;
+        let idle_player = home::size(&st, ctx).1;
+        assert!(idle_player > bottom_only);
+        st.cfg.top_bar.enabled = true;
+        let with_island = home::size(&st, ctx).1;
+        assert!(with_island < bottom_only);
         for playing in [true, false] {
             st.track = Some(smooth_platform::media::Track {
                 app: "汽水音乐".into(),
@@ -317,11 +323,11 @@ mod tests {
                 assert_eq!(st.pill(), Pill::Idle);
                 st.cfg.top_bar.enabled = false;
                 st.cfg.top_bar.island_enabled = true;
-                assert_eq!(home::size(&st, ctx).1 > without_player, enabled);
+                assert_eq!(home::size(&st, ctx).1, if enabled { idle_player } else { bottom_only });
                 st.cfg.top_bar.enabled = true;
-                assert_eq!(home::size(&st, ctx).1, without_player);
+                assert_eq!(home::size(&st, ctx).1, with_island);
                 st.cfg.top_bar.island_enabled = false;
-                assert_eq!(home::size(&st, ctx).1 > without_player, enabled);
+                assert_eq!(home::size(&st, ctx).1 > with_island, enabled);
             }
         }
         assert_ne!(topics(&What::Home) & topic::MEDIA, 0);

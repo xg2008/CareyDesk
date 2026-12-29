@@ -131,6 +131,7 @@ pub enum Tab {
     Stash,
     Todo,
     Notes,
+    Calendar,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -185,7 +186,7 @@ pub type Change = Rc<dyn Fn(&mut Config)>;
 #[derive(Clone)]
 pub enum Act {
     Browse(crate::pick::Purpose),
-    Convert(smooth_core::converter::ConvertTarget),
+    Convert(crate::convert::Target),
     AddFence,
     FencePage(usize, bool),
     None,

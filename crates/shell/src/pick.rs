@@ -14,7 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone)]
 pub enum Purpose {
-    Images,
+    ConvertFiles,
     Output,
     Documents,
     Fence(String),
@@ -22,18 +22,18 @@ pub enum Purpose {
 
 pub fn browse(link: Link, purpose: Purpose) {
     smooth_platform::util::thread("picker", move || {
-        let paths = selected(matches!(purpose, Purpose::Images)).unwrap_or_default();
+        let paths = selected(matches!(purpose, Purpose::ConvertFiles)).unwrap_or_default();
         link.send(Msg::Selected(purpose, paths));
     });
 }
 
-fn selected(images: bool) -> Option<Vec<String>> {
+fn selected(files: bool) -> Option<Vec<String>> {
     unsafe {
         CoUninitialize();
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
         let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
-        let flags = if images {
-            d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("图片"), pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.ico;*.webp;*.gif") }]).ok()?;
+        let flags = if files {
+            d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("图片或文档"), pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.ico;*.webp;*.gif;*.docx;*.xlsx;*.pptx;*.pdf") }]).ok()?;
             FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST
         } else {
             FOS_PICKFOLDERS

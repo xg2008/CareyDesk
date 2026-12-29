@@ -69,7 +69,7 @@ impl Tools {
                     add(i, &a.label)
                 }
                 ui.status(&format!(
-                    "已安装软件  {} 项      名称    版本    发布商    估算大小    安装日期    ·    在上方输入关键词筛选",
+                    "已安装软件  {} 项    ·    在上方输入名称、版本或发布商筛选",
                     rows.len()
                 ));
             }
@@ -84,6 +84,7 @@ impl Tools {
         ui.enable(6, false);
     }
     fn controls(&self, ui: &Panel) {
+        ui.page(match self.page { Page::Duplicates(_) => 1, Page::Apps(_) => 2, Page::Startup(_) => 3 });
         let dupes = matches!(self.page, Page::Duplicates(_));
         let idle = self.worker.is_none();
         for i in 1..=3 {
@@ -270,7 +271,7 @@ impl Tools {
 pub fn run(folder: String) {
     let mut tools = Tools { page: Page::Duplicates(vec![]), visible: vec![], folder, summary: String::new(), worker: None };
     crate::panel::run(
-        "CareyDesk  /  磁盘维护",
+        "CareyClean   ·   磁盘维护",
         &["重复文件", "软件卸载", "开机启动项", "选择文件夹", "开始扫描", "回收本组副本"],
         |ui, id| tools.event(ui, id),
     );

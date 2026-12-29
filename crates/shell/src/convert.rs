@@ -185,6 +185,14 @@ impl App {
                 }
                 Page::Search
             }
+            Purpose::SyncFolder => {
+                self.open(What::Settings(Page::Sync), None, None);
+                self.st.sync.choosing_folder = false;
+                if let Some(path) = first {
+                    self.st.sync.draft.folder = path.into();
+                }
+                return;
+            }
             Purpose::Profile(export) => {
                 if let Some(path) = first {
                     self.profile_file(export, &path);

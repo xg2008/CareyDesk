@@ -55,7 +55,7 @@ pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
     match w {
         What::Convert => "图片格式转换".into(),
-        What::Video => "视频下载".into(),
+        What::Video => if st.downloading_argus { "下载 Argus" } else { "视频下载" }.into(),
         What::Project(_) => "项目分区".into(),
         What::RenameFence(_) => "重命名分区".into(),
         What::TopBar => "菜单栏".into(),

@@ -74,6 +74,7 @@ pub fn run(args: &[String]) -> Result<()> {
                         | "settings-player"
                         | "settings-look"
                         | "settings-tools"
+                        | "settings-sync"
                         | "confirm-uninstall"
                         | "about"
                         | "top-menu"
@@ -130,7 +131,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     if matches!(name, "home" | "bar" | "bar-playing" | "home-bar") {
-        st.cfg.general.name = "方舟".into();
+        st.cfg.general.name = "示例用户".into();
         if name.starts_with("bar") {
             st.wins[0].title = "(3) Pictures".into();
             st.wins.iter_mut().find(|w| w.hwnd == 41).unwrap().title = "[120] Build".into();
@@ -370,6 +371,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Settings(Page::Widgets)
         }
         "settings-tools" => What::Settings(Page::Tools),
+        "settings-sync" => {
+            st.sync_fields();
+            What::Settings(Page::Sync)
+        }
         "confirm-uninstall" => What::ConfirmUninstall,
         "top-menu" => What::TopMenu,
         "newer" => {
@@ -1213,6 +1218,7 @@ mod tests {
             "settings-look",
             "settings-search",
             "settings-tools",
+            "settings-sync",
             "confirm-uninstall",
             "about",
         ] {
@@ -1243,8 +1249,24 @@ mod tests {
                         match page {
                             What::Settings(Page::Player) => assert!(buttons.iter().any(|s| matches!(s.act, Act::Submit(Field::QishuiShare)))),
                             What::Settings(Page::Widgets) => assert!(buttons.iter().any(|s| matches!(s.act, Act::Submit(Field::CountdownDate)))),
+                            What::Settings(Page::Sync) => {
+                                use crate::sync::Command;
+                                for command in [Command::Backup, Command::Restore, Command::Toggle, Command::Save] {
+                                    assert!(buttons.iter().any(|s| matches!(s.act, Act::Sync(c) if c==command)));
+                                }
+                                assert_eq!(buttons.iter().filter(|s| matches!(s.act, Act::Sync(Command::Select(_)))).count(), 3);
+                                assert_eq!(buttons.iter().filter(|s| matches!(s.act, Act::Field(f) if f.secret())).count(), 2);
+                            }
                             What::Settings(Page::Tools) => {
-                                assert_eq!(buttons.iter().filter(|s| matches!(s.act, Act::Set(_))).count(), 5);
+                                assert_eq!(buttons.iter().filter(|s| matches!(s.act, Act::Set(_))).count(), 7);
+                                let mut cfg = st.cfg.clone();
+                                assert!(!cfg.tools.use_argus);
+                                assert!(buttons.iter().any(|s| if let Act::Set(f) = &s.act {
+                                    f(&mut cfg);
+                                    cfg.tools.use_argus
+                                } else {
+                                    false
+                                }));
                                 for action in [Act::Files, Act::TaskManager, Act::DiskAnalyzer, Act::DiskCleaner, Act::PhotoViewer] {
                                     assert_eq!(buttons.iter().filter(|s| std::mem::discriminant(&s.act) == std::mem::discriminant(&action)).count(), 1);
                                 }

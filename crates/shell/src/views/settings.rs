@@ -32,6 +32,7 @@ pub fn page(p: Page) -> (char, &'static str) {
         Page::Ai => (g::BOLT, tr("AI limits")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
+        Page::Sync => (g::SHIELD, "配置同步"),
         Page::Tools => (g::SPEED, tr("Utilities")),
         Page::About => (g::INFO, "关于与维护"),
     }
@@ -802,9 +803,11 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("CareyDesk opens pictures directly. Windows keeps your existing choices. Turning this off restores associations changed by CareyDesk."));
             l.button(tr("System associations"), "", tr("Set in Windows Default apps"), Act::Url("ms-settings:defaultapps".into()));
             l.section(tr("Files and performance"));
+            l.pick("任务管理器选择", "CareyTaskMgr 内置轻量版约 2.4 MiB", picks!(t.use_argus, tools.use_argus; "CareyTaskMgr" => false, "Argus" => true));
+            l.note("Argus 官方便携版支持 30 天历史回溯与高刷曲线。首次打开时从 GitHub 独立下载，失败时使用内置任务管理器。");
             let rows: [(&str, &str, bool, fn(&mut Config), Act); 3] = [
                 (tr("File manager"), "CareyFiles.exe", t.use_carey_files, |c| c.tools.use_carey_files ^= true, Act::Files),
-                (tr("Task Manager"), "CareyTaskMgr.exe", t.enable_task_manager, |c| c.tools.enable_task_manager ^= true, Act::TaskManager),
+                (tr("Task Manager"), if t.use_argus { crate::arroxy::ARGUS } else { "CareyTaskMgr.exe" }, t.enable_task_manager, |c| c.tools.enable_task_manager ^= true, Act::TaskManager),
                 (tr("Disk usage"), "CareyDisk.exe", t.enable_disk_tools, |c| c.tools.enable_disk_tools ^= true, Act::DiskAnalyzer),
             ];
             for (label, exe, on, toggle, open) in rows {
@@ -820,6 +823,45 @@ fn rows(l: &mut List, p: Page) {
                 l.button(tr("Disk maintenance"), &sub, tr("Open now"), Act::DiskCleaner);
             } else {
                 let _ = l.row(tr("Disk maintenance"), &sub, 0.0);
+            }
+        }
+        Page::Sync => {
+            use crate::sync::{Command as Cmd, Mode};
+            let s = &st.sync.draft;
+            let saved = &st.sync.saved;
+            l.section("端到端加密");
+            l.field("账号名", "同一账号在不同电脑上使用相同口令", Field::SyncAccount, "账号名");
+            l.field("口令", "仅本机派生密钥，忘记口令无法恢复", Field::SyncPass, "留空沿用本机密钥");
+            if let Some(q) = l.row("备份位置", "自动模式优先使用网盘", 348.) {
+                let items = [("自动", Mode::Auto), ("仅网盘目录", Mode::Drive), ("仅私有 GitHub", Mode::Github)].map(|(name, m)| (name.to_string(), s.mode == m, Act::Sync(Cmd::Select(m))));
+                l.ui.segments(rect(q.right() - 348., q.cy() - 17., 348., 34.), &items);
+            }
+            if s.mode != Mode::Github {
+                let path = s.folder.to_string_lossy();
+                l.button("网盘目录", if path.is_empty() { "自动探测 Google Drive 中的 CareyDesk / Sync" } else { &path }, "选择目录", Act::Browse(crate::pick::Purpose::SyncFolder));
+                if !path.is_empty() {
+                    l.button("使用 Google Drive 默认位置", "", "恢复自动探测", Act::Sync(Cmd::Detect));
+                }
+            }
+            if s.mode != Mode::Drive {
+                l.section("私有 GitHub · 自动模式仅在网盘不可用时使用");
+                l.field("仓库", "仅允许私有仓库", Field::SyncRepo, "owner/repo");
+                l.field("分支", "", Field::SyncBranch, "main");
+                l.field("访问令牌 PAT", "需要 Contents 读写权限，由 Windows 加密保管", Field::SyncPat, "留空沿用本机令牌");
+            }
+            l.section("每日备份");
+            l.switch("每日定时自动备份", "按本机时间，错过后在当日启动时补备份", s.daily, Act::Sync(Cmd::Toggle));
+            l.field("备份时间", "24 小时制，格式 HH:MM", Field::SyncTime, "22:00");
+            l.note("只同步分类、固定项、布局、项目分区、快捷键与偏好。剪贴板记录和本机凭据不会上传。执行备份或还原也会保存同步设置。");
+            if st.sync.busy {
+                l.note("正在处理，请稍候…");
+            } else {
+                l.button("保存同步设置", "派生密钥和令牌只保存在本机", "保存", Act::Sync(Cmd::Save));
+                l.button("上次备份", &saved.last, "立即备份", Act::Sync(Cmd::Backup));
+                l.button("还原设置", "验证口令并自动备份本机配置后再应用", "从云端还原", Act::Sync(Cmd::Restore));
+            }
+            if !saved.status.is_empty() {
+                l.note(&saved.status);
             }
         }
         Page::About => {

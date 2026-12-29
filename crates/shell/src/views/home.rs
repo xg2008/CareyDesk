@@ -323,6 +323,7 @@ fn draw_list(ui: &mut Ui, t: Tab, mut a: Rect) {
                     ui.p.fill(pin, 8.0, c.accent.alpha(0.3));
                 }
                 ui.icon_button(pin, if i.pinned { g::UNPIN } else { g::PIN }, if i.pinned { "取消置顶" } else { "置顶" }, Act::StashPin(i.id));
+                r.cut_right(9.0);
                 ui.right(&ago(st, i.at), r.cut_right(58.0), 11.5, 400, c.faint);
                 r.cut_right(8.0);
                 if sub.is_empty() {

@@ -270,7 +270,7 @@ pub fn menu(ui: &mut Ui) {
                 cfg.top_bar.island_style = if cfg.top_bar.island_style == IslandStyle::Notch { IslandStyle::Floating } else { IslandStyle::Notch };
             })),
         ),
-        (g::SPEED, tr("Task Manager (CareyTaskMgr)"), Act::TaskManager),
+        (g::SPEED, if ui.st.cfg.tools.use_argus { "任务管理器（Argus）" } else { tr("Task Manager (CareyTaskMgr)") }, Act::TaskManager),
         (g::DISK, tr("Disk usage (CareyDisk)"), Act::DiskAnalyzer),
         (g::DOWNLOAD, "检查更新", Act::LookForUpdate),
         (g::APPS, "恢复 Windows 任务栏", Act::Set(Rc::new(|cfg| cfg.general.replace_taskbar = false))),

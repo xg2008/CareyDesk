@@ -375,13 +375,14 @@ pub struct Config {
 pub struct ToolsCfg {
     pub use_carey_files: bool,
     pub enable_task_manager: bool,
+    pub use_argus: bool,
     pub enable_disk_tools: bool,
     pub photo_viewer_default: bool,
 }
 
 impl Default for ToolsCfg {
     fn default() -> Self {
-        Self { use_carey_files: true, photo_viewer_default: true, enable_task_manager: true, enable_disk_tools: true }
+        Self { use_carey_files: true, photo_viewer_default: true, enable_task_manager: true, use_argus: false, enable_disk_tools: true }
     }
 }
 

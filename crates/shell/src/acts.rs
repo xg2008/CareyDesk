@@ -112,9 +112,15 @@ impl App {
                 self.dirty |= topic::TIMER;
             }
             Act::StartCountdown => self.submit(Field::Timer),
-            Act::Browse(purpose) => crate::pick::browse(self.link.clone(), purpose),
+            Act::Browse(purpose) => {
+                if matches!(purpose, crate::pick::Purpose::SyncFolder) {
+                    self.st.sync.choosing_folder = true;
+                }
+                crate::pick::browse(self.link.clone(), purpose)
+            }
             Act::Convert(target) => self.convert(target),
-            Act::Arroxy => self.arroxy(),
+            Act::Sync(action) => self.sync_action(action),
+            Act::Arroxy => self.portable(false),
             Act::Project(action) => self.project_action(action),
             Act::AddFence => self.add_fence(),
             Act::FencePage(i, next) => {
@@ -459,6 +465,8 @@ impl App {
                     }
                 }
             }
+            Act::TaskManager if self.st.cfg.tools.use_argus => self.portable(true),
+            Act::Url(ref u) if u == "taskmgr.exe" && self.st.cfg.tools.enable_task_manager && self.st.cfg.tools.use_argus => self.portable(true),
             Act::Files | Act::TaskManager | Act::DiskAnalyzer | Act::DiskCleaner | Act::PhotoViewer => {
                 self.expect();
                 self.close(false);
@@ -1039,7 +1047,17 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::TopmostKey | Field::DesktopKey | Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::SyncAccount
+            | Field::SyncPass
+            | Field::SyncRepo
+            | Field::SyncBranch
+            | Field::SyncPat
+            | Field::SyncTime
+            | Field::TopmostKey
+            | Field::DesktopKey
+            | Field::Name
+            | Field::Font
+            | Field::Github => self.set_field(None),
             Field::CategoryNew => {
                 let at = self.keyboard();
                 self.act(Act::CatAdd, at);

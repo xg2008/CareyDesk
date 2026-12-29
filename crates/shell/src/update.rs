@@ -157,7 +157,8 @@ impl ToolSwap {
         let Ok(mut entries) = fs::read_dir(dir) else { return false };
         entries.all(|entry| {
             let Ok(entry) = entry else { return false };
-            entry.file_type().is_ok_and(|t| t.is_file()) && (entry.file_name() == crate::arroxy::FILE || tools::COMPANIONS.iter().chain(tools::NOTICES).any(|name| entry.file_name() == *name))
+            entry.file_type().is_ok_and(|t| t.is_file())
+                && (crate::arroxy::PORTABLES.iter().any(|f| entry.file_name() == *f) || tools::COMPANIONS.iter().chain(tools::NOTICES).any(|name| entry.file_name() == *name))
         })
     }
 
@@ -171,10 +172,12 @@ impl ToolSwap {
             let _ = fs::remove_dir_all(stage);
             return None;
         }
-        let portable = live.join(crate::arroxy::FILE);
-        if portable.is_file() && fs::copy(&portable, stage.join(crate::arroxy::FILE)).is_err() {
-            let _ = fs::remove_dir_all(stage);
-            return None;
+        for name in crate::arroxy::PORTABLES {
+            let portable = live.join(name);
+            if portable.is_file() && fs::copy(&portable, stage.join(name)).is_err() {
+                let _ = fs::remove_dir_all(stage);
+                return None;
+            }
         }
         let previous = live.exists().then_some(old);
         if let Some(old) = &previous {
@@ -401,13 +404,17 @@ mod tests {
         assert!(ToolSwap::activate(&dir).is_none());
         assert_eq!(fs::read(live.join("unrelated")).unwrap(), b"keep");
         fs::remove_file(live.join("unrelated")).unwrap();
-        fs::write(live.join(crate::arroxy::FILE), b"external").unwrap();
+        for name in crate::arroxy::PORTABLES {
+            fs::write(live.join(name), b"external").unwrap();
+        }
         for keep in [false, true] {
             assert!(stage_tools(&dir, &zip));
             let swap = ToolSwap::activate(&dir).unwrap();
             assert_eq!(fs::read(live.join("CareyPhoto.exe")).unwrap(), b"new");
             swap.finish(keep);
-            assert_eq!(fs::read(live.join(crate::arroxy::FILE)).unwrap(), b"external");
+            for name in crate::arroxy::PORTABLES {
+                assert_eq!(fs::read(live.join(name)).unwrap(), b"external");
+            }
             let expected: &[u8] = if keep { b"new" } else { b"original" };
             assert_eq!(fs::read(live.join("CareyFiles.exe")).unwrap(), expected);
             assert_eq!(live.join("CareyPhoto.exe").exists(), keep);

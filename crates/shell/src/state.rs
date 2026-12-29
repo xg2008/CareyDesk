@@ -114,10 +114,11 @@ pub enum Page {
     Feeds,
     Privacy,
     Tools,
+    Sync,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 16] = [
+    pub const ALL: [Page; 17] = [
         Page::General,
         Page::Look,
         Page::Bar,
@@ -132,6 +133,7 @@ impl Page {
         Page::Ai,
         Page::Feeds,
         Page::Tools,
+        Page::Sync,
         Page::Privacy,
         Page::About,
     ];
@@ -148,6 +150,12 @@ pub enum Tab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
+    SyncAccount,
+    SyncPass,
+    SyncRepo,
+    SyncBranch,
+    SyncPat,
+    SyncTime,
     DrawerName,
     LayoutName,
     Keyword,
@@ -175,6 +183,11 @@ pub enum Field {
     CategoryNew,
     CategoryRename,
     CategoryAppFilter,
+}
+impl Field {
+    pub fn secret(self) -> bool {
+        matches!(self, Self::WifiPassword | Self::SyncPass | Self::SyncPat)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -218,6 +231,7 @@ pub enum Act {
     Convert(crate::convert::Target),
     Project(crate::project::Action),
     Arroxy,
+    Sync(crate::sync::Command),
     AddFence,
     FencePage(usize, bool),
     None,
@@ -448,7 +462,9 @@ pub struct State {
     pub energy: crate::energy::Energy,
     pub ring: crate::convert::Ring,
     pub folders: HashMap<String, Vec<String>>,
+    pub sync: crate::sync::Panel,
     pub video_progress: Option<u8>,
+    pub downloading_argus: bool,
     pub mouse_screen: isize,
     pub fence_pages: HashMap<usize, usize>,
     pub cfg: Config,
@@ -568,7 +584,9 @@ impl State {
         State {
             ring: Default::default(),
             folders: Default::default(),
+            sync: Default::default(),
             video_progress: None,
+            downloading_argus: false,
             mouse_screen: 0,
             fence_pages: Default::default(),
             pal: Palette::with_preset(true, accent, cfg.look.tint, cfg.look.preset),

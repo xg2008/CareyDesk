@@ -201,6 +201,8 @@ fn clear_profile(dir: &Path) {
     for file in [
         "config.toml",
         "config.broken.toml",
+        crate::sync::PREFS,
+        crate::sync::SECRET,
         "todos.json",
         "events.json",
         "stash.json",
@@ -319,9 +321,18 @@ mod tests {
         let profile = root.join("data");
         std::fs::create_dir_all(install.join("tools")).unwrap();
         std::fs::create_dir_all(profile.join("stash")).unwrap();
-        for path in
-            [install.join("CareyDesk.exe"), install.join("tools/CareyPhoto.exe"), profile.join("todos.json"), profile.join("stash/picture.png"), profile.join("config.toml"), profile.join("unrelated")]
-        {
+        for path in [
+            install.join("CareyDesk.exe"),
+            install.join("tools/CareyPhoto.exe"),
+            install.join("tools/Argus.exe"),
+            install.join("tools/Arroxy.exe"),
+            profile.join("todos.json"),
+            profile.join("stash/picture.png"),
+            profile.join("config.toml"),
+            profile.join(crate::sync::PREFS),
+            profile.join(crate::sync::SECRET),
+            profile.join("unrelated"),
+        ] {
             std::fs::write(path, b"test").unwrap();
         }
         assert!(!installed_copy(&install));

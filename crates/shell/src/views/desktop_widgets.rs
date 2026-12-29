@@ -136,7 +136,7 @@ fn performance(ui: &mut Ui, mut a: Rect, s: f32) {
     let width = a.w / 3.0;
     use smooth_core::i18n::tr;
     let tools = &ui.st.cfg.tools;
-    let tasks = || tools.enable_task_manager.then(|| (tr("Task Manager (CareyTaskMgr)"), Act::TaskManager));
+    let tasks = || tools.enable_task_manager.then(|| (if tools.use_argus { "任务管理器（Argus）" } else { tr("Task Manager (CareyTaskMgr)") }, Act::TaskManager));
     let disk = tools.enable_disk_tools.then(|| (tr("Disk usage (CareyDisk)"), Act::DiskAnalyzer));
     for (label, v, color, action) in [("CPU", stats.cpu, c.accent, tasks()), ("内存", mem, rgb(0x55cba0), tasks()), ("磁盘", busy, rgb(0xf5aa63), disk)] {
         let mut col = a.cut_left(width);

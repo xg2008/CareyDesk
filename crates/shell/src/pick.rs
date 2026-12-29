@@ -21,6 +21,7 @@ pub enum Purpose {
     DefaultRoot,
     MoveRoot(String, bool),
     Profile(bool),
+    SyncFolder,
     Fence(String),
 }
 

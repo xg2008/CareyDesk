@@ -293,6 +293,9 @@ impl App {
                 let _ = os::tools::sync_photo_viewer_default(enabled);
             })
         });
+        if !run.trial && std::env::var_os("SMOOTH_TEST").is_none() {
+            st.sync.saved = store::load(&file(crate::sync::PREFS));
+        }
         st.user = util::user_name();
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
@@ -635,6 +638,7 @@ impl App {
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 self.power();
                 self.screen_time();
+                self.sync_minute();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Greeting => self.dirty |= topic::MEDIA,
@@ -829,7 +833,7 @@ impl App {
             }
             Ev::Shell(code, h) => self.shell(code, h),
             Ev::Clipboard => {
-                if self.st.cfg.feeds.clipboard {
+                if self.st.cfg.feeds.clipboard && self.panel() != Some(&What::Settings(Page::Sync)) {
                     let _ = self.to.clips.send(());
                 }
             }
@@ -1031,17 +1035,25 @@ impl App {
                 }
             }
             Msg::Migrated(result) => self.complete_project(result),
+            Msg::Synced(result) => self.synced(*result),
             Msg::VideoProgress(pct) => {
                 st.video_progress = Some(pct);
                 self.dirty |= topic::VIEW;
             }
-            Msg::VideoDone(result) => {
+            Msg::VideoDone(argus, result) => {
                 st.video_progress = None;
                 if self.panel() == Some(&What::Video) {
                     self.close(false);
                 }
                 if let Err(e) = result {
-                    self.say("视频下载工具启动失败", &e);
+                    if argus {
+                        self.say("Argus 启动失败，尝试打开内置任务管理器", &e);
+                        util::thread("task-manager", || {
+                            os::tools::launch_task_manager();
+                        });
+                    } else {
+                        self.say("视频下载工具启动失败", &e);
+                    }
                 }
             }
             Msg::Folders(folders) => {
@@ -1174,7 +1186,11 @@ impl App {
                 }
                 self.dirty |= topic::STATS;
             }
-            Msg::Copied(c) => self.copied(c),
+            Msg::Copied(c) => {
+                if self.panel() != Some(&What::Settings(Page::Sync)) {
+                    self.copied(c);
+                }
+            }
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
             Msg::Icon(k, p) => {
@@ -1823,6 +1839,9 @@ impl App {
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
         let fresh = self.panel() != Some(&what);
+        if fresh && self.panel() == Some(&What::Settings(Page::Sync)) {
+            self.st.forget_sync_input();
+        }
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, top, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.passing = None;
@@ -1936,6 +1955,9 @@ impl App {
             }
             What::ConfirmUninstall => self.st.uninstall_data = false,
             What::Settings(page) => {
+                if *page == Page::Sync && !self.st.sync.choosing_folder {
+                    self.st.sync_fields();
+                }
                 let c = &self.st.cfg;
                 for (f, t) in [
                     (Field::TopmostKey, &c.general.topmost_key),
@@ -1971,6 +1993,9 @@ impl App {
         self.commit_field();
         self.set_field(None);
         self.forget_password();
+        if !self.st.sync.choosing_folder {
+            self.st.forget_sync_input();
+        }
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);
         }

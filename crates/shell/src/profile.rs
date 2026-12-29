@@ -32,7 +32,10 @@ fn decode(bytes: &[u8]) -> std::result::Result<Config, String> {
     if v["careydesk"] != 1 || ["bar", "general", "fences", "look", "tools", "feeds"].iter().any(|k| !cfg[*k].is_object()) || !cfg["bar"]["layouts"].is_object() || !cfg["fences"]["zones"].is_array() {
         return Err("缺少完整的 CareyDesk 设置".into());
     }
-    let mut c: Config = serde_json::from_value(cfg.clone()).map_err(|e| e.to_string())?;
+    let c: Config = serde_json::from_value(cfg.clone()).map_err(|e| e.to_string())?;
+    validate(c)
+}
+pub fn validate(mut c: Config) -> std::result::Result<Config, String> {
     let mut ids = std::collections::HashSet::new();
     if !crate::dock::valid(&c.general.desktop_key)
         || !crate::dock::valid(&c.general.topmost_key)
@@ -50,6 +53,14 @@ fn decode(bytes: &[u8]) -> std::result::Result<Config, String> {
     Ok(c)
 }
 impl App {
+    pub fn replace_profile(&mut self, new: Config) -> std::result::Result<std::path::PathBuf, String> {
+        let backup = file(&format!("{}.json", crate::fences::new_zone("backup").id));
+        let bytes = encode(&self.st.cfg).map_err(|e| e.to_string())?;
+        store::write_atomic(&backup, &bytes).map_err(|e| e.to_string())?;
+        new.save(&file("config.toml")).map_err(|e| e.to_string())?;
+        self.set(|c| *c = new);
+        Ok(backup)
+    }
     pub fn profile_file(&mut self, export: bool, path: &str) {
         let result = (|| -> std::result::Result<String, String> {
             let p = Path::new(path);
@@ -65,10 +76,7 @@ impl App {
                 return Err("配置文件过大".into());
             }
             let new = decode(&fs::read(p).map_err(|e| e.to_string())?)?;
-            let backup = file(&format!("{}.json", crate::fences::new_zone("backup").id));
-            store::write_atomic(&backup, &bytes).map_err(|e| e.to_string())?;
-            new.save(&file("config.toml")).map_err(|e| e.to_string())?;
-            self.set(|c| *c = new);
+            let backup = self.replace_profile(new)?;
             self.close(false);
             Ok(format!("原设置已备份到 {}", backup.display()))
         })();

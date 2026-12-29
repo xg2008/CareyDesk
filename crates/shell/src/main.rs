@@ -30,6 +30,7 @@ mod render;
 mod search;
 mod state;
 mod surface;
+mod sync;
 mod take;
 mod ui;
 mod uia;

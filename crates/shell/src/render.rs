@@ -95,6 +95,25 @@ pub fn run(args: &[String]) -> Result<()> {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
+        if matches!(name, "bar-jelly" | "bar-jelly-playing") {
+            crate::icons::SIZE.store(192, std::sync::atomic::Ordering::Relaxed);
+            st.cfg.bar.icon_size = 32.;
+            for (i, rank) in [5, 2, 2, 3, 4, 1, 0, 6].into_iter().enumerate() {
+                let task = &mut st.tasks[i];
+                task.pinned = i < 7;
+                st.cfg.bar.drawer_groups.insert(task.id.clone(), crate::drawer::GROUPS[rank].into());
+            }
+            st.cfg.bar.icons.insert("Notes".into(), crate::careydesk::ICON_CROWN.into());
+            for name in ["CareyFiles", "CareyPhoto", "CareyDisk"] {
+                let path = crate::install::home().join("tools").join(format!("{name}.exe"));
+                if path.is_file() {
+                    let id = path.display().to_string();
+                    st.tasks.push(Task { id: id.clone(), pinned: true, ..Default::default() });
+                    st.apps.push(os::apps::App { id, name: name.into(), ..Default::default() });
+                }
+            }
+            st.bin.count = 3;
+        }
         if name == "drawer" {
             // Use installed icon resources for the fixture, without exposing the live app list.
             let apps = os::apps::installed();
@@ -128,6 +147,11 @@ pub fn run(args: &[String]) -> Result<()> {
 }
 
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
+    let name = match name {
+        "bar-jelly" => "bar",
+        "bar-jelly-playing" => "bar-playing",
+        other => other,
+    };
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     if matches!(name, "home" | "bar" | "bar-playing" | "home-bar") {
@@ -1004,6 +1028,55 @@ mod tests {
     use super::*;
 
     #[test]
+    fn classified_dock_hit_boxes_and_anchors() -> Result<()> {
+        unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED)?;
+        }
+        let _queue =
+            unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
+        let gfx = Gfx::new()?;
+        let mut st = demo(true, None, None);
+        let mut ctx = Ctx { apps: 0, monitor: 1, w: 1920., h: 1080. };
+        // Empty groups, reversed categories, manual override and a pin/run boundary in the same category.
+        st.tasks = ["WPS", "T3 Code", "Excel", "Gemini", "Word", "Chrome"].into_iter().enumerate().map(|(i, id)| Task { id: id.into(), pinned: i < 4, ..Default::default() }).collect();
+        st.cfg.bar.drawer_groups.insert("Chrome".into(), "办公与文档".into());
+        for grouped in [true, false] {
+            st.cfg.bar.group_apps = grouped;
+            let bar = layout::islands(&st, &gfx.shared, &mut ctx)[0].1;
+            st.ime.cn_punct ^= true;
+            assert_eq!(bar, layout::islands(&st, &gfx.shared, &mut ctx)[0].1);
+            gfx.offscreen(bar.w as u32, bar.h as u32, 1., |p| {
+                let out = view(p, &st, ctx, &What::Island(Island::Apps), p.area());
+                let buttons: Vec<_> = out.spots.iter().filter(|s| s.drag.is_some()).collect();
+                let ids = buttons.iter().map(|s| s.drag.as_deref().unwrap()).collect::<Vec<_>>();
+                assert_eq!(ids, if grouped { ["T3 Code", "Gemini", "WPS", "Excel", "Word", "Chrome"] } else { ["WPS", "T3 Code", "Excel", "Gemini", "Word", "Chrome"] });
+                for (index, button) in buttons.iter().enumerate() {
+                    let sprite = out.sprites.iter().find(|s| s.key == ids[index]).unwrap();
+                    assert!(button.r.contains(sprite.r.cx(), sprite.r.cy()));
+                    assert_eq!(button.r.cx(), sprite.r.cx());
+                    assert!(button.tip.is_some());
+                    let pop = layout::popover(&st, ctx, button.r.offset(bar.x, bar.y), (240., 300.));
+                    assert!((pop.cx() - bar.x - sprite.r.cx()).abs() < 0.001 && pop.bottom() < bar.y);
+                    if index > 0 {
+                        let gap = button.r.cx() - buttons[index - 1].r.cx() - views::bar::icon_width(&st);
+                        let expected = if grouped && matches!(index, 2 | 4) {
+                            14.9
+                        } else if !grouped && index == 4 {
+                            20.
+                        } else {
+                            12.
+                        };
+                        assert!((gap - expected).abs() < 0.001);
+                        let x = (buttons[index - 1].r.right() + button.r.x) / 2.;
+                        assert!(!buttons.iter().any(|s| s.r.contains(x, button.r.cy())));
+                    }
+                }
+            })?;
+        }
+        Ok(())
+    }
+
+    #[test]
     fn bottom_alerts_without_top_island() {
         for (name, expected) in [("pill-code", Pill::Code), ("pill-toast", Pill::Toast), ("pill-timer", Pill::Timer), ("pill-agent", Pill::Agents)] {
             let mut st = demo(true, None, None);
@@ -1281,6 +1354,11 @@ mod tests {
                                     set(&mut cfg);
                                     assert_eq!(cfg.look.preset, *preset);
                                 }
+                                for name in ["任务栏 3D 果冻图标", "中间应用按分类竖杠分隔"] {
+                                    let Act::Set(set) = &buttons.iter().find(|s| s.label == name).unwrap().act else { panic!() };
+                                    set(&mut cfg);
+                                }
+                                assert!(!cfg.bar.jelly_icons && !cfg.bar.group_apps);
                             }
                             _ => {}
                         }

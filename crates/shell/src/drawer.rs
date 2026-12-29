@@ -2,6 +2,7 @@
 use crate::{state::*, ui::*};
 use smooth_core::{color::rgb, rect, Rect};
 use smooth_platform::apps::App;
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 #[derive(Default)]
@@ -46,26 +47,38 @@ pub fn useful(a: &App) -> bool {
 pub fn groups(st: &State) -> Vec<String> {
     let mut names: Vec<_> = GROUPS.iter().map(|s| s.to_string()).collect();
     for s in st.cfg.bar.drawer_groups.values() {
-        if !names.contains(s) {
+        if !s.trim().is_empty() && !names.contains(s) {
             names.push(s.clone())
         }
     }
     names
 }
+// Both surfaces use the original app name for automatic classification, even after a display rename.
+fn rank(st: &State, names: &[String], id: &str, name: &str) -> usize {
+    st.cfg.bar.drawer_groups.get(id).and_then(|n| names.iter().position(|s| s == n)).unwrap_or_else(|| category(name))
+}
+
+pub fn group(st: &State, names: &[String], id: &str) -> usize {
+    rank(st, names, id, &st.app_name(id))
+}
+
 pub fn reconcile(removed: &mut std::collections::HashMap<String, Vec<isize>>, tasks: &mut Vec<smooth_core::tasks::Task>) {
     removed.retain(|key, handles| tasks.iter().any(|t| !t.pinned && t.id == *key && t.windows.iter().any(|h| handles.contains(h))));
     tasks.retain(|t| !removed.contains_key(&t.id));
 }
 fn list(st: &State, only: bool) -> Vec<(String, Vec<&str>)> {
     let b = &st.cfg.bar;
-    let mut rows: Vec<_> = groups(st).into_iter().map(|s| (s, vec![])).collect();
+    let names = groups(st);
+    let mut rows: Vec<_> = names.iter().cloned().map(|s| (s, vec![])).collect();
     let pins: HashSet<_> = st.pins().iter().collect();
     let mut seen = HashSet::new();
-    for (id, name) in st.apps.iter().filter(|a| useful(a)).map(|a| (&a.id, a.name.as_str())).chain(st.pins().iter().filter(|id| st.app(id).is_none()).map(|id| (id, id.as_str()))) {
+    for (id, name) in
+        st.apps.iter().filter(|a| useful(a)).map(|a| (&a.id, Cow::Borrowed(a.name.as_str()))).chain(st.pins().iter().filter(|id| st.app(id).is_none()).map(|id| (id, Cow::Owned(st.app_name(id)))))
+    {
         if (only && !pins.contains(id)) || b.drawer_hidden.contains(id) || !seen.insert(id) {
             continue;
         }
-        let i = b.drawer_groups.get(id).and_then(|n| rows.iter().position(|r| &r.0 == n)).unwrap_or_else(|| category(name));
+        let i = rank(st, &names, id, &name);
         rows[i].1.push(id.as_str());
     }
     rows.retain(|r| !r.1.is_empty());

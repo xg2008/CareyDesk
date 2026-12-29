@@ -452,6 +452,8 @@ pub struct Bar {
     pub follow_mouse: bool,
     pub hide_in_fullscreen: bool,
     pub drawer_columns: usize,
+    pub jelly_icons: bool,
+    pub group_apps: bool,
     pub drawer_groups: BTreeMap<String, String>,
     pub drawer_names: BTreeMap<String, String>,
     pub drawer_hidden: Vec<String>,
@@ -856,6 +858,8 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             drawer_pins: None,
             drawer_columns: 0,
+            jelly_icons: true,
+            group_apps: true,
             drawer_groups: Default::default(),
             drawer_names: Default::default(),
             drawer_hidden: vec![],
@@ -1336,4 +1340,14 @@ mod tests {
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
     }
+}
+
+#[test]
+fn old_bar_enables_jelly_and_grouping_and_preserves_opt_out() {
+    let mut b: Bar = toml::from_str("icon_size = 26.0").unwrap();
+    assert!(b.jelly_icons && b.group_apps);
+    b.jelly_icons = false;
+    b.group_apps = false;
+    let restored: Bar = toml::from_str(&toml::to_string(&b).unwrap()).unwrap();
+    assert!(!restored.jelly_icons && !restored.group_apps);
 }

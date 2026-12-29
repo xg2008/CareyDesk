@@ -77,6 +77,7 @@ pub enum Menu {
     Bind(usize),
     Plans,
     Group(String),
+    AppGroup(String),
     Bin,
     Music,
     Files,
@@ -491,6 +492,7 @@ pub struct State {
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
+    pub jelly: crate::jelly::Cache,
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
     pub wanted: RefCell<HashSet<String>>,
 
@@ -609,6 +611,7 @@ impl State {
             order: vec![],
             taskbar_pins: vec![],
             shortcuts: vec![],
+            jelly: Default::default(),
             icons: Default::default(),
             wanted: Default::default(),
             vinyl: Default::default(),

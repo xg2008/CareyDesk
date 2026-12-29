@@ -2468,7 +2468,7 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.drawer_pins != now.bar.drawer_pins {
             crate::search::pins_changed(&mut self.st);
         }
-        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {
+        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.jelly_icons != now.bar.jelly_icons || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);
         }
         self.dirty = topic::ALL;

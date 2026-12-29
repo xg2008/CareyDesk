@@ -19,6 +19,7 @@ mod guard;
 mod icons;
 mod input;
 mod install;
+mod jelly;
 mod jobs;
 mod layout;
 mod migration;

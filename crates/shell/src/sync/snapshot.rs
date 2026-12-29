@@ -28,6 +28,8 @@ const SECTIONS: &[(&str, &[&str])] = &[
         "bar",
         &[
             "drawer_columns",
+            "jelly_icons",
+            "group_apps",
             "drawer_groups",
             "drawer_names",
             "drawer_hidden",

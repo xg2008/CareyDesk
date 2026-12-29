@@ -206,6 +206,7 @@ impl Body {
 /// A sprite on screen. A picture has two parts: the outer one glides to its place and grows under
 /// the pointer, the picture inside gives way and hops.
 struct Live {
+    hot: bool,
     sprite: Sprite,
     pic: Option<(ContainerVisual, Layer)>,
     dot: Option<Frame>,
@@ -441,7 +442,7 @@ impl Page {
             let r = px(s.r, k);
             let was = old.remove(&s.key);
             let fresh = was.is_none();
-            let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None });
+            let mut live = was.unwrap_or(Live { hot: false, sprite: s.clone(), pic: None, dot: None });
             let q = r.h / 2.0;
             match &s.draw {
                 Drawn::Dot(col) => {
@@ -467,24 +468,28 @@ impl Page {
                     let (holder, l) = live.pic.as_ref().unwrap();
                     if fresh || changed || l.stale() {
                         // Twice the pixels where the picture may grow.
-                        let more = if s.magnify { 2.0 } else { 1.0 };
+                        let more = if s.magnify || matches!(s.draw, Drawn::Jelly(_)) { 2.0 } else { 1.0 };
                         l.paint(s.r.w, s.r.h, k * more, |p| {
                             let a = p.area();
-                            draw_sprite(p, &cx.st.pal, &s.draw, a)
+                            if let Drawn::Jelly(tile) = &s.draw {
+                                tile.draw(p, a, live.hot);
+                            } else {
+                                draw_sprite(p, &cx.st.pal, &s.draw, a)
+                            }
                         })?;
                         l.stretch()?;
                         l.visual.SetSize(Vector2 { X: r.w, Y: r.h })?;
                         holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
                     }
-                    if fresh {
+                    if fresh || changed {
                         // It stands on the edge of the screen; the mark turns around its middle.
                         let ground = self.ground(cx, r.h);
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
                     }
-                    if fresh && s.magnify {
+                    if (fresh || changed) && s.magnify {
                         holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
                         if cx.st.cfg.bar.magnify && !cx.motion.reduced {
-                            cx.lens.attach(&holder.cast()?, &self.above.cast()?, 92.0 * k, GROWTH)?;
+                            cx.lens.attach(&holder.cast()?, &self.above.cast()?, 92.0 * k, if matches!(s.draw, Drawn::Jelly(_)) { 1.12 } else { GROWTH })?;
                         }
                     }
                     if self.held.as_deref() != Some(&s.key) {
@@ -533,11 +538,24 @@ impl Page {
     }
     /// Let a picture feel what happened to it.
     pub fn poke(&self, cx: &Cx, key: &str, p: Poke) -> Result<()> {
-        let Some((_, l)) = self.sprites.get(key).and_then(|l| l.pic.as_ref()) else { return Ok(()) };
+        let Some(live) = self.sprites.get(key) else { return Ok(()) };
+        let Some((_, l)) = &live.pic else { return Ok(()) };
         let up = if cx.st.cfg.bar.edge == Edge::Bottom { cx.scale } else { -cx.scale };
         let v: Visual = l.visual.cast()?;
         match p {
             _ if cx.motion.reduced => Ok(()),
+            Poke::Down | Poke::Up if matches!(live.sprite.draw, Drawn::Jelly(_)) => {
+                let down = p == Poke::Down;
+                let by = if down {
+                    1.
+                } else if live.hot {
+                    -2.5
+                } else {
+                    0.
+                };
+                go(&v, h!("Offset.Y"), None, by * up, cx.motion.feedback(), Duration::ZERO)?;
+                scale(&v, None, if down { 0.95 } else { 1. }, cx.motion.feedback(), Duration::ZERO)
+            }
             Poke::Down => scale(&v, None, 0.8, cx.motion.feedback(), Duration::ZERO),
             Poke::Up => scale(&v, None, 1.0, cx.motion.bounce(), Duration::ZERO),
             Poke::Hop(_) if cx.motion.hop().is_zero() => scale(&v, None, 1.0, cx.motion.bounce(), Duration::ZERO),
@@ -645,6 +663,24 @@ impl Page {
 
     pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {
         let k = cx.scale;
+        let key = p.and_then(|p| self.spot(p)?.pic.clone());
+        for live in self.sprites.values_mut() {
+            let Drawn::Jelly(tile) = &live.sprite.draw else { continue };
+            let hot = key.as_ref() == Some(&live.sprite.key);
+            if hot == live.hot {
+                continue;
+            }
+            live.hot = hot;
+            let Some((_, layer)) = &live.pic else { continue };
+            let r = live.sprite.r;
+            layer.paint(r.w, r.h, k * 2., |p| tile.draw(p, p.area(), hot))?;
+            let physical = px(r, k);
+            layer.visual.SetSize(Vector2 { X: physical.w, Y: physical.h })?;
+            if !cx.motion.reduced {
+                let dy = if cx.st.cfg.bar.edge == Edge::Bottom { -2.5 } else { 2.5 };
+                go(&layer.visual, h!("Offset.Y"), None, if hot { dy * k } else { 0. }, cx.motion.feedback(), Duration::ZERO)?;
+            }
+        }
         let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, s.r, s.glow?))));
         let (time, spring) = (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback());
         // Within a list the highlight slides, across the page it does not.

@@ -386,6 +386,9 @@ fn rows(l: &mut List, p: Page) {
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
             }
             accent(l);
+            l.section("任务栏");
+            l.toggle("任务栏 3D 果冻图标", "根据应用图标的主色调整玻璃底色", cfg.bar.jelly_icons, |c| c.bar.jelly_icons ^= true);
+            l.toggle("中间应用按分类竖杠分隔", "沿用 App 抽屉分类，固定应用排在运行应用之前", cfg.bar.group_apps, |c| c.bar.group_apps ^= true);
             l.toggle("顶部菜单栏", "默认关闭，更多选项见「顶栏与灵动岛」", cfg.top_bar.enabled, |c| c.top_bar.enabled ^= true);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.section(tr("Motion"));

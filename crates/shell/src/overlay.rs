@@ -327,7 +327,7 @@ impl Overlay {
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
-        let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
+        let (panel, mut menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
         let places = if self.has_dock(st) { layout::islands(st, &sh, &mut self.ctx) } else { vec![] };
         let bottom = st.cfg.bar.edge == Edge::Bottom;
         let edge = if bottom { (0.5, 1.0) } else { (0.5, 0.0) };
@@ -405,6 +405,18 @@ impl Overlay {
                 self.top.Children()?.InsertAtTop(&s.glass.root)?;
                 s.glass.show()?;
                 *slot = Some(s);
+            }
+        }
+
+        // A running app or status chip can appear while a dock menu is open. Follow the
+        // actual button after reflow, without moving a drawer menu or a pointer menu.
+        if let Some(p) = menu.as_mut().filter(|p| p.from.w > 0. && !p.top) {
+            if let What::Menu(Menu::App(id) | Menu::AppGroup(id)) = &p.what {
+                if let Some((_, dock)) = self.bar.iter().find(|(i, _)| *i == Island::Apps) {
+                    if let Some(button) = dock.page.out.spots.iter().find(|s| s.drag.as_ref() == Some(id)) {
+                        p.from = button.r.offset(dock.rect.x, dock.rect.y);
+                    }
+                }
             }
         }
 

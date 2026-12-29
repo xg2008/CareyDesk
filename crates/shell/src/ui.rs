@@ -134,6 +134,7 @@ pub struct Sprite {
 }
 #[derive(Clone)]
 pub enum Drawn {
+    Jelly(crate::jelly::Tile),
     Icon(Rc<Bitmap>, f32),
     /// Name to take a letter from while there is no icon.
     Letter(String),
@@ -145,6 +146,7 @@ pub enum Drawn {
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
         match (self, o) {
+            (Drawn::Jelly(a), Drawn::Jelly(b)) => a == b,
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Badge(a), Drawn::Badge(b)) => a == b,
@@ -391,6 +393,7 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
 
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
+        Drawn::Jelly(tile) => tile.draw(p, r, false),
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Badge(value) => {

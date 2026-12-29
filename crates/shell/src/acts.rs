@@ -63,9 +63,12 @@ impl App {
                     Filter => self.st.drawer.only ^= true,
                     Manage => self.st.drawer.manage ^= true,
                     Refresh => jobs::apps(&self.link),
-                    Move(id, name) => self.set(|c| {
-                        c.bar.drawer_groups.insert(id, name);
-                    }),
+                    Move(id, name) => {
+                        self.set(|c| {
+                            c.bar.drawer_groups.insert(id, name);
+                        });
+                        self.save();
+                    }
                     Save => self.submit(Field::DrawerName),
                 }
                 self.dirty |= topic::VIEW;
@@ -134,7 +137,7 @@ impl App {
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
                     self.close(false);
                 }
-                let nested = matches!(m, Menu::DrawerTile(_) | Menu::Group(_) | Menu::Bind(_) | Menu::Plans);
+                let nested = matches!(m, Menu::DrawerTile(_) | Menu::Group(_) | Menu::AppGroup(_) | Menu::Bind(_) | Menu::Plans);
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y);
                 if nested {
                     if let Some(p) = &mut self.shown.menu {
@@ -938,6 +941,7 @@ impl App {
                         let map = if group { &mut c.bar.drawer_groups } else { &mut c.bar.drawer_names };
                         map.insert(id, text);
                     });
+                    self.save();
                     self.open(What::Drawer, None, None);
                 }
             }

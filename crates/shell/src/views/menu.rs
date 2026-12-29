@@ -31,10 +31,12 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
     match m {
-        Menu::Group(id) => {
+        Menu::Group(id) | Menu::AppGroup(id) => {
             let mut v = vec![i(g::ADD, "新建分类并移入", Act::Open(What::DrawerEdit(id.clone(), true)))];
-            for name in crate::drawer::groups(st) {
-                v.push(i(g::APPS, &name, Act::Organize(crate::drawer::Action::Move(id.clone(), name.clone()))));
+            let names = crate::drawer::groups(st);
+            let current = crate::drawer::group(st, &names, id);
+            for (index, name) in names.into_iter().enumerate() {
+                v.push(i(if index == current { g::CHECK } else { g::APPS }, &name, Act::Organize(crate::drawer::Action::Move(id.clone(), name.clone()))));
             }
             v
         }
@@ -99,6 +101,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             v.push(None);
             v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
+            v.push(i(g::APPS, "调整分类 ▸", Act::Open(What::Menu(Menu::AppGroup(id.clone())))));
             v.push(if st.cfg.bar.icons.contains_key(id) { i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone())) } else { i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.clone())) });
             let key = id.clone();
             v.push(i(
@@ -244,4 +247,22 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         q.cut_left(12.0);
         ui.text(&i.label, q, 13.0, 400, col);
     }
+}
+
+#[test]
+fn app_submenu_uses_saved_drawer_group() {
+    let mut st = crate::render::demo(true, None, None);
+    let id = "MSEdge".to_owned();
+    let menu = items(&st, 1, &Menu::App(id.clone()));
+    let Some(Act::Open(What::Menu(group))) = menu.iter().flatten().find(|i| i.label == "调整分类 ▸").map(|i| &i.act) else { panic!() };
+    let checked = |st: &State| items(st, 1, group).into_iter().flatten().filter(|i| i.glyph == g::CHECK).map(|i| i.label).collect::<Vec<_>>();
+    assert_eq!(checked(&st), ["浏览与沟通"]);
+    let row = items(&st, 1, group).into_iter().flatten().find(|i| i.label == "影音与创作").unwrap();
+    let Act::Organize(crate::drawer::Action::Move(key, name)) = row.act else { panic!() };
+    st.cfg.bar.drawer_groups.insert(key, name);
+    let path = std::env::temp_dir().join(format!("careydesk-group-{}.toml", std::process::id()));
+    st.cfg.save(&path).unwrap();
+    st.cfg = smooth_core::config::Config::load(&path);
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(checked(&st), ["影音与创作"]);
 }

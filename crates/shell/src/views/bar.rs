@@ -1,4 +1,5 @@
 //! The bar: the islands and the pill at rest.
+use crate::jelly::{micro, Tile, Tool};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
@@ -237,11 +238,19 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     let visible = if pins.len() > slots { slots - 1 } else { pins.len() };
     f.gap(5.0);
     for &i in &pins[..visible] {
-        f.add(32.0, |ui, r| super::quick::tray_icon(ui, i, r.center(32.0, 32.0)));
+        f.add(32.0, |ui, r| {
+            if st.cfg.bar.jelly_icons {
+                micro(ui.p, ui.c, r.center(27., 27.));
+            }
+            super::quick::tray_icon(ui, i, r.center(32.0, 32.0));
+        });
     }
     if visible < pins.len() {
         f.add(36.0, |ui, r| {
             let q = r.center(36.0, 32.0);
+            if st.cfg.bar.jelly_icons {
+                micro(ui.p, ui.c, r.center(30., 26.));
+            }
             ui.center(&format!("+{}", pins.len() - visible), q, 12.0, 600, ui.c.dim);
             ui.spot(q, tr("In the background"), 11.0, Act::Open(What::Quick(Quick::Main)));
         });
@@ -308,6 +317,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
                 let from = f.x;
                 let pad = if compact { 4.0 } else { 8.0 };
+                if st.cfg.bar.jelly_icons && f.h == PILL_H && label != "工具与剪贴板" {
+                    if let Some(ui) = &mut f.ui {
+                        let mut measure = Flow { ui: None, sh: f.sh, c, x: 0., h: f.h };
+                        draw(&mut measure);
+                        let w = measure.x + pad * 2.;
+                        micro(ui.p, c, rect(from, 0., w, f.h).center(w - 3., 26.));
+                    }
+                }
                 f.gap(pad);
                 draw(f);
                 f.gap(pad);
@@ -335,7 +352,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     return;
                 }
                 f.gap(3.0);
-                f.text(&format!("{shape_str}{punct_str}"), 11.5, 500, status_sub);
+                // Opening a menu can change the foreground IME. Keep the dock stationary.
+                f.sized(&format!("{shape_str}{punct_str}"), "半。", 11.5, 500, status_sub);
                 if st.ime.caps_lock {
                     f.gap(4.0);
                     f.text("大写", 10.5, 700, status_fg);
@@ -527,9 +545,26 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
 }
 
 pub fn tasks(st: &State, monitor: isize) -> Vec<smooth_core::tasks::Task> {
-    let mut tasks = st.tasks_on(monitor);
-    tasks.sort_by_key(|t| !t.pinned);
-    tasks
+    grouped(st, monitor).into_iter().map(|(t, _)| t).collect()
+}
+
+// Stable sorting keeps user order inside each non-empty group. Overflow uses this same sequence.
+fn grouped(st: &State, monitor: isize) -> Vec<(smooth_core::tasks::Task, usize)> {
+    let names = crate::drawer::groups(st);
+    let mut rows: Vec<_> = st
+        .tasks_on(monitor)
+        .into_iter()
+        .map(|t| {
+            let rank = if st.cfg.bar.group_apps { crate::drawer::group(st, &names, &t.id) } else { 0 };
+            (t, rank)
+        })
+        .collect();
+    rows.sort_by_key(|(t, rank)| (!t.pinned, *rank));
+    rows
+}
+
+pub fn icon_width(st: &State) -> f32 {
+    st.cfg.bar.icon_size + if st.cfg.bar.jelly_icons { 8. } else { 0. }
 }
 
 /// The same logical pixels on both sides of a media state change.
@@ -548,10 +583,21 @@ impl PlayerSlot {
         Self { area, lyrics, controls }
     }
 }
+fn music_mark(ui: &Ui, r: Rect, playing: bool) {
+    let a = r.center(29., 29.);
+    micro(ui.p, ui.c, a);
+    if let Some((_, cover, _)) = ui.st.cover.as_ref().filter(|_| playing) {
+        ui.p.image(cover, a.inset(2., 2.), 8., 1.);
+        ui.p.stroke(a.inset(2., 2.), 8., 0.9, Color::WHITE.alpha(0.48));
+    } else {
+        ui.p.icon('\u{E8D6}', a, 16., ui.c.text);
+    }
+}
+
 fn player(ui: &mut Ui, r: Rect) {
     use smooth_platform::media::Cmd;
     let (st, c) = (ui.st, ui.c);
-    let slot = PlayerSlot::new(r);
+    let mut slot = PlayerSlot::new(r);
     ui.p.clip(slot.area);
     let label = greeting(st);
     let button = ui.spot(r, &label, 12.0, Act::Music);
@@ -577,6 +623,9 @@ fn player(ui: &mut Ui, r: Rect) {
         button.act = Act::Toggle(What::Player { fullscreen: false });
         button.tip = Some(line.to_owned());
         let line = line.lines().next().unwrap_or("");
+        if st.cfg.bar.jelly_icons && slot.lyrics.w > 75. {
+            music_mark(ui, slot.lyrics.cut_left(34.), true);
+        }
         let text = if ui.p.measure(line, 12.5, 500) > slot.lyrics.w {
             let chars: Vec<_> = line.char_indices().map(|(i, _)| i).collect();
             let n = chars.partition_point(|i| ui.p.measure(&line[..*i], 12.5, 500) + ui.p.measure("…", 12.5, 500) <= slot.lyrics.w);
@@ -593,6 +642,9 @@ fn player(ui: &mut Ui, r: Rect) {
             (g::SPEED, "切换倍速", Cmd::Speed),
             (g::NEXT, "下一首", Cmd::Next),
         ]) {
+            if st.cfg.bar.jelly_icons {
+                micro(ui.p, c, a.center(a.w - 2., a.w.min(26.)));
+            }
             if command == Cmd::Speed && a.w >= 24. {
                 ui.center(&format!("{}×", t.rate), a, 9.5, 600, c.text);
             } else {
@@ -604,15 +656,25 @@ fn player(ui: &mut Ui, r: Rect) {
         }
     } else {
         let fade = st.greeting_since.map_or(1., |t| (t.elapsed().as_secs_f32() / 0.18).min(1.));
-        ui.center(&label, r, 14.0, 600, c.text.alpha(fade));
+        let mut line = r;
+        if st.cfg.bar.jelly_icons && r.w > 120. {
+            line = r.center((ui.p.measure(&label, 14., 600) + 38.).min(r.w), r.h);
+            music_mark(ui, line.cut_left(36.), false);
+        }
+        ui.center(&label, line, 14.0, 600, c.text.alpha(fade));
     }
     ui.p.unclip();
 }
 
-fn split(f: &mut Flow) {
-    f.gap(7.0);
-    f.add(1.0, |ui, r| ui.p.fill(r.center(0.8, 25.0), 0.4, ui.c.text.alpha(0.21)));
-    f.gap(7.0);
+fn split(f: &mut Flow, major: bool) {
+    let (gap, width, height, alpha) = if major { (9., 1.4, 32., 0.36) } else { (7., 0.9, 23., 0.24) };
+    f.gap(gap);
+    f.add(width, |ui, r| {
+        let line = r.center(width, height);
+        ui.p.fill(line.offset(0.8, 0.), width * 0.5, Color::WHITE.alpha(0.14));
+        ui.p.fill(line, width * 0.5, ui.c.text.alpha(alpha));
+    });
+    f.gap(gap);
 }
 
 /// One flow and one glass surface. Measurement and painting use identical slots.
@@ -622,7 +684,7 @@ fn dock(st: &State, sh: &Shared, ctx: Ctx, ui: Option<&mut Ui>) -> f32 {
     let tray_w = if ctx.w >= 1100.0 { size(st, sh, ctx, Island::Tray).0 } else { 0.0 };
     let compact = ctx.w < 900.0;
     let side = if compact { 28.0 } else { 36.0 };
-    let fixed = 10.0 + 6.0 + side * 5.0 + 30.0 + tray_w + status + 38.0;
+    let fixed = 10.0 + 6.0 + side * 5.0 + 39.0 + tray_w + status + 38.0;
     let slot = (ctx.w - fixed - 110.0).clamp(if ctx.w < 650.0 { 94.0 } else { 132.0 }, 278.0);
     f.add(slot, player);
     f.gap(6.0);
@@ -638,6 +700,21 @@ fn dock(st: &State, sh: &Shared, ctx: Ctx, ui: Option<&mut Ui>) -> f32 {
             let s = ui.spot(a, label, 9.0, act);
             s.alt = Act::Open(What::Menu(menu));
             s.tip = Some(if label == "回收站" { format!("回收站 · {} 项 · {}", st.bin.count, bytes(st.bin.bytes)) } else { label.into() });
+            if st.cfg.bar.jelly_icons {
+                let tool = match label {
+                    "App 抽屉" => Tool::Drawer,
+                    "一键布局" => Tool::Layout(st.arrangement.active()),
+                    "搜索" => Tool::Search,
+                    "CareyFiles" => Tool::Files,
+                    _ => Tool::Bin(st.bin.count > 0),
+                };
+                let key = format!("tool:{label}");
+                s.pic = Some(key.clone());
+                let size = side - 5.;
+                let tile = Tile::tool(ui, tool, size);
+                ui.out.sprites.push(Sprite { key, r: r.center(size + 10., size + 10.).offset(0., -1.), draw: Drawn::Jelly(tile), magnify: false });
+                return;
+            }
             let ink = ui.c.text;
             match label {
                 "App 抽屉" => {
@@ -668,16 +745,20 @@ fn dock(st: &State, sh: &Shared, ctx: Ctx, ui: Option<&mut Ui>) -> f32 {
             }
         });
     }
-    split(&mut f);
-    let start = f.x;
-    icon_island(&mut f, st, ctx, Island::Apps);
-    if ctx.apps < st.tasks_on(ctx.monitor).len() {
+    let rows = grouped(st, ctx.monitor);
+    if !rows.is_empty() {
+        split(&mut f, true);
+    }
+    icon_row(&mut f, st, ctx, Island::Apps, &rows);
+    if ctx.apps < rows.len() {
         f.add(32.0, |ui, r| {
+            if st.cfg.bar.jelly_icons {
+                micro(ui.p, ui.c, r.center(28., 28.));
+            }
             ui.icon_button(r.center(30.0, 32.0), g::MORE, "更多应用", Act::Toggle(What::Widget(Island::Apps)));
         });
     }
-    f.x = f.x.max(start + 20.0);
-    split(&mut f);
+    split(&mut f, true);
     if tray_w > 0.0 {
         tray(&mut f, st, ctx);
     }
@@ -685,18 +766,25 @@ fn dock(st: &State, sh: &Shared, ctx: Ctx, ui: Option<&mut Ui>) -> f32 {
     f.add(30.0, |ui, r| {
         let s = ui.spot(r.inset(0.0, 6.0), "回桌面", 9.0, Act::ReturnDesktop);
         s.tip = Some(if st.cfg.general.desktop_enabled { format!("回桌面 ({})", st.cfg.general.desktop_key) } else { st.desktop.label().into() });
+        if st.cfg.bar.jelly_icons {
+            micro(ui.p, ui.c, r.center(27., 26.));
+        }
         ui.p.icon(g::SCREEN, r, 15.0, ui.c.text);
     });
     (f.x + 8.0).ceil()
 }
 
 fn icon_island(f: &mut Flow, st: &State, ctx: Ctx, kind: Island) {
+    let tasks = if kind == Island::Apps { grouped(st, ctx.monitor) } else { vec![] };
+    icon_row(f, st, ctx, kind, &tasks);
+}
+
+fn icon_row(f: &mut Flow, st: &State, ctx: Ctx, kind: Island, tasks: &[(smooth_core::tasks::Task, usize)]) {
     let c = f.c;
-    let icon = st.cfg.bar.icon_size;
-    let icon_gap = 12.0;
-    let edge_pad = 4.0;
-    let tasks = tasks(st, ctx.monitor);
-    let items = if kind == Island::Apps { tasks.iter().take(ctx.apps).map(|t| crate::careydesk::DockItem::App(t.id.clone())).collect() } else { crate::careydesk::island_items(st, ctx.monitor, kind) };
+    let icon = if kind == Island::Apps { icon_width(st) } else { st.cfg.bar.icon_size };
+    let edge_pad = if kind == Island::Apps { 0. } else { 4. };
+    let items =
+        if kind == Island::Apps { tasks.iter().take(ctx.apps).map(|(t, _)| crate::careydesk::DockItem::App(t.id.clone())).collect() } else { crate::careydesk::island_items(st, ctx.monitor, kind) };
     if items.is_empty() {
         return;
     }
@@ -704,9 +792,11 @@ fn icon_island(f: &mut Flow, st: &State, ctx: Ctx, kind: Island) {
     f.gap(edge_pad);
     for (idx, item) in items.iter().enumerate() {
         if idx > 0 {
-            f.gap(icon_gap);
-            if kind == Island::Apps && tasks[idx - 1].pinned && !tasks[idx].pinned {
-                f.gap(8.0);
+            let boundary = kind == Island::Apps && tasks[idx - 1].0.pinned != tasks[idx].0.pinned;
+            if kind == Island::Apps && st.cfg.bar.group_apps && (boundary || tasks[idx - 1].1 != tasks[idx].1) {
+                split(f, false);
+            } else {
+                f.gap(if boundary { 20. } else { 12. });
             }
         }
         match item {
@@ -718,7 +808,7 @@ fn icon_island(f: &mut Flow, st: &State, ctx: Ctx, kind: Island) {
                     let on = wins.iter().any(|w| w.hwnd == st.active);
                     let alert = wins.iter().any(|w| st.attention.contains(&w.hwnd));
                     let is_ai = crate::careydesk::is_ai_app_id(st, &id);
-                    let hit_r = rect(r.x - 4.0, (r.h - 34.0) / 2.0, r.w + 8.0, 34.0);
+                    let hit_r = r.center(r.w + 8., (icon + 6.).max(34.));
                     let s = ui.spot(hit_r, &name, 7.0, Act::App(id.clone()));
                     s.alt = Act::Open(What::Menu(Menu::App(id.clone())));
                     s.tip = Some(if is_ai { format!("{name}（右键查看项目与对话）") } else { name.clone() });
@@ -726,29 +816,42 @@ fn icon_island(f: &mut Flow, st: &State, ctx: Ctx, kind: Island) {
                     s.pic = Some(id.clone());
                     let ir = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
                     let key = st.cfg.bar.icons.get(&id).unwrap_or(&id);
-                    let draw = match ui.st.icon(key) {
-                        Some(b) => Drawn::Icon(b, 1.0),
-                        None => Drawn::Letter(name),
-                    };
-                    ui.out.sprites.push(Sprite { key: id.clone(), r: ir, draw, magnify: true });
-                    if let Some(value) = st.badge(&id) {
-                        let (w, h) = match value.len() {
-                            0 => (9., 9.),
-                            1 => (16., 16.),
-                            2 => (20., 16.),
-                            _ => (26., 16.),
+                    let jelly = kind == Island::Apps && st.cfg.bar.jelly_icons;
+                    if jelly {
+                        let tile = Tile::app(ui, key, &name, icon, st.badge(&id));
+                        ui.out.sprites.push(Sprite { key: id.clone(), r: ir.inset(-5., -5.), draw: Drawn::Jelly(tile), magnify: true });
+                    } else {
+                        let draw = match ui.st.icon(key) {
+                            Some(b) => Drawn::Icon(b, 1.0),
+                            None => Drawn::Letter(name),
                         };
-                        ui.out.sprites.push(Sprite { key: format!("badge:{id}"), r: rect(ir.x - 4., (ir.y - 5.).max(1.), w, h), draw: Drawn::Badge(value), magnify: false });
+                        ui.out.sprites.push(Sprite { key: id.clone(), r: ir, draw, magnify: true });
+                        if let Some(value) = st.badge(&id) {
+                            let (w, h) = match value.len() {
+                                0 => (9., 9.),
+                                1 => (16., 16.),
+                                2 => (20., 16.),
+                                _ => (26., 16.),
+                            };
+                            ui.out.sprites.push(Sprite { key: format!("badge:{id}"), r: rect(ir.x - 4., (ir.y - 5.).max(1.), w, h), draw: Drawn::Badge(value), magnify: false });
+                        }
                     }
                     if !wins.is_empty() {
-                        let w = if on { 14.0 } else if wins.len() > 1 { 8.0 } else { 4.0 };
-                        let col = if alert { c.warn } else if on { c.accent } else { c.faint };
-                        ui.out.sprites.push(Sprite {
-                            key: format!("dot:{id}"),
-                            r: rect(r.cx() - w / 2.0, r.bottom() - 5.5, w, 3.0),
-                            draw: Drawn::Dot(col),
-                            magnify: false,
-                        });
+                        let w = if on {
+                            14.0
+                        } else if wins.len() > 1 {
+                            8.0
+                        } else {
+                            4.0
+                        };
+                        let col = if alert {
+                            c.warn
+                        } else if on {
+                            c.accent
+                        } else {
+                            c.faint
+                        };
+                        ui.out.sprites.push(Sprite { key: format!("dot:{id}"), r: rect(r.cx() - w / 2.0, r.bottom() - 5.5, w, 3.0), draw: Drawn::Dot(col), magnify: false });
                     }
                 });
             }
@@ -789,12 +892,7 @@ fn icon_island(f: &mut Flow, st: &State, ctx: Ctx, kind: Island) {
                                 .collect(),
                         ),
                     };
-                    ui.out.sprites.push(Sprite {
-                        key: crate::careydesk::ICON_USAGE.into(),
-                        r: ir,
-                        draw,
-                        magnify: true,
-                    });
+                    ui.out.sprites.push(Sprite { key: crate::careydesk::ICON_USAGE.into(), r: ir, draw, magnify: true });
                 });
             }
         }

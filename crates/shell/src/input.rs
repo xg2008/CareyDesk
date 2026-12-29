@@ -565,6 +565,9 @@ impl App {
         // The others make room.
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
         let pinned = self.st.pins().contains(&id);
+        let groups = crate::drawer::groups(&self.st);
+        let group = |app: &str| self.st.cfg.bar.group_apps.then(|| crate::drawer::group(&self.st, &groups, app));
+        let source = group(&id);
         let centres: Vec<(String, f32)> = s
             .page
             .out
@@ -572,7 +575,7 @@ impl App {
             .iter()
             .filter_map(|p| {
                 let app = p.drag.as_ref()?;
-                (self.st.pins().contains(app) == pinned).then(|| (app.clone(), p.r.cx() + s.rect.x))
+                (self.st.pins().contains(app) == pinned && group(app) == source).then(|| (app.clone(), p.r.cx() + s.rect.x))
             })
             .collect();
         let Some(from) = centres.iter().position(|c| c.0 == id) else { return };

@@ -7,7 +7,7 @@ use smooth_core::i18n::tr;
 use smooth_core::ics::{self, Event};
 use smooth_core::lyrics::{LyricsSource, SyncedLyrics, TrackQuery};
 use smooth_core::removal::Remove;
-use smooth_core::stash::{is_shot, Picture, StashKind};
+use smooth_core::stash::{Picture, StashKind};
 use smooth_core::usage::{self, Plan};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
@@ -23,6 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 /// Everything that arrives from other threads.
 pub enum Msg {
+    Bin(Option<crate::dock::Bin>),
     Selected(crate::pick::Purpose, Vec<String>),
     Converted(String, String, Option<String>),
     Folders(std::collections::HashMap<String, Vec<String>>),
@@ -174,8 +175,6 @@ impl Loader {
 pub struct Copied {
     pub kind: StashKind,
     pub picture: Option<Picture>,
-    /// A small version of a screenshot, to show at once.
-    pub small: Option<Pixels>,
 }
 
 /// Reads what was copied, when told that something was. Programs may take their time to hand it over,
@@ -192,14 +191,12 @@ pub fn clips(link: &Link) -> Sender<()> {
             if os::clipboard::owner() == link.host {
                 continue;
             }
-            // Asked first: the program may be gone once its picture has been read.
-            let from = os::clipboard::owner_program().unwrap_or_default();
-            let plain = |kind| Some(Copied { kind, picture: None, small: None });
+            let plain = |kind| Some(Copied { kind, picture: None });
             let c = os::clipboard::read_changed(0, &mut sequence).and_then(|c| match c {
                 os::clipboard::Clip::Text(t) => plain(StashKind::Text(t)),
                 os::clipboard::Clip::Files(f) => plain(StashKind::Files(f)),
-                os::clipboard::Clip::Image(p) => keep_picture(&p, None, &from),
-                os::clipboard::Clip::Png(b) => keep_picture(&os::image::decode(&b, 0).ok()?, Some(&b), &from),
+                os::clipboard::Clip::Image(p) => keep_picture(&p, None),
+                os::clipboard::Clip::Png(b) => keep_picture(&os::image::decode(&b, 0).ok()?, Some(&b)),
             });
             if let Some(c) = c {
                 link.send(Msg::Copied(c));
@@ -212,11 +209,15 @@ pub fn clips(link: &Link) -> Sender<()> {
 pub const BIG: u32 = 720;
 /// Save a picture that was copied. It gets a name that says something wherever it is dragged to, in a
 /// folder of its own.
-fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
-    let shot = is_shot(from, os::keys::since_snip());
-    let dir = data_dir().join("stash");
+fn keep_picture(p: &Pixels, png: Option<&[u8]>) -> Option<Copied> {
+    keep_picture_at(p, png, &data_dir().join("stash"))
+}
+
+pub(super) fn keep_picture_at(p: &Pixels, png: Option<&[u8]>, dir: &std::path::Path) -> Option<Copied> {
     // The same picture gets the same name, so copying it twice keeps it once.
-    let sum = p.bgra.as_chunks::<8>().0.iter().fold(p.w as u64 * 31 + p.h as u64, |h, c| (h.rotate_left(5) ^ u64::from_le_bytes(*c)).wrapping_mul(0x517c_c1b7_2722_0a95));
+    let (blocks, tail) = p.bgra.as_chunks::<8>();
+    let sum = blocks.iter().fold(p.w as u64 * 31 + p.h as u64, |h, c| (h.rotate_left(5) ^ u64::from_le_bytes(*c)).wrapping_mul(0x517c_c1b7_2722_0a95));
+    let sum = tail.iter().fold(sum, |h, b| h.rotate_left(5) ^ u64::from(*b));
     let own = dir.join(format!("{sum:016x}"));
     // Versions before 0.4 had no folders.
     let old = own.with_extension("png");
@@ -225,7 +226,7 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
         Some(p) => p,
         None => {
             std::fs::create_dir_all(&own).ok()?;
-            let what = if shot { tr("Screenshot") } else { tr("Picture") };
+            let what = tr("Picture");
             let path = own.join(format!("{what} {}.png", date::stamp(os::util::local_now())));
             match png {
                 Some(b) => smooth_core::store::write_atomic(&path, b).ok()?,
@@ -234,12 +235,14 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
             path
         }
     };
-    let k = (BIG as f32 / p.w.max(p.h) as f32).min(1.0);
-    Some(Copied {
-        picture: Some(Picture { w: p.w, h: p.h, bytes: path.metadata().map_or(0, |m| m.len()), shot }),
-        small: shot.then(|| p.shrink((p.w as f32 * k) as u32, (p.h as f32 * k) as u32)),
-        kind: StashKind::Image(path.to_string_lossy().into_owned()),
-    })
+    // Keep the original PNG for writeback and a bounded, aspect-correct preview.
+    let thumb = path.with_extension("thumb");
+    if !thumb.exists() {
+        let k = (192.0 / p.w.max(p.h) as f32).min(1.0);
+        let small = p.shrink(((p.w as f32 * k) as u32).max(1), ((p.h as f32 * k) as u32).max(1));
+        let _ = os::image::save_png(&thumb, &small);
+    }
+    Some(Copied { picture: Some(Picture { w: p.w, h: p.h, bytes: path.metadata().map_or(0, |m| m.len()) }), kind: StashKind::Image(path.to_string_lossy().into_owned()) })
 }
 
 /// Measures the computer when asked: `Some(true)` also lists what takes the most memory, `Some(false)` processor.

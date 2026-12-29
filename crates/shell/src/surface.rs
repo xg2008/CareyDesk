@@ -241,7 +241,6 @@ pub struct Page {
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
-    turned: bool,
     /// Follows the pointer, so it is not told where to be.
     pub held: Option<String>,
     pub out: Out,
@@ -269,7 +268,6 @@ impl Page {
             marquee: None,
             sprites: HashMap::new(),
             gone: vec![],
-            turned: false,
             held: None,
             out: Out::default(),
         })
@@ -480,7 +478,7 @@ impl Page {
                     }
                     if fresh {
                         // It stands on the edge of the screen; the mark turns around its middle.
-                        let ground = if s.draw == Drawn::Mark { r.h / 2.0 } else { self.ground(cx, r.h) };
+                        let ground = self.ground(cx, r.h);
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
                     }
                     if fresh && s.magnify {
@@ -561,17 +559,6 @@ impl Page {
         }
         Ok(())
     }
-    /// The mark lies on its side while Start is open.
-    pub fn turn(&mut self, cx: &Cx, on: bool) -> Result<()> {
-        if std::mem::replace(&mut self.turned, on) == on {
-            return Ok(());
-        }
-        match self.sprites.values().find(|l| l.sprite.draw == Drawn::Mark).and_then(|l| l.pic.as_ref()) {
-            Some((_, l)) => go(&l.visual, h!("RotationAngleInDegrees"), None, if on { 90.0 } else { 0.0 }, cx.motion.panel(), Duration::ZERO),
-            None => Ok(()),
-        }
-    }
-
     /// A place gives way under the finger and lights up from there; `None` when it is let go.
     pub fn press(&mut self, cx: &Cx, p: Place, at: Option<(f32, f32)>) -> Result<()> {
         let k = cx.scale;
@@ -728,6 +715,19 @@ impl Page {
                 b.show(cx, w, r)
             }
         }
+    }
+
+    pub fn visible_thumbs(&self) -> Vec<(isize, Rect)> {
+        let mut out = self.out.thumbs.clone();
+        if let Some(b) = &self.body {
+            for (hwnd, r) in &b.out.thumbs {
+                let r = r.offset(b.area.x, b.area.y - b.scroll);
+                if r.y >= b.area.y && r.bottom() <= b.area.bottom() {
+                    out.push((*hwnd, r));
+                }
+            }
+        }
+        out
     }
 
     /// Bring what is selected in the scrolled part into view.

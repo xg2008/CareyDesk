@@ -236,6 +236,65 @@ fn register(root: HKEY, viewer: Option<&Path>) -> ResultWin<()> {
     Ok(())
 }
 
+const FORMATS: &[&str] = &["png", "jpg", "webp", "ico", "bmp", "pdf"];
+const IMAGE_TYPES: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp", "ico", "gif"];
+
+/// Only our verb trees belong to us. Keep sibling verbs and file associations intact.
+fn shell_verbs(root: HKEY, exe: Option<&Path>, companions: bool) -> ResultWin<()> {
+    let verb = |location: &str, name: &str, title: &str, args: &str, entries: &[(&str, String)]| -> ResultWin<()> {
+        let key = format!(r"Software\Classes\{location}\shell\CareyDesk{name}");
+        let Some(path) = exe else {
+            return remove(unsafe { RegDeleteTreeW(root, &HSTRING::from(key)) });
+        };
+        if !companions && matches!(name, "Disk" | "Clean") {
+            return remove(unsafe { RegDeleteTreeW(root, &HSTRING::from(key)) });
+        }
+        let command = |base: &str, args: &str| reg_set_text(root, &format!(r"{base}\command"), "", &format!(r#""{}" {args}"#, path.display()));
+        reg_set_text(root, &key, "MUIVerb", title)?;
+        if entries.is_empty() {
+            command(&key, args)?;
+        } else {
+            reg_set_text(root, &key, "SubCommands", "")?;
+            for (n, (label, flags)) in entries.iter().enumerate() {
+                let child = format!(r"{key}\shell\{n:02}");
+                reg_set_text(root, &child, "MUIVerb", label)?;
+                command(&child, flags)?;
+            }
+        }
+        Ok(())
+    };
+    let labels: Vec<_> = FORMATS.iter().map(|ext| format!("转为 {}", ext.to_uppercase())).collect();
+    let targets: Vec<_> = labels.iter().zip(FORMATS).map(|(label, ext)| (label.as_str(), format!(r#"--convert-image {ext} "%1""#))).collect();
+    for ext in IMAGE_TYPES {
+        verb(&format!(r"SystemFileAssociations\.{ext}"), "Convert", "CareyDesk 转换格式", "", &targets)?;
+    }
+    verb(r"Directory\Background", "Fences", "新建项目分区", "--fences-new", &[])?;
+    for location in ["Directory", "Drive"] {
+        // A quoted volume root ending in '\' would escape the closing quote.
+        let path = if location == "Drive" { r#""%1.""# } else { r#""%1""# };
+        verb(location, "Disk", "CareyDesk 磁盘分析（CareyDisk）", &format!("--disk {path}"), &[])?;
+        verb(location, "Clean", "CareyDesk 磁盘维护（CareyClean）", &format!("--clean {path}"), &[])?;
+    }
+    Ok(())
+}
+
+pub fn sync_shell_verbs(exe: Option<&Path>, companions: bool) -> ResultWin<()> {
+    shell_verbs(HKEY_CURRENT_USER, exe, companions)?;
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+    Ok(())
+}
+
+pub fn disk_action(dir: &Path, clean: bool) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    if clean {
+        return tool_path("CareyClean.exe").is_some_and(|exe| maintenance_command(&exe).arg(dir).spawn().is_ok());
+    }
+    let Some(drive) = dir.to_str().and_then(|p| p.get(..2)).filter(|d| d.ends_with(':') && d.as_bytes()[0].is_ascii_alphabetic()) else { return false };
+    launch_disk_analyzer(Some(Path::new(drive)))
+}
+
 pub fn sync_photo_viewer_default(enabled: bool) -> Result<(), String> {
     let exe = tool_path("CareyPhoto.exe");
     if enabled && exe.is_none() {
@@ -332,6 +391,39 @@ mod tests {
             RegCreateKeyExW(HKEY_CURRENT_USER, &key, None, None, REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS, None, &mut root, None).ok()?;
         }
         let test = || -> ResultWin<()> {
+            let base = r"Software\Classes";
+            let exe = Path::new(r"D:\Test tools\CareyDesk.exe");
+            let sibling = format!(r"{base}\Drive\shell\Other");
+            reg_set_text(root, &sibling, "", "keep")?;
+            for _ in 0..2 {
+                shell_verbs(root, Some(exe), true)?;
+            }
+            let mut commands = vec![];
+            for ext in IMAGE_TYPES {
+                for (i, fmt) in FORMATS.iter().enumerate() {
+                    commands.push((format!(r"SystemFileAssociations\.{ext}\shell\CareyDeskConvert\shell\{i:02}"), format!(r#"--convert-image {fmt} "%1""#)));
+                }
+            }
+            commands.push((r"Directory\Background\shell\CareyDeskFences".into(), "--fences-new".into()));
+            assert_eq!(reg_text(root, r"Software\Classes\Directory\Background\shell\CareyDeskFences", "MUIVerb").as_deref(), Some("新建项目分区"));
+            for kind in ["Drive", "Directory"] {
+                for name in ["Disk", "Clean"] {
+                    commands.push((format!(r"{kind}\shell\CareyDesk{name}"), format!("--{} ", name.to_lowercase())));
+                }
+            }
+            for (key, args) in &commands {
+                let value = reg_text(root, &format!(r"{base}\{key}\command"), "").unwrap();
+                assert!(value.starts_with(&format!(r#""{}" {args}"#, exe.display())));
+            }
+            for _ in 0..2 {
+                shell_verbs(root, None, false)?;
+            }
+            for (key, _) in commands {
+                let verb = key.split(r"\shell\0").next().unwrap();
+                assert!(reg_text(root, &format!(r"{base}\{verb}"), "MUIVerb").is_none());
+                assert!(reg_text(root, &format!(r"{base}\{key}\command"), "").is_none());
+            }
+            assert_eq!(reg_text(root, &sibling, "").as_deref(), Some("keep"));
             let jpg = r"Software\Classes\.jpg";
             let png = r"Software\Classes\.png";
             let choice = format!(r"{CHOICES}\.gif\UserChoice");

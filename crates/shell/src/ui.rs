@@ -140,8 +140,6 @@ pub enum Drawn {
     Dot(Color),
     /// Live silver-glass AI usage ring icon that magnifies smoothly with dock icons.
     UsageRing(Vec<(f32, Color, Color)>),
-    /// The mark of Start.
-    Mark,
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
@@ -150,7 +148,6 @@ impl PartialEq for Drawn {
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::UsageRing(a), Drawn::UsageRing(b)) => a == b,
-            (Drawn::Mark, Drawn::Mark) => true,
             _ => false,
         }
     }
@@ -418,14 +415,6 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
                     let rad_i = (base_r - idx as f32 * (stroke + 1.4)).max(2.0);
                     p.ring(r.cx(), r.cy(), rad_i, stroke, *val, *col, *track);
                 }
-            }
-        }
-        // Four drops around a point.
-        Drawn::Mark => {
-            for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let s = r.h * 0.285;
-                let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
-                p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) });
             }
         }
     }

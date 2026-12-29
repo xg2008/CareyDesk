@@ -1,7 +1,7 @@
 //! Doing what was asked for.
 use crate::app::{App, Tick};
 use crate::jobs;
-use crate::overlay::{grows_from, panel_owner, Slot};
+use crate::overlay::{grows_from, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
@@ -11,7 +11,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tools, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, media, net, notify, power, tools, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 
 /// Where an action was started.
@@ -33,6 +33,7 @@ impl App {
             self.dirty |= topic::VIEW;
         }
         // A menu is gone once something was chosen from it.
+        let source = self.shown.menu.as_ref().filter(|p| at.slot == Slot::Menu && p.from.w > 0.0).map(|p| p.from);
         if at.slot == Slot::Menu {
             if matches!(a, Act::Set(_)) {
                 self.dismiss_menu();
@@ -41,6 +42,48 @@ impl App {
             }
         }
         match a {
+            Act::RestartDesk => {
+                if let Ok(path) = std::env::current_exe() {
+                    if std::process::Command::new(path).arg("--restart-after").arg(std::process::id().to_string()).spawn().is_ok() {
+                        self.quit();
+                    }
+                }
+            }
+            Act::Music => {
+                let path = self.st.cfg.general.music_player.clone();
+                if path.is_empty() || !std::path::Path::new(&path).is_file() {
+                    self.act(Act::Browse(crate::pick::Purpose::Music), at);
+                } else {
+                    self.act(Act::Url(path), at);
+                }
+            }
+            Act::Drawer => self.toggle_drawer(at),
+            Act::EmptyBin => util::thread("empty-bin", crate::dock::empty_bin),
+            Act::Console(tool) => {
+                self.close(false);
+                util::thread("console", move || {
+                    tool.launch(|exe| std::process::Command::new(exe).spawn().is_ok());
+                });
+            }
+            Act::TimerView(countdown) => {
+                self.st.timer_view = (self.st.timer_view != Some(countdown)).then_some(countdown);
+                self.set_field((self.st.timer_view == Some(true) && self.st.timer.is_none()).then_some(Field::Timer));
+                self.dirty |= topic::VIEW;
+            }
+            Act::Stopwatch => {
+                if let Some(start) = self.st.stopwatch.take() {
+                    self.st.elapsed += start.elapsed();
+                } else {
+                    self.st.stopwatch = Some(Instant::now());
+                }
+                self.dirty |= topic::TIMER;
+            }
+            Act::ResetWatch => {
+                self.st.stopwatch = None;
+                self.st.elapsed = Duration::ZERO;
+                self.dirty |= topic::TIMER;
+            }
+            Act::StartCountdown => self.submit(Field::Timer),
             Act::Browse(purpose) => crate::pick::browse(self.link.clone(), purpose),
             Act::Convert(target) => self.convert(target),
             Act::AddFence => self.add_fence(),
@@ -55,13 +98,16 @@ impl App {
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
                     self.close(false);
                 }
-                self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
+                self.open_menu(What::Menu(m), at.monitor, at.x, at.y);
+                if matches!(at.slot, Slot::Bar(_)) {
+                    if let Some(p) = &mut self.shown.menu {
+                        p.from = at.from;
+                    }
+                }
             }
-            // It must not take the keyboard from whatever the screenshot is for.
-            Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
             Act::Open(w) if matches!(at.slot, Slot::TopBar | Slot::TopIsland) => self.open_top(w, at.monitor, at.from),
             Act::Open(w) => {
-                let from = matches!(w, What::Windows(_)).then_some(at.from);
+                let from = (matches!(at.slot, Slot::Bar(_)) || matches!(w, What::Windows(_))).then_some(at.from);
                 self.open(w, Some(at.monitor), from)
             }
             Act::Toggle(w) => {
@@ -71,20 +117,7 @@ impl App {
                     if matches!(at.slot, Slot::TopBar | Slot::TopIsland) {
                         return self.open_top(w, at.monitor, at.from);
                     }
-                    // Always pop CareyDesk cards right above the clicked icon position (matches photo UX)
-                    let from = (w == What::Home || self.st.cfg.bar.floating_panels && panel_owner(&w).is_some()
-                        || matches!(
-                            w,
-                            What::Widget(
-                                smooth_core::config::Island::Apps
-                                    | smooth_core::config::Island::DeskAi
-                                    | smooth_core::config::Island::DeskWork
-                                    | smooth_core::config::Island::DeskFolders
-                                    | smooth_core::config::Island::DeskIme
-                                    | smooth_core::config::Island::Ai
-                            )
-                        ))
-                    .then_some(at.from);
+                    let from = matches!(at.slot, Slot::Bar(_)).then_some(at.from).or(source);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -92,7 +125,7 @@ impl App {
 
             Act::App(id) if self.is_clash(&id) => self.clash(at, front, down),
             Act::App(id) => self.app(&id, at.monitor, front),
-            Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
+            Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), source.or(Some(at.from))),
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
             Act::NewWindow(id) => self.launch(id, false),
@@ -108,13 +141,13 @@ impl App {
                 v.retain(|p| *p != id);
                 self.set(|c| c.bar.pins = Some(v));
             }
-            Act::StartPin(id, on) => {
-                let mut v = crate::views::start::pinned(&self.st);
+            Act::DrawerPin(id, on) => {
+                let mut v = crate::views::launcher::pinned(&self.st);
                 v.retain(|p| *p != id);
                 if on {
                     v.push(id);
                 }
-                self.set(|c| c.bar.start_pins = Some(v));
+                self.set(|c| c.bar.drawer_pins = Some(v));
             }
             Act::Uninstall(id) => {
                 self.expect();
@@ -158,6 +191,7 @@ impl App {
                 if c == media::Cmd::Toggle {
                     // Do not wait for the player to answer.
                     if let Some(t) = &mut self.st.track {
+                        self.st.dock_paused = matches!(at.slot, Slot::Bar(_)) && t.playing;
                         (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing);
                         self.dirty |= topic::MEDIA;
                     }
@@ -190,7 +224,12 @@ impl App {
             Act::Paste(id) => self.paste(id),
             Act::StashCopy(id) => self.copy_item(id),
             Act::Sort(s) => self.sort_clips(s),
-            Act::Edit(p) => self.draw_on(p),
+            Act::Edit(p) => {
+                self.close(false);
+                util::thread("edit", move || {
+                    util::edit(&p);
+                });
+            }
             Act::StashPin(id) => {
                 if let Some(i) = self.st.stash.items.iter_mut().find(|i| i.id == id) {
                     i.pinned ^= true;
@@ -202,7 +241,7 @@ impl App {
                 self.forget_pictures(gone);
             }
             Act::StashClear => {
-                let gone = self.st.stash.clear();
+                let gone = self.st.stash.clear_history();
                 self.forget_pictures(gone);
             }
             Act::TodoDone(i) => {
@@ -400,12 +439,7 @@ impl App {
                 self.expect();
                 self.close(false);
                 let prefs = self.st.cfg.tools.clone();
-                let shot = u.starts_with("ms-screenclip:");
                 util::thread("open", move || {
-                    if shot {
-                        // Our own panel should not be in the picture.
-                        std::thread::sleep(Duration::from_millis(350));
-                    }
                     let path = std::path::Path::new(&u);
                     if u == "taskmgr.exe" && prefs.enable_task_manager {
                         tools::launch_task_manager();
@@ -704,18 +738,6 @@ impl App {
                 crate::pick::colour(&self.link);
             }
             Act::Quit => self.quit(),
-            Act::RestartExplorer => util::thread("explorer", || {
-                let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
-                pids.dedup();
-                for p in pids {
-                    wins::end(p);
-                }
-                // Windows usually starts it again by itself.
-                std::thread::sleep(Duration::from_secs(3));
-                if taskbar::explorer_bars().is_empty() {
-                    util::run("explorer.exe", "", false);
-                }
-            }),
         }
     }
 
@@ -799,11 +821,15 @@ impl App {
             apps::launch(&id, admin);
         });
     }
+    /// Phase 2 replaces the drawer body and keeps this trigger/anchor.
+    fn toggle_drawer(&mut self, at: At) {
+        self.act(Act::Toggle(What::Drawer), at);
+    }
     fn timer(&mut self, secs: i64, focus: bool) {
         self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus });
         self.cancel(Tick::Second);
         self.dirty |= topic::TIMER;
-        if self.panel() == Some(&What::Start) {
+        if self.panel() == Some(&What::Search) {
             self.close(true);
         }
     }
@@ -990,7 +1016,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::DesktopKey | Field::Name | Field::Font | Field::Github => self.set_field(None),
             Field::CategoryNew => {
                 let at = self.keyboard();
                 self.act(Act::CatAdd, at);
@@ -1011,6 +1037,8 @@ impl App {
         let Some(f) = self.st.field else { return };
         let t = self.st.draft(f).trim().to_string();
         match f {
+            Field::DesktopKey if crate::dock::valid(&t) => self.set(|c| c.general.desktop_key = t),
+            Field::DesktopKey => self.say("快捷键格式无效", "请使用修饰键和字母、数字、空格或功能键"),
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
             Field::Github => {

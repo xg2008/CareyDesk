@@ -1,12 +1,4 @@
-//! WinRust Start pins shared with topbar: `%APPDATA%\topbar-start.txt`, one path per line; `[Group]` headers at
-//! column 0 hold two-space indented members (the format topbar's `start_pins::PinLayout` parses). The bar reloads
-//! this file every time its Start panel opens, so no IPC is needed after a change here.
-
-use std::path::{Path, PathBuf};
-
-fn pin_file() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("topbar-start.txt"))
-}
+//! Historical pin format fixtures. No runtime hooks or profile I/O.
 
 fn same_path(a: &str, b: &str) -> bool {
     a.trim().replace('/', "\\").eq_ignore_ascii_case(&b.trim().replace('/', "\\"))
@@ -129,41 +121,6 @@ impl Pins {
         }
         removed
     }
-}
-
-fn load() -> Result<Pins, String> {
-    let Some(file) = pin_file() else { return Err("APPDATA is not set".into()); };
-    match std::fs::read_to_string(&file) {
-        Ok(text) => Ok(Pins::parse(&text)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Pins::default()),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
-fn save(pins: &Pins) -> Result<(), String> {
-    let Some(file) = pin_file() else { return Err("APPDATA is not set".into()); };
-    winrust_common::style::write_atomic_bytes(&file, pins.serialize().as_bytes()).map_err(|e| e.to_string())
-}
-
-/// Whether `path` is one of WinRust's Start pins.
-pub(crate) fn is_pinned(path: &Path) -> bool {
-    let p = path.to_string_lossy();
-    load().is_ok_and(|pins| pins.contains(&p))
-}
-
-/// Adds or removes `path` from WinRust's Start pins; returns whether it is pinned afterwards.
-pub(crate) fn toggle(path: &Path) -> Result<bool, String> {
-    let p = path.to_string_lossy();
-    let mut pins = load()?;
-    let pinned = if pins.contains(&p) {
-        pins.unpin(&p);
-        false
-    } else {
-        pins.pin(&p);
-        true
-    };
-    save(&pins)?;
-    Ok(pinned)
 }
 
 #[cfg(test)]

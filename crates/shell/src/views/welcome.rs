@@ -25,11 +25,9 @@ pub fn draw(ui: &mut Ui, step: u8) {
             a.cut_top(6.0);
             let h = ui.para(tr("A floating bar instead of the taskbar, and one pill in the middle that turns into whatever you need: music, search, notes, a timer."), a, 14.0, c.dim);
             a.cut_top(h + 20.0);
-            for (gl, t) in [
-                (g::KEYBOARD, tr("The Windows key opens Start and search")),
-                (g::SHIELD, tr("No account, no tracking, everything stays on this PC")),
-                (g::RESTART, tr("Quit at any time and your taskbar comes back")),
-            ] {
+            for (gl, t) in
+                [(g::KEYBOARD, "双击 Ctrl 打开全局搜索"), (g::SHIELD, tr("No account, no tracking, everything stays on this PC")), (g::RESTART, tr("Quit at any time and your taskbar comes back"))]
+            {
                 let mut r = a.cut_top(30.0);
                 ui.p.icon(gl, r.cut_left(20.0), 15.0, c.accent);
                 r.cut_left(12.0);
@@ -60,7 +58,7 @@ pub fn draw(ui: &mut Ui, step: u8) {
             type Row<'a> = (&'a str, &'a str, bool, Act);
             let rows: [Row; 3] = [
                 (tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), g.replace_taskbar, Act::Set(Rc::new(|c| c.general.replace_taskbar ^= true))),
-                (tr("Windows key and Alt+Tab"), tr("Open Start and the window switcher from here"), g.win_key && g.alt_tab, {
+                (tr("Windows key and Alt+Tab"), "使用底栏快捷键和窗口切换器", g.win_key && g.alt_tab, {
                     let on = !(g.win_key && g.alt_tab);
                     Act::Set(Rc::new(move |c| (c.general.win_key, c.general.alt_tab) = (on, on)))
                 }),
@@ -76,7 +74,7 @@ pub fn draw(ui: &mut Ui, step: u8) {
                 ui.toggle(r, pad, 16.0, on, t, act);
             }
             ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(1)));
-            ui.button(next, None, tr("Start"), Kind::Primary, Act::Close);
+            ui.button(next, None, "完成", Kind::Primary, Act::Close);
         }
     }
 }

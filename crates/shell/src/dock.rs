@@ -1,0 +1,113 @@
+//! Per-user dock commands. No shell command strings or elevated verbs.
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::*;
+
+pub const HOTKEY: i32 = 0x4344;
+
+fn chord(text: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
+    let mut mods = HOT_KEY_MODIFIERS(0);
+    let mut parts = text.split('+').map(str::trim).peekable();
+    while let Some(part) = parts.next() {
+        let part = part.to_ascii_uppercase();
+        if parts.peek().is_none() && mods.0 != 0 {
+            let vk = match part.as_str() {
+                "`" => VK_OEM_3.0,
+                "SPACE" => VK_SPACE.0,
+                s if s.len() == 1 && s.as_bytes()[0].is_ascii_alphanumeric() => s.as_bytes()[0] as u16,
+                s => VK_F1.0 + s.strip_prefix('F')?.parse::<u16>().ok().filter(|n| (1..=24).contains(n))? - 1,
+            };
+            return Some((mods, vk.into()));
+        }
+        mods |= match part.as_str() {
+            "CTRL" => MOD_CONTROL,
+            "ALT" => MOD_ALT,
+            "SHIFT" => MOD_SHIFT,
+            "WIN" => MOD_WIN,
+            _ => return None,
+        };
+    }
+    None
+}
+
+pub fn bind(host: isize, key: Option<&str>) -> bool {
+    let hwnd = Some(HWND(host as _));
+    unsafe {
+        let _ = UnregisterHotKey(hwnd, HOTKEY);
+    }
+    let Some(key) = key else { return true };
+    chord(key).is_some_and(|(mods, vk)| unsafe { RegisterHotKey(hwnd, HOTKEY, mods | MOD_NOREPEAT, vk).is_ok() })
+}
+pub fn valid(key: &str) -> bool {
+    chord(key).is_some()
+}
+
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
+pub struct Bin {
+    pub count: u64,
+    pub bytes: u64,
+}
+pub fn recycle(link: crate::jobs::Link) {
+    smooth_platform::util::thread("bin", move || {
+        let mut info = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as _, ..Default::default() };
+        let result = unsafe { SHQueryRecycleBinW(PCWSTR::null(), &mut info) }
+            .ok()
+            .map(|_| Bin { count: info.i64NumItems as u64, bytes: info.i64Size as u64 });
+        link.send(crate::jobs::Msg::Bin(result));
+    });
+}
+pub fn empty_bin() {
+    // Zero flags keeps Explorer's native destructive-action confirmation.
+    unsafe {
+        let _ = SHEmptyRecycleBinW(None, PCWSTR::null(), 0);
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Console {
+    PowerShell,
+    Terminal,
+}
+impl Console {
+    pub fn launch(self, mut start: impl FnMut(&str) -> bool) -> bool {
+        let (preferred, fallback) = match self {
+            Self::PowerShell => ("pwsh.exe", "powershell.exe"),
+            Self::Terminal => ("wt.exe", "cmd.exe"),
+        };
+        start(preferred) || start(fallback)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn desktop_shortcut() {
+        let mut g = smooth_core::config::General::default();
+        assert!(g.desktop_enabled);
+        assert_eq!(chord(&g.desktop_key), Some((MOD_ALT, VK_OEM_3.0.into())));
+        g.desktop_enabled = false;
+        g.desktop_key = "Ctrl + Shift + F8".into();
+        let g: smooth_core::config::General = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+        assert!(!g.desktop_enabled);
+        assert_eq!(chord(&g.desktop_key), Some((MOD_CONTROL | MOD_SHIFT, VK_F8.0.into())));
+        for s in ["", "A", "Ctrl+F0", "Alt+Shift", "Alt+F25"] {
+            assert!(!valid(s));
+        }
+    }
+    #[test]
+    fn launch_fallback_only_when_missing() {
+        for (tool, names) in [(Console::PowerShell, ["pwsh.exe", "powershell.exe"]), (Console::Terminal, ["wt.exe", "cmd.exe"])] {
+            for first in [true, false] {
+                let mut seen = vec![];
+                assert!(tool.launch(|exe| {
+                    seen.push(exe.to_owned());
+                    first || seen.len() == 2
+                }));
+                assert_eq!(seen, names[..if first { 1 } else { 2 }]);
+            }
+            assert!(!tool.launch(|_| false));
+        }
+    }
+}

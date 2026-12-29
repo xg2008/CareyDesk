@@ -194,8 +194,11 @@ impl App {
         true
     }
     pub fn add_fence(&mut self) {
-        let z = new_zone(&format!("收纳分区 {}", self.st.cfg.fences.zones.len() + 1));
-        self.set(|c| c.fences.zones.push(z));
+        let z = new_zone(&format!("项目分区 {}", self.st.cfg.fences.zones.len() + 1));
+        self.set(|c| {
+            c.fences.enabled = true;
+            c.fences.zones.push(z);
+        });
     }
 }
 

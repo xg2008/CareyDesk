@@ -203,9 +203,7 @@ impl Setup {
         for key in ["NoModify", "NoRepair"] {
             util::reg_set_u32(USER, REMOVE, key, 1)?;
         }
-        if self.tools {
-            run_helper(Command::new(&exe).arg("--sync-photo"))?;
-        }
+        run_helper(Command::new(&exe).arg("--sync-photo"))?;
         if self.launch {
             Command::new(exe).arg("--background").current_dir(&self.target).spawn()?;
         }

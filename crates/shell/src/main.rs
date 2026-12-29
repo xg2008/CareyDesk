@@ -3,6 +3,7 @@ mod acts;
 mod app;
 mod careydesk;
 mod desktop;
+mod dock;
 mod convert;
 mod fences;
 mod desktop_widgets;
@@ -80,6 +81,41 @@ fn main() {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");
                 std::process::exit(1);
+            }
+        }
+        "--convert-image" => {
+            use smooth_core::converter::{convert_file, ConvertTarget};
+            let Some(target) = ConvertTarget::ALL.into_iter().find(|t| t.extension().eq_ignore_ascii_case(arg(1))) else { std::process::exit(2) };
+            if convert_file(std::path::Path::new(arg(2)), target, None).is_err() {
+                std::process::exit(1);
+            }
+        }
+        "--disk" | "--clean" => {
+            if !smooth_platform::tools::disk_action(std::path::Path::new(arg(1)), first == "--clean") {
+                std::process::exit(1);
+            }
+        }
+        "--fences-toggle" | "--fences-new" => {
+            let call = if first == "--fences-new" { win::Call::NewFence } else { win::Call::ToggleFences };
+            let Ok(exe) = std::env::current_exe() else { return };
+            if win::call_for(call, Some(&exe)).is_none() {
+                if std::process::Command::new(&exe).arg("--background").spawn().is_err() {
+                    return;
+                }
+                let since = Instant::now();
+                while since.elapsed() < Duration::from_secs(10) {
+                    std::thread::sleep(Duration::from_millis(100));
+                    if win::call_for(call, Some(&exe)).is_some() {
+                        break;
+                    }
+                }
+            }
+        }
+        "--restart-after" => {
+            if let Ok(pid) = arg(1).parse() {
+                if guard::ended(pid, Duration::from_secs(15)) {
+                    run(false, true);
+                }
             }
         }
         "--guard" => guard::detach(arg(1).parse().unwrap_or(0)),

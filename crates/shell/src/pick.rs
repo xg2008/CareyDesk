@@ -14,6 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone)]
 pub enum Purpose {
+    Music,
     ConvertFiles,
     Output,
     Documents,
@@ -22,17 +23,20 @@ pub enum Purpose {
 
 pub fn browse(link: Link, purpose: Purpose) {
     smooth_platform::util::thread("picker", move || {
-        let paths = selected(matches!(purpose, Purpose::ConvertFiles)).unwrap_or_default();
+        let paths = selected(matches!(purpose, Purpose::ConvertFiles), matches!(purpose, Purpose::Music)).unwrap_or_default();
         link.send(Msg::Selected(purpose, paths));
     });
 }
 
-fn selected(files: bool) -> Option<Vec<String>> {
+fn selected(files: bool, music: bool) -> Option<Vec<String>> {
     unsafe {
         CoUninitialize();
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
         let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
-        let flags = if files {
+        let flags = if music {
+            d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("音乐播放器"), pszSpec: w!("*.exe;*.lnk") }]).ok()?;
+            FOS_FILEMUSTEXIST
+        } else if files {
             d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("图片或文档"), pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.ico;*.webp;*.gif;*.docx;*.xlsx;*.pptx;*.pdf") }]).ok()?;
             FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST
         } else {

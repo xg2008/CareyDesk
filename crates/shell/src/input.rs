@@ -38,14 +38,12 @@ pub enum Grab {
     Text(Field, Slot),
     /// An app being moved along the bar.
     App(String, isize),
-    Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
 }
 
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
-const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
@@ -131,8 +129,14 @@ impl App {
                     return;
                 }
                 match (slot, drag.clone()) {
-                    // CareyDesk v1.01: bar islands & category icons are locked against accidental drags;
-                    // users edit categories & app assignments safely in Settings -> 分类与图标.
+                    (Slot::Bar(Island::Apps), Some(id)) if (x - px).abs() >= APP_DRAG => {
+                        let (slot, place) = (*slot, *place);
+                        self.squeeze(n, slot, false);
+                        self.feel(n, slot, place, None);
+                        self.close(false);
+                        self.grab = Grab::App(id, h);
+                        self.drag_app(n, x);
+                    }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
                         let (place, px, py) = (*place, *px, *py);
                         let Some((Act::Window(win), r)) = self.screens[n].spot(Slot::Pop, place).map(|(s, r)| (s.act.clone(), r)) else { return };
@@ -158,10 +162,6 @@ impl App {
                 self.place_caret(n, slot, f, x, true);
             }
             Grab::App(..) => self.drag_app(n, x),
-            Grab::Island(i) => {
-                let i = *i;
-                self.drag_island(n, i, x);
-            }
             Grab::Window => {}
         }
     }
@@ -287,9 +287,6 @@ impl App {
             if windows.is_none() && spot.as_ref().is_some_and(|s| s.1.is_some()) {
                 self.after(Tick::Tip, rest);
             }
-        } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
-            // Long enough for a pointer that only passes by.
-            self.after(Tick::Tip, 140);
         } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
         }
@@ -316,9 +313,6 @@ impl App {
                 }
                 return;
             }
-        }
-        if matches!(s.act, Act::Open(What::Shot)) && self.shown.panel.is_none() {
-            return self.open_soft(What::Shot, mon, r);
         }
         if let Some(t) = s.tip.filter(|t| !t.is_empty()) {
             if self.soft {
@@ -437,6 +431,7 @@ impl App {
                         // The menu is about this one, so the card next to the results should be too.
                         if let Act::Result(i) = spot.act {
                             self.st.selected = i;
+                            self.reveal = true;
                             self.dirty |= topic::SEARCH;
                         }
                         let act = match (&spot.alt, slot) {
@@ -466,10 +461,6 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
-            Grab::Island(..) => {
-                self.shown.held = None;
-                self.dirty |= topic::VIEW;
-            }
             Grab::Window => self.drop_window(),
             _ => {}
         }
@@ -493,10 +484,6 @@ impl App {
                 if let Some(n) = self.index(win) {
                     self.drop_app(n, &id);
                 }
-            }
-            Grab::Island(..) => {
-                self.shown.held = None;
-                self.dirty |= topic::VIEW;
             }
             Grab::Window => {
                 self.shown.cargo = None;
@@ -561,7 +548,17 @@ impl App {
         });
         // The others make room.
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
-        let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, p.r.cx() + s.rect.x))).collect();
+        let pinned = self.st.pins().contains(&id);
+        let centres: Vec<(String, f32)> = s
+            .page
+            .out
+            .spots
+            .iter()
+            .filter_map(|p| {
+                let app = p.drag.as_ref()?;
+                (self.st.pins().contains(app) == pinned).then(|| (app.clone(), p.r.cx() + s.rect.x))
+            })
+            .collect();
         let Some(from) = centres.iter().position(|c| c.0 == id) else { return };
         let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, x);
         if to != from {
@@ -580,24 +577,10 @@ impl App {
             self.set(|c| c.bar.pins = Some(pins));
         }
     }
-    fn drag_island(&mut self, n: usize, i: Island, x: f32) {
-        self.shown.held = Some((i, x));
-        self.dirty |= topic::VIEW;
-        // The first island to the right of the pointer comes after it.
-        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
-        let mut order = self.st.cfg.bar.order.clone();
-        order.retain(|o| *o != i);
-        let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());
-        order.insert(at, i);
-        if order != self.st.cfg.bar.order {
-            self.set(|c| c.bar.order = order);
-        }
-    }
-
     fn island_search(&mut self, n: usize) {
         let screen = &self.screens[n];
         if let Some(island) = screen.surface(Slot::TopIsland) {
-            self.open_top(What::Start, screen.m.id, island.rect);
+            self.open_top(What::Search, screen.m.id, island.rect);
         }
     }
 
@@ -605,15 +588,10 @@ impl App {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].point(x, y);
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
-        if self.screens[n].surface(slot).is_some_and(|s| s.what == What::Start) && !self.st.draft(Field::Search).trim().is_empty() && self.st.results.len() > crate::views::start::ROWS {
-            self.st.selected = self.st.selected.saturating_add_signed(-(delta.signum() as isize)).min(self.st.results.len() - 1);
-            self.dirty |= topic::SEARCH;
-            return;
-        }
         if search_wheel(slot, delta) {
             return self.island_search(n);
         }
-        let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
+        let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status | Island::Apps)));
         if bar {
             // Fine wheels send many small steps.
             self.turned += delta;
@@ -628,6 +606,7 @@ impl App {
             let what = s.what.clone();
             s.page.scroll(cx, &what, -delta as f32 / 120.0 * NOTCH)
         });
+        self.screens[n].refresh_previews();
         self.hover = None;
         self.point(n, Some((x, y)));
         self.point_clip();
@@ -651,7 +630,7 @@ impl App {
     /// The field that has the caret when nothing else does.
     fn home_field(&self) -> Option<Field> {
         match self.panel()? {
-            What::Start => Some(Field::Search),
+            What::Search => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             _ => None,
         }
@@ -749,11 +728,11 @@ impl App {
             return;
         }
         let menu = self.shown.menu.is_some();
-        let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
+        let searching = self.panel() == Some(&What::Search) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if !menu && matches!(self.panel(), Some(What::Player { fullscreen: true })) => return self.open(What::Player { fullscreen: false }, None, None),
             VK_ESCAPE if menu => return self.dismiss_menu(),
-            VK_ESCAPE if self.shown.panel.as_ref().is_some_and(|p| p.top && p.what == What::Start) => return self.close(true),
+            VK_ESCAPE if self.shown.panel.as_ref().is_some_and(|p| p.top && p.what == What::Search) => return self.close(true),
             VK_ESCAPE => {
                 match self.st.field {
                     Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
@@ -777,6 +756,7 @@ impl App {
                 let n = self.st.results.len();
                 if n > 0 {
                     self.st.selected = (self.st.selected + if k == VK_UP { n - 1 } else { 1 }) % n;
+                    self.reveal = true;
                     self.dirty |= topic::SEARCH;
                 }
                 return;
@@ -820,7 +800,7 @@ impl App {
     /// An action started from the keyboard happens on the open panel.
     pub fn keyboard(&self) -> At {
         let monitor = self.shown.panel.as_ref().map_or(self.st.monitor, |p| p.monitor);
-        let r = self.screens.iter().find(|s| s.m.id == monitor).and_then(|s| s.island(Island::Pill)).unwrap_or_default();
+        let r = self.shown.panel.as_ref().map(|p| p.from).or_else(|| self.screen(monitor)?.island(Island::Apps)).unwrap_or_default();
         At { monitor, slot: Slot::Pop, from: r, x: r.cx(), y: r.y }
     }
     /// The surface that has the keyboard.
@@ -985,15 +965,8 @@ impl App {
             }
         };
         match k {
-            Key::Win => {
-                if self.shown.panel.is_some() && !self.soft && self.panel() != Some(&What::Start) {
-                    self.close(true)
-                } else {
-                    toggle(self, What::Start)
-                }
-            }
             Key::Convert => toggle(self, What::Convert),
-            Key::Search => toggle(self, What::Start),
+            Key::Search => toggle(self, What::Search),
             Key::Clips => toggle(self, What::Clips),
             Key::Quick => toggle(self, What::Quick(Quick::Main)),
             Key::Tray => {
@@ -1004,7 +977,7 @@ impl App {
             Key::App(n, new) => {
                 // Counted along the bar of the main screen, whatever the others show.
                 let at = At { monitor: self.st.main, ..self.keyboard() };
-                if let Some(id) = self.st.tasks_on(at.monitor).get(n).map(|t| t.id.clone()) {
+                if let Some(id) = crate::views::bar::tasks(&self.st, at.monitor).get(n).map(|t| t.id.clone()) {
                     self.act(if new { Act::NewWindow(id) } else { Act::App(id) }, at);
                 }
             }
@@ -1149,11 +1122,15 @@ impl App {
             Some((x, y)) => {
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].point(x, y);
-                let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
-                if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
-                    (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
-                    if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
-                        self.open_soft(What::Home, m, r);
+                if self.shown.panel.is_none() && self.st.cfg.home.stash {
+                    let screen = &self.screens[n];
+                    if let Some((slot @ Slot::Bar(Island::Apps), Some(place))) = screen.hit(&self.st, x, y) {
+                        if let Some((spot, r)) = screen.spot(slot, place) {
+                            if matches!(spot.act, Act::Toggle(What::Home)) {
+                                (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
+                                self.open_soft(What::Home, screen.m.id, r);
+                            }
+                        }
                     }
                 }
                 self.cancel(Tick::Unhover);

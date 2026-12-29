@@ -392,6 +392,9 @@ pub struct General {
     pub name: String,
     pub size: Size,
     pub replace_taskbar: bool,
+    pub music_player: String,
+    pub desktop_enabled: bool,
+    pub desktop_key: String,
     pub win_key: bool,
     pub alt_tab: bool,
     pub media_keys: bool,
@@ -463,7 +466,8 @@ pub struct Bar {
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
-    pub start_pins: Option<Vec<String>>,
+    #[serde(alias = "start_pins")]
+    pub drawer_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
     /// User-manageable icon categories (edited in Settings -> 分类与图标, locked on bar to prevent mis-touches).
@@ -553,6 +557,9 @@ pub struct DesktopFenceZone {
     pub title: String,
     #[serde(default)]
     pub folder_path: Option<String>,
+    /// Project shortcuts, independent of the legacy single-directory drop target.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folder_paths: Vec<String>,
     #[serde(default)]
     pub placed: bool,
     #[serde(default)]
@@ -593,6 +600,7 @@ impl Default for DesktopFenceZone {
             id: String::new(),
             title: String::new(),
             folder_path: None,
+            folder_paths: vec![],
             placed: false,
             x: 0.0,
             y: 0.0,
@@ -616,6 +624,46 @@ pub struct FencesCfg {
     pub zones: Vec<DesktopFenceZone>,
     #[serde(default)]
     pub double_click_desktop_hide: bool,
+}
+
+impl DesktopFenceZone {
+    pub fn bind_folder(&mut self, path: String) -> bool {
+        if path.trim().is_empty() || self.folder_paths.iter().any(|p| p.eq_ignore_ascii_case(&path)) {
+            return false;
+        }
+        self.folder_paths.push(path);
+        true
+    }
+}
+
+impl FencesCfg {
+    /// Transfer the binding only. Validate both zones before changing either.
+    pub fn transfer_folder(&mut self, from: &str, to: &str, path: &str) -> bool {
+        if from == to || from.is_empty() || to.is_empty() {
+            return false;
+        }
+        let Some(src) = self.zones.iter().position(|z| z.id == from) else { return false };
+        let Some(dst) = self.zones.iter().position(|z| z.id == to) else { return false };
+        let Some(index) = self.zones[src].folder_paths.iter().position(|p| p.eq_ignore_ascii_case(path)) else { return false };
+        let path = self.zones[src].folder_paths[index].clone();
+        if !self.zones[dst].bind_folder(path) {
+            return false;
+        }
+        self.zones[src].folder_paths.remove(index);
+        true
+    }
+}
+
+#[test]
+fn transfer_is_atomic_and_keeps_legacy_directory() {
+    let mut f: FencesCfg = serde_json::from_str(r#"{"zones":[{"id":"a","folder_path":"legacy"},{"id":"b"}]}"#).unwrap();
+    assert!(f.zones[0].bind_folder("docs".into()));
+    assert!(f.zones[0].bind_folder("other".into()));
+    assert!(!f.transfer_folder("a", "missing", "docs"));
+    assert!(f.transfer_folder("a", "b", "DOCS"));
+    assert_eq!(f.zones[0].folder_path.as_deref(), Some("legacy"));
+    assert_eq!(f.zones[0].folder_paths, ["other"]);
+    assert_eq!(f.zones[1].folder_paths, ["docs"]);
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -664,7 +712,7 @@ pub struct SearchCfg {
     pub engine: Engine,
     pub files: bool,
     pub recent: bool,
-    /// Every app below the pins in Start; without it the search still finds them.
+    /// Every app below the pins in the drawer; without it the search still finds them.
     pub all_apps: bool,
     #[serde(default = "enabled")]
     pub double_ctrl_enabled: bool,
@@ -686,8 +734,6 @@ pub struct Alerts {
     pub codes: bool,
     pub seconds: u32,
     pub agents: Agents,
-    /// Screenshots wait in the pill for a moment, to be dragged somewhere.
-    pub shots: bool,
     pub muted: Vec<String>,
 }
 
@@ -729,6 +775,9 @@ impl Default for General {
             name: String::new(),
             size: Size::Normal,
             replace_taskbar: true,
+            music_player: String::new(),
+            desktop_enabled: true,
+            desktop_key: "Alt + `".into(),
             win_key: true,
             alt_tab: true,
             media_keys: true,
@@ -775,7 +824,7 @@ impl Default for Bar {
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
-            start_pins: None,
+            drawer_pins: None,
             tray_pins: vec![],
             categories: Bar::default_categories(),
         }
@@ -808,7 +857,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, muted: vec![] }
     }
 }
 impl Default for Games {
@@ -1023,6 +1072,15 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn removed_capture_setting_is_not_persisted_and_drawer_keeps_old_pins() {
+        let config = Config::parse(r#"{"alerts":{"shots":true},"bar":{"start_pins":["notes"]}}"#);
+        let data = serde_json::to_value(&config).unwrap();
+        assert!(data["alerts"].get("shots").is_none());
+        assert!(data["bar"].get("start_pins").is_none());
+        assert_eq!(data["bar"]["drawer_pins"][0], "notes");
+    }
+
     #[test]
     fn legacy_search_settings_keep_their_values_and_get_suite_defaults() {
         let legacy = r#"{"search":{"files":false,"recent":false,"all_apps":false},"tools":{"photo_viewer_default":false}}"#;

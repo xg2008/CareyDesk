@@ -98,10 +98,8 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.push(bad(g::STOP, "完全退出", Act::EndTask(id.clone())));
             v
         }
-        Menu::Clash => vec![
-            bad(g::STOP, "完全退出", Act::EndTask(crate::careydesk::ICON_CLASH.into())),
-        ],
-        Menu::StartApp(id) => {
+        Menu::Clash => vec![bad(g::STOP, "完全退出", Act::EndTask(crate::careydesk::ICON_CLASH.into()))],
+        Menu::DrawerApp(id) => {
             let [run, pins, gone] = search::with_app(st, id);
             let mut v = vec![i(g::WINDOW, tr("Open"), Act::Launch(id.clone()))];
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
@@ -122,38 +120,20 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
         }
-        Menu::Bar => {
-            let mut v = vec![];
-            if st.update.newer().is_some() {
-                v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
-            }
-            let search = if st.cfg.search.double_ctrl_enabled { "全局搜索    双击 Ctrl" } else { "全局搜索" };
-            v.extend([
-                i(g::SEARCH, search, Act::Open(What::Start)),
-                i(g::HEADPHONES, "黑胶歌词播放器", Act::Open(What::Player { fullscreen: false })),
-                None,
-                i(QUESTION, "实用工具箱", Act::None),
-                i(g::FOLDER, "文件管理器", Act::Files),
-            ]);
-            for (glyph, name, act) in super::home::shortcuts(st) {
-                let label = match act {
-                    Act::Set(_) => if st.cfg.fences.enabled { "关闭桌面分区" } else { "开启桌面分区" },
-                    Act::Open(What::Settings(_)) => {
-                        v.push(None);
-                        name
-                    }
-                    _ => name,
-                };
-                v.push(i(glyph, label, act));
-            }
-            v.extend([
-                i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
-                i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
-                i(g::CLOSE, tr("Quit"), Act::Quit),
-                None,
-                bad(g::DELETE, "一键卸载并还原", Act::Open(What::ConfirmUninstall)),
-            ]);
-            v
+        Menu::Music | Menu::Bar => vec![
+            i(g::HEADPHONES, "选择默认音乐播放器", Act::Browse(crate::pick::Purpose::Music)),
+            i(g::SETTINGS, "CareyDesk 设置", Act::Open(What::Settings(Page::General))),
+            i(g::WINDOW, "System 设置", Act::Url("ms-settings:".into())),
+            None,
+            i(g::RESTART, "重启 CareyDesk", Act::RestartDesk),
+            bad(g::DELETE, "一键卸载并还原", Act::Open(What::ConfirmUninstall)),
+            bad(g::POWER, "完全退出", Act::Quit),
+        ],
+        Menu::Files => {
+            vec![i(g::WINDOW, "用系统资源管理器打开", Act::Url("explorer.exe".into())), i(g::DISK, "磁盘分析（CareyDisk）", Act::DiskAnalyzer), i(g::BRUSH, "磁盘维护（CareyClean）", Act::DiskCleaner)]
+        }
+        Menu::Bin => {
+            vec![i(g::FOLDER, "打开回收站", Act::Url("shell:RecycleBinFolder".into())), bad(g::DELETE, "清空回收站…", Act::EmptyBin), i(g::BRUSH, "打开磁盘维护（CareyClean）", Act::DiskCleaner)]
         }
         Menu::Power => vec![
             i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
@@ -163,26 +143,6 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             i(g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
             i(g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
         ],
-        Menu::ExplorerRecent => {
-            let mut v = vec![
-                i(g::FOLDER, tr("Open CareyFiles"), Act::Files),
-                i(g::WINDOW, "用系统资源管理器打开", Act::Url("explorer.exe".into())),
-                bad(g::STOP, "完全退出", Act::EndTask(smooth_core::tasks::EXPLORER.into())),
-                None,
-                i(QUESTION, tr("Recent folders"), Act::None),
-            ];
-            let recent = crate::careydesk::recent_folders();
-            for (name, path) in recent {
-                v.push(i(g::FOLDER, &name, Act::Url(path)));
-            }
-            if !st.ai_folders.is_empty() {
-                v.push(None);
-                for f in st.ai_folders.iter().take(4) {
-                    v.push(i(g::FOLDER, &format!("[{}] {}", f.drive, f.name), Act::Url(f.path.clone())));
-                }
-            }
-            v
-        }
         Menu::Tray(pid, key) => {
             let (glyph, label) = if st.cfg.bar.tray_pins.contains(key) { (g::UNPIN, tr("Unpin from the bar")) } else { (g::PIN, tr("Pin to the bar")) };
             let mut rows = vec![i(glyph, label, super::quick::toggle_pin(key.clone()))];

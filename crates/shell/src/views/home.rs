@@ -1,16 +1,16 @@
-//! The pill's main panel: music, timer, things kept, the day.
-use super::bar::{greeting, music_color};
+//! Clock panel with tools, clipboard history, to-dos, notifications and calendar.
+use super::bar::music_color;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
 use smooth_core::date::{clock, countdown, minutes};
-use smooth_core::i18n::{capital, long_date, month, tr, weekday_short};
+use smooth_core::i18n::{long_date, month, tr, weekday_short};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 
-const W: f32 = 456.0;
+const W: f32 = 488.0;
 const PAD: f32 = 18.0;
-const LIST: f32 = 186.0;
+const TOOLS: f32 = 24.0 + 58.0 * 2.0 + 8.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
@@ -34,7 +34,7 @@ fn agenda_height(st: &State) -> f32 {
     if n == 0 {
         40.0
     } else {
-        n.min(4) as f32 * 40.0
+        n as f32 * 40.0
     }
 }
 
@@ -43,144 +43,78 @@ fn calendar_height(st: &State) -> f32 {
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
-    // The calendar uses its own scrollable tab, including in six-week months.
-    let mut y = PAD * 2.0 + 62.0;
-    if !st.cfg.top_bar.enabled {
-        y += 50.0 + 94.0;
-    }
-    if st.cfg.show_home_media() {
-        y += 72.0;
-    }
-    if st.cfg.home.timer {
-        y += 62.0;
+    let mut y = 2.0 * PAD + 42.0 + TOOLS + 14.0;
+    if st.timer_view.is_some() {
+        y += 60.0;
     }
     if let Some(t) = tab(st) {
-        y += 46.0 + if t == Tab::Calendar { calendar_height(st) } else { LIST };
+        let n = rows(st, t);
+        y += 46.0
+            + match t {
+                Tab::Calendar => calendar_height(st),
+                Tab::Todo => (n as f32 * row_height(t)).max(110.0) + 42.0,
+                _ if n == 0 => 156.0,
+                _ => n as f32 * row_height(t) + 34.0,
+            };
     }
-    let panel = crate::layout::popover(st, ctx, Rect::default(), (W, y));
-    (panel.w, panel.h)
+    (W.min(ctx.w - 16.0), y)
 }
 
-pub(super) fn shortcuts(st: &State) -> Vec<(char, &'static str, Act)> {
-    let mut tools = Vec::new();
-    if st.cfg.tools.enable_task_manager {
-        tools.push((g::SPEED, "任务管理", Act::TaskManager));
-    }
-    if st.cfg.tools.enable_disk_tools {
-        tools.push((g::DISK, "磁盘分析", Act::DiskAnalyzer));
-        tools.push((g::BRUSH, "磁盘维护", Act::DiskCleaner));
-    }
-    if st.cfg.converter.ring_enabled {
-        tools.push((g::PICTURE, "格式转换", Act::Open(What::Convert)));
-    }
-    tools.push((g::APPS, "桌面分区", Act::Set(std::rc::Rc::new(crate::fences::toggle))));
-    tools.push((g::SETTINGS, "设置", Act::Open(What::Settings(Page::General))));
-    tools
+fn shortcuts() -> [(char, &'static str, Act); 8] {
+    use crate::dock::Console;
+    [
+        (g::SPEED, "任务管理", Act::TaskManager),
+        (g::CLOCK, "计时", Act::TimerView(false)),
+        (g::TIMER, "倒计时", Act::TimerView(true)),
+        (g::CALC, "计算器", Act::Url("calc.exe".into())),
+        (g::CODE, "PowerShell", Act::Console(Console::PowerShell)),
+        (g::WINDOW, "终端", Act::Console(Console::Terminal)),
+        (g::SCREEN, "System 设置", Act::Url("ms-settings:".into())),
+        (g::SETTINGS, "CareyDesk 设置", Act::Open(What::Settings(Page::General))),
+    ]
 }
 
 fn toolbox(ui: &mut Ui, mut r: Rect) {
     let c = ui.c;
     ui.text("实用工具箱", r.cut_top(24.0).inset(3.0, 0.0), 12.5, 600, c.dim);
-    let items = shortcuts(ui.st);
-    for ((glyph, name, act), cell) in items.iter().zip(r.columns(items.len(), 6.0)) {
-        let fences = *glyph == g::APPS;
-        let on = fences && ui.st.cfg.fences.enabled;
-        ui.p.fill_gradient(cell, 12.0, &[(0.0, if on { c.accent.alpha(0.26) } else { c.track }), (1.0, c.card)], true);
-        ui.p.stroke(cell, 12.0, 0.8, if on { c.accent } else { c.line });
-        ui.p.icon(*glyph, rect(cell.x, cell.y + 6.0, cell.w, 24.0), 17.0, c.accent);
-        ui.center(name, rect(cell.x, cell.y + 32.0, cell.w, 21.0), 12.0, 500, c.text);
-        let s = ui.spot(cell, name, 12.0, act.clone());
-        if fences {
-            s.role = Role::Toggle(on);
-            s.alt = Act::Open(What::Settings(Page::Widgets));
-            s.tip = Some("点击开关桌面分区，右键管理".into());
+    let mut tools = shortcuts().into_iter();
+    for _ in 0..2 {
+        for cell in r.cut_top(58.0).columns(4, 8.0) {
+            let (glyph, name, act) = tools.next().unwrap();
+            let on = matches!(act, Act::TimerView(v) if ui.st.timer_view == Some(v));
+            ui.p.fill_gradient(cell, 12.0, &[(0.0, if on { c.accent.alpha(0.26) } else { c.track }), (1.0, c.card)], true);
+            ui.p.icon(glyph, rect(cell.x, cell.y + 6.0, cell.w, 24.0), 18.0, c.accent);
+            let size = 12.0 * (cell.w / (ui.p.measure(name, 12.0, 500) + 6.0)).min(1.0);
+            ui.center(name, rect(cell.x, cell.y + 31.0, cell.w, 21.0), size, 500, c.text);
+            ui.spot(cell, name, 12.0, act);
         }
+        r.cut_top(8.0);
     }
-}
-
-fn mini_player(ui: &mut Ui, r: Rect) {
-    let (st, c) = (ui.st, ui.c);
-    let tint = music_color(st);
-    ui.p.fill_gradient(r, 14.0, &[(0.0, tint.alpha(0.24)), (1.0, c.card)], true);
-    let mut a = r.inset(10.0, 9.0);
-    if let Some(t) = &st.track {
-        let keys = a.cut_right(132.0);
-        use smooth_platform::media::Cmd;
-        transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
-    } else {
-        ui.p.icon(g::RIGHT, a.cut_right(26.0), 13.0, c.dim);
-    }
-    let hit = if st.track.is_some() { rect(r.x, r.y, a.right() - r.x, r.h) } else { r };
-    ui.spot(hit, "黑胶歌词播放器", 12.0, Act::Open(What::Player { fullscreen: false }));
-    let cover = a.cut_left(44.0);
-    if let Some((_, image, _)) = &st.cover {
-        ui.p.image(image, cover, 22.0, 1.0);
-    } else {
-        ui.p.fill(cover, 22.0, c.track);
-        ui.p.icon(g::HEADPHONES, cover, 19.0, c.text);
-    }
-    a.cut_left(12.0);
-    a.cut_right(6.0);
-    let title = st.track.as_ref().map_or("黑胶歌词播放器", |t| t.title.as_str());
-    let detail = st.track.as_ref().map_or_else(|| "暂未播放".to_owned(), |t| if t.artist.is_empty() { "黑胶歌词  ›".into() } else { format!("{}  ·  黑胶歌词  ›", t.artist) });
-    ui.text(title, a.cut_top(23.0), 14.0, 600, c.text);
-    ui.text(&detail, a, 12.0, 400, c.dim);
 }
 
 pub fn draw(ui: &mut Ui) {
-    let (st, c) = (ui.st, ui.c);
-    let h = &st.cfg.home;
+    let st = ui.st;
     let mut a = ui.p.area().inset(PAD, PAD);
-    let mut head = a.cut_top(50.0);
-    a.cut_top(12.0);
-    let work = head.cut_right(88.0).center(80.0, 32.0);
-    ui.button(work, Some(g::CODE), "工作台", Kind::Normal, Act::Toggle(What::Widget(smooth_core::config::Island::DeskWork)));
-    if st.cfg.top_bar.enabled {
-        ui.icon_button(head.cut_right(36.0).center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
-    }
-    if let Some(r) = st.update.newer() {
-        let b = head.cut_right(36.0).center(30.0, 30.0);
-        ui.p.fill(b, 15.0, c.accent.alpha(0.18));
-        ui.p.icon(g::DOWNLOAD, b, 14.0, c.accent);
-        ui.spot(b, &tr("Update to {}").replace("{}", &r.version.to_string()), 15.0, Act::Open(What::Update));
-        head.cut_right(8.0);
-    }
-    let time = st.clock(minutes(st.now));
-    let w = ui.p.measure(&time, 30.0, 600) + 6.0;
-    ui.right(&time, head.cut_right(w), 30.0, 600, c.text);
-    head.cut_right(10.0);
-    ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
-    ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
-
-    if !st.cfg.top_bar.enabled {
-        let search = a.cut_top(40.0);
-        ui.p.fill(search, 12.0, c.track);
-        let mut line = search.inset(12.0, 0.0);
-        ui.p.icon(g::SEARCH, line.cut_left(22.0), 15.0, c.accent);
-        line.cut_left(8.0);
-        let hint = if st.cfg.search.double_ctrl_enabled { "双击 Ctrl 秒搜文件、拼音与文档" } else { "搜索文件、拼音与文档" };
-        ui.text(hint, line, 13.0, 400, c.dim);
-        ui.spot(search, hint, 12.0, Act::Open(What::Start));
-        a.cut_top(10.0);
-    }
-    if st.cfg.show_home_media() {
-        mini_player(ui, a.cut_top(62.0));
-        a.cut_top(10.0);
-    }
-    if !st.cfg.top_bar.enabled {
-        toolbox(ui, a.cut_top(84.0));
-        a.cut_top(10.0);
-    }
-    if h.timer {
+    let mut head = a.cut_top(34.0);
+    let title = super::bar::greeting(st);
+    let s = ui.spot(head, &title, 9.0, Act::Url("ms-settings:signinoptions".into()));
+    s.tip = Some("打开账户登录选项".into());
+    let date = format!("{}  {}", long_date(st.today()), st.clock(minutes(st.now)));
+    ui.right(&date, head.cut_right(head.w * 0.54).inset(5.0, 0.0), 12.0, 500, ui.c.dim);
+    ui.text(&title, head.inset(4.0, 0.0), 16.0, 600, ui.c.text);
+    a.cut_top(8.0);
+    toolbox(ui, a.cut_top(TOOLS));
+    a.cut_top(14.0);
+    if st.timer_view.is_some() {
         timer(ui, a.cut_top(52.0));
-        a.cut_top(10.0);
+        a.cut_top(8.0);
     }
     if let Some(on) = tab(st) {
         let items: Vec<_> = tabs(st)
             .into_iter()
             .map(|t| {
                 let (name, n) = match t {
-                    Tab::Stash => (tr("Stash"), 0),
+                    Tab::Stash => ("剪贴板", 0),
                     Tab::Todo => (tr("To do"), st.todos.iter().filter(|t| !t.done).count()),
                     Tab::Notes => (tr("Notifications"), st.unread()),
                     Tab::Calendar => ("日历", 0),
@@ -191,7 +125,7 @@ pub fn draw(ui: &mut Ui) {
         ui.segments(a.cut_top(36.0), &items);
         a.cut_top(10.0);
         if on == Tab::Calendar {
-            ui.out.body = Some((a, calendar_height(st)));
+            calendar(ui, a);
             return;
         }
         let mut list = a;
@@ -213,8 +147,7 @@ pub fn draw(ui: &mut Ui) {
                 Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
             }
         } else {
-            let extra = if on == Tab::Todo { 0.0 } else { 34.0 };
-            ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
+            draw_list(ui, on, list);
         }
     }
 }
@@ -306,19 +239,18 @@ fn timer(ui: &mut Ui, r: Rect) {
         ui.text(if t.focus { tr("Focus: alerts are quiet") } else { tr("Timer") }, a, 12.5, 400, c.dim);
         return;
     }
-    let focus = a.cut_right(118.0);
-    let m = st.cfg.home.focus_minutes;
-    ui.button(focus, Some(g::FOCUS), &format!("{} {m}", tr("Focus")), Kind::Primary, Act::Focus);
-    a.cut_right(8.0);
-    for n in [15, 5] {
-        let lbl = if smooth_core::i18n::chinese() { format!("{n} 分钟") } else { format!("{n} min") };
-        ui.button(a.cut_right(if n > 9 { 64.0 } else { 58.0 }), None, &lbl, Kind::Normal, Act::Timer(n * 60)).label = format!("{} {lbl}", tr("Timer"));
-        a.cut_right(6.0);
+    if st.timer_view == Some(true) {
+        ui.button(a.cut_right(84.0), None, "开始", Kind::Primary, Act::StartCountdown);
+        a.cut_right(8.0);
+        ui.field(a, Field::Timer, "输入分钟数（1 至 1440）", Some(g::TIMER), 13.0);
+    } else {
+        let secs = st.elapsed + st.stopwatch.map(|t| t.elapsed()).unwrap_or_default();
+        ui.text(&countdown(secs.as_secs() as i64), a.cut_left(112.0), 18.0, 600, c.text);
+        ui.button(a.cut_right(100.0), Some(g::FOCUS), &format!("专注 {}", st.cfg.home.focus_minutes), Kind::Normal, Act::Focus);
+        a.cut_right(8.0);
+        ui.button(a.cut_right(66.0), None, "重置", Kind::Quiet, Act::ResetWatch);
+        ui.button(a.cut_right(70.0), None, if st.stopwatch.is_some() { "暂停" } else { "开始" }, Kind::Primary, Act::Stopwatch);
     }
-    ui.spot(a, tr("Set a timer"), 10.0, Act::Field(Field::Timer)).role = Role::Field;
-    ui.p.icon(g::TIMER, a.cut_left(20.0), 15.0, c.dim);
-    a.cut_left(6.0);
-    ui.edit(a, Field::Timer, tr("Timer: 1h 30…"), 13.0);
 }
 
 fn rows(st: &State, t: Tab) -> usize {
@@ -331,7 +263,7 @@ fn rows(st: &State, t: Tab) -> usize {
 }
 fn row_height(t: Tab) -> f32 {
     match t {
-        Tab::Stash => 46.0,
+        Tab::Stash => 54.0,
         Tab::Todo => 36.0,
         Tab::Notes => 62.0,
         Tab::Calendar => 0.0,
@@ -347,10 +279,8 @@ pub fn ago(st: &State, utc: i64) -> String {
     }
 }
 
-pub fn body(ui: &mut Ui) {
+fn draw_list(ui: &mut Ui, t: Tab, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
-    let Some(t) = tab(st) else { return };
-    let mut a = ui.p.area();
     let h = row_height(t);
     match t {
         Tab::Calendar => calendar(ui, a),
@@ -359,12 +289,17 @@ pub fn body(ui: &mut Ui) {
                 let mut r = a.cut_top(h);
                 let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
                 let title = super::clips::title(i);
-                let sub = if matches!(i.kind, StashKind::Code { .. }) { super::clips::about(i) } else { String::new() };
+                let sub = if matches!(i.kind, StashKind::Code { .. } | StashKind::Image(_)) { super::clips::about(i) } else { String::new() };
                 let s = ui.spot(hit, &format!("{}: {title}", tr("Copy")), 12.0, Act::StashCopy(i.id));
                 s.alt = Act::Open(What::Menu(Menu::Stash(i.id)));
                 s.take = Some(i.id);
                 r.cut_left(6.0);
-                super::clips::tile(ui, i, r.cut_left(34.0).center(34.0, 34.0), 9.0);
+                let tile = r.cut_left(62.0).center(62.0, 44.0);
+                if let Some(b) = i.face().and_then(|p| st.icon(&format!("preview:{p}"))) {
+                    ui.p.image_fit(&b, tile, 1.0);
+                } else {
+                    super::clips::tile(ui, i, tile.center(34.0, 34.0), 8.0);
+                }
                 r.cut_left(10.0);
                 ui.icon_button(r.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Delete"), Act::StashDelete(i.id));
                 if i.pinned {
@@ -379,8 +314,7 @@ pub fn body(ui: &mut Ui) {
                     ui.text(&sub, rect(r.x, r.y + 24.0, r.w, 16.0), 11.5, 400, c.dim);
                 }
             }
-            let [more, clear] = a.center(a.w.min(340.0), 28.0).columns(2, 8.0)[..] else { return };
-            ui.button(more, None, tr("Show everything"), Kind::Quiet, Act::Open(What::Clips));
+            let clear = a.center(174.0, 28.0);
             ui.button(clear, None, tr("Clear everything"), Kind::Quiet, Act::StashClear);
         }
         Tab::Todo => {
@@ -478,7 +412,7 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     if list.is_empty() {
         ui.text(tr("Nothing planned"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.dim);
     }
-    for (i, (start, end, title, place, own)) in list.iter().take(4).enumerate() {
+    for (start, end, title, place, own) in &list {
         let mut r = a.cut_top(40.0).inset(0.0, 2.0);
         ui.p.fill(r, 11.0, c.card);
         let all_day = end - start >= 86400 || minutes(*start) == 0 && (own.is_some() || end > start && minutes(*end) == 0);
@@ -489,9 +423,6 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
         ui.text(&when, r.cut_left(62.0), 12.5, 600, c.dim);
         if let Some(k) = own {
             ui.icon_button(r.cut_right(32.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::EventDelete(*k));
-        }
-        if i == 3 && list.len() > 4 {
-            ui.right(&format!("+{}", list.len() - 4), r.cut_right(34.0).inset(6.0, 0.0), 12.0, 600, c.dim);
         }
         let w = ui.p.measure(title, 13.0, 400).min(r.w);
         ui.text(title, r, 13.0, 400, if past { c.dim } else { c.text });

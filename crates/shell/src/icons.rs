@@ -18,6 +18,17 @@ pub fn load(key: &str) -> Option<Pixels> {
         return Some(px);
     }
     if let Some(p) = key.strip_prefix("preview:") {
+        let path = std::path::Path::new(p);
+        if path.starts_with(crate::app::file("stash")) {
+            if let Ok(b) = image::load(&path.with_extension("thumb").to_string_lossy(), 192) {
+                return Some(b);
+            }
+        }
+        if smooth_core::stash::is_picture(p) {
+            if let Ok(image) = image::load(p, 192) {
+                return Some(image);
+            }
+        }
         return apps::preview(p, 256);
     }
     if let Some(p) = key.strip_prefix(BIG) {

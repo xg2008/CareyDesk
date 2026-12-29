@@ -71,6 +71,7 @@ pub enum Cmd {
     /// Title or cover changed.
     Song,
     Toggle,
+    Speed,
     Next,
     Prev,
     Seek(f64),
@@ -342,6 +343,19 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 let s = &w.session;
                 let _ = match cmd {
                     Cmd::Toggle => s.TryTogglePlayPauseAsync().map(|_| ()),
+                    Cmd::Speed => {
+                        let rate = s.GetPlaybackInfo().and_then(|p| p.PlaybackRate()).and_then(|r| r.Value()).unwrap_or(1.0);
+                        s.TryChangePlaybackRateAsync(if rate < 1.25 {
+                            1.25
+                        } else if rate < 1.5 {
+                            1.5
+                        } else if rate < 2.0 {
+                            2.0
+                        } else {
+                            1.0
+                        })
+                        .map(|_| ())
+                    }
                     Cmd::Next => s.TrySkipNextAsync().map(|_| ()),
                     Cmd::Prev => s.TrySkipPreviousAsync().map(|_| ()),
                     Cmd::Seek(t) => s.TryChangePlaybackPositionAsync((t * TICKS) as i64).map(|_| ()),

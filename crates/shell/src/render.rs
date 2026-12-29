@@ -111,8 +111,41 @@ pub fn run(args: &[String]) -> Result<()> {
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
-    if matches!(name, "home" | "bar" | "home-bar") {
+    if matches!(name, "home" | "bar" | "bar-playing" | "home-bar") {
         st.cfg.general.name = "方舟".into();
+        st.now = st.day.at(20 * 60 + 29);
+        if let Some(track) = &mut st.track {
+            track.playing = name == "bar-playing";
+            track.title = "风吹过窗前，晚霞映在归途的河面上".into();
+        }
+        if matches!(name, "home" | "home-bar") {
+            let utc = os::util::now();
+            st.stash = Default::default();
+            let root = std::env::var_os("SystemRoot").map(std::path::PathBuf::from).unwrap_or_default();
+            for (i, line) in [
+                "会议纪要与下周安排",
+                "调整相册封面",
+                "https://www.rust-lang.org",
+                "确认会议室预订",
+                "分享演示稿",
+                "周五下午三点见",
+                "https://learn.microsoft.com",
+                "活动照片",
+                "记得带上两个转接头",
+                "新项目资料已整理好",
+            ]
+            .iter()
+            .enumerate()
+            {
+                let path = root.join("Web/Screen").join(format!("img10{}.jpg", i % 5)).to_string_lossy().into_owned();
+                let image = (i % 3 == 1).then(|| os::image::load(&path, 4096).ok()).flatten();
+                let (kind, info) = match image {
+                    Some(p) => (StashKind::Image(path), Some(Picture { w: p.w, h: p.h, bytes: p.bgra.len() as u64 })),
+                    None => (StashKind::Text(line.to_string()), None),
+                };
+                st.stash.push(kind, utc - (9 - i as i64) * 90, info);
+            }
+        }
         st.cfg.bar.order = Config::default().bar.order;
         st.cfg.top_bar.enabled = false;
         st.code = None;
@@ -126,7 +159,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.ring.files = vec!["通知.docx".into()];
             What::Convert
         }
-        "bar" => {
+        "files-menu" => What::Menu(Menu::Files),
+        "bin-menu" => What::Menu(Menu::Bin),
+        "bar" | "bar-playing" => {
             if st.wallpaper.is_none() {
                 st.cfg.bar.order.retain(|i| *i != Island::Wallpaper);
             }
@@ -201,14 +236,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 .map(|(name, snippet)| smooth_core::doc_search::DocumentHit { path: std::path::Path::new("文档").join("工作资料").join(name), snippet: snippet.into() });
             crate::search::merge_files(st, "wx", vec![], docs.to_vec());
             st.selected = st.results.iter().position(|h| h.kind == crate::search::DOCUMENT).unwrap_or(0);
-            What::Start
+            What::Search
         }
-        "start" => What::Start,
+        "drawer" => What::Drawer,
+        "search-empty" => What::Search,
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
             st.results = crate::search::results(st, "no");
-            What::Start
+            What::Search
         }
         "code" => What::Code,
         "update" | "updating" | "updated" | "stuck" => {
@@ -220,7 +256,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Update
         }
-        "clips" | "clips-pictures" | "clips-search" | "clips-empty" | "shot" | "pill-shot" => {
+        "clips" | "clips-pictures" | "clips-search" | "clips-empty" => {
             copy(st);
             if name.ends_with("pictures") {
                 st.sort = Sort::Pictures;
@@ -235,11 +271,6 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.clips = st.stash.find(st.draft(Field::Clips), st.sort);
             st.selected = st.newest();
             match name {
-                "shot" => What::Shot,
-                "pill-shot" => {
-                    (st.track, st.code) = (None, None);
-                    What::Island(Island::Pill)
-                }
                 _ => What::Clips,
             }
         }
@@ -279,7 +310,6 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 (r"C:\Windows\System32\notepad.exe", "Notepad"),
                 (r"C:\Windows\System32\Taskmgr.exe", "Task Manager"),
                 ("MSEdge", "Microsoft Edge"),
-                (r"C:\Windows\System32\SnippingTool.exe", "Snipping Tool"),
                 (r"C:\Windows\System32\mstsc.exe", "Remote Desktop"),
             ] {
                 let Some(p) = crate::icons::load(id) else { continue };
@@ -318,7 +348,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
-        "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
+        "menu-drawer" => What::Menu(Menu::DrawerApp("Notes".into())),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
         "welcome0" => What::Welcome(0),
@@ -329,7 +359,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("pill", mode)) => {
                 st.cfg.top_bar.enabled = false;
-                // Keep the demo's upcoming meeting out of the Start and playback previews.
+                // Keep the demo's upcoming meeting out of the search and playback previews.
                 if matches!(mode, "idle" | "music" | "paused" | "agent" | "agents") {
                     st.events.clear();
                 }
@@ -369,7 +399,7 @@ fn copy(st: &mut State) {
         st.stash.push(k, utc - ago, p);
     };
     let mut at = 86400 * 3;
-    for (i, name) in [
+    for name in [
         "Screen\\img105",
         "Wallpaper\\ThemeB\\img25",
         "Wallpaper\\ThemeC\\img30",
@@ -378,14 +408,11 @@ fn copy(st: &mut State) {
         "Wallpaper\\ThemeA\\img21",
         "Wallpaper\\Windows\\img19",
         "Screen\\img101",
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    ] {
         let path = format!("C:\\Windows\\Web\\{name}.jpg");
         if let Ok(Pixels { w, h, .. }) = os::image::load(&path, 4096) {
             let bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
-            put(StashKind::Image(path), at, Some(Picture { w, h, bytes, shot: i % 2 == 1 }));
+            put(StashKind::Image(path), at, Some(Picture { w, h, bytes }));
             at /= 3;
         }
     }
@@ -397,9 +424,6 @@ fn copy(st: &mut State) {
     );
     put(StashKind::Files(vec![r"C:\Windows\notepad.exe".into(), r"C:\Windows\win.ini".into()]), 120, None);
     put(StashKind::Text("https://www.rust-lang.org/learn".into()), 50, None);
-    if let Some(i) = st.stash.items.iter().find(|i| i.shot()) {
-        st.shot = Some(Shot { id: i.id, until: Instant::now() + Duration::from_secs(60), away: false });
-    }
 }
 
 /// The parts of views, each in a file of its own and without the glass, for putting them together elsewhere.
@@ -435,7 +459,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
         let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         let whole = list.is_empty();
         let parts: Vec<(What, Rect)> = if whole {
-            layout::islands(&st, sh, &mut ctx, None).into_iter().map(|(i, r)| (What::Island(i), r)).collect()
+            layout::islands(&st, sh, &mut ctx).into_iter().map(|(i, r)| (What::Island(i), r)).collect()
         } else {
             let s = views::size(&st, sh, ctx, &list[0]);
             vec![(list[0].clone(), rect(0.0, 0.0, s.0, s.1))]
@@ -621,7 +645,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
     let (w, h) = match list.first() {
         _ if combined => {
             ctx.w = 1140.0;
-            ctx.h = 726.0;
+            ctx.h = 1000.0;
             (ctx.w, ctx.h)
         }
         None => (1920.0, 130.0),
@@ -651,20 +675,20 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
         }
         match if combined { None } else { list.first() } {
             None => {
-                let all = layout::islands(st, sh, &mut ctx, None);
-                if combined {
-                    if let Some((_, pill)) = all.iter().find(|(i, _)| *i == Island::Pill) {
-                        let size = views::size(st, sh, ctx, &What::Home);
-                        let r = layout::popover(st, ctx, *pill, size);
-                        glass(p, st, r, views::radius(&What::Home, r.h));
-                        view(p, st, ctx, &What::Home, r);
-                    }
-                }
+                let all = layout::islands(st, sh, &mut ctx);
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
                     let what = What::Island(i);
                     glass(p, st, r, views::radius(&what, r.h));
-                    view(p, st, ctx, &what, r);
+                    let out = view(p, st, ctx, &what, r);
+                    if combined {
+                        let clock = out.spots.iter().find(|s| matches!(s.act, Act::Toggle(What::Home))).unwrap();
+                        let anchor = clock.r.offset(r.x, r.y);
+                        let size = views::size(st, sh, ctx, &What::Home);
+                        let panel = layout::popover(st, ctx, anchor, size);
+                        glass(p, st, panel, views::radius(&What::Home, panel.h));
+                        view(p, st, ctx, &What::Home, panel);
+                    }
                 }
             }
             Some(x @ What::Player { fullscreen: true }) => {
@@ -906,33 +930,104 @@ mod tests {
         let mut st = demo(true, None, None);
         pick(&mut st, "home").unwrap();
         st.files_available = true;
-        for height in [600.0, 720.0, 1080.0] {
-            let ctx = Ctx { apps: 0, monitor: 1, w: 1280.0, h: height };
-            for page in [What::Island(Island::Pill), What::Home, What::Menu(Menu::Bar)] {
-                let (w, h) = views::size(&st, &gfx.shared, ctx, &page);
-                assert!(h < height - 50.0);
-                gfx.offscreen(w as u32, h as u32, 1.0, |p| {
-                    let out = view(p, &st, ctx, &page, p.area());
-                    assert!(out.spots.iter().all(|s| s.r.x >= 0.0 && s.r.y >= 0.0 && s.r.right() <= w + 0.01 && s.r.bottom() <= h + 0.01), "{page:?}");
-                    if matches!(page, What::Island(_)) {
-                        assert!(out.spots.iter().any(|s| matches!(s.act, Act::Toggle(What::Home)) && matches!(s.alt, Act::Open(What::Menu(Menu::Bar)))));
-                        assert!(out.spots.iter().any(|s| matches!(s.act, Act::Files) && matches!(s.alt, Act::Open(What::Menu(Menu::ExplorerRecent)))));
+        for scale in [1.0f32, 1.25, 1.5, 2.0, 2.5, 3.0] {
+            let mut ctx = Ctx { apps: 0, monitor: 1, w: 1920.0 / scale, h: 1080.0 / scale };
+            let mut idle = vec![];
+            for playing in [false, true] {
+                st.track.as_mut().unwrap().playing = playing;
+                let row = layout::islands(&st, &gfx.shared, &mut ctx);
+                assert_eq!(row.len(), 1);
+                let (w, h) = (row[0].1.w, row[0].1.h);
+                gfx.offscreen((w * scale).ceil() as u32, (h * scale).ceil() as u32, scale, |p| {
+                    let out = view(p, &st, ctx, &What::Island(Island::Apps), rect(0.0, 0.0, w, h));
+                    let slots: Vec<_> = out.spots.iter().filter(|s| !matches!(s.act, Act::Media(_))).collect();
+                    let coords: Vec<_> = slots.iter().map(|s| s.r).collect();
+                    assert!(matches!(slots[0].act, Act::Music));
+                    assert!(matches!(slots[1].act, Act::Drawer));
+                    assert!(matches!(slots[2].act, Act::Toggle(What::Search)));
+                    assert!(matches!(slots[3].act, Act::Files) && matches!(slots[3].alt, Act::Open(What::Menu(Menu::Files))));
+                    assert!(matches!(slots[4].alt, Act::Open(What::Menu(Menu::Bin))));
+                    assert!(coords[..5].windows(2).all(|r| r[0].right() < r[1].x));
+                    assert!(matches!(slots.last().unwrap().act, Act::ReturnDesktop));
+                    assert_eq!(slots.last().unwrap().tip.as_deref(), Some("回桌面 (Alt + `)"));
+                    for trigger in &slots {
+                        if let Act::Toggle(page) = &trigger.act {
+                            let from = trigger.r.offset(row[0].1.x, row[0].1.y);
+                            let size = views::size(&st, &gfx.shared, ctx, page);
+                            let popup = layout::popover(&st, ctx, from, size);
+                            assert_eq!(popup.bottom(), row[0].1.y - 10.0);
+                            assert_eq!(popup.cx(), from.cx().clamp(8.0 + popup.w / 2.0, ctx.w - 8.0 - popup.w / 2.0));
+                        }
+                    }
+                    assert!(slots.iter().any(|s| matches!(s.act, Act::Toggle(What::Home))));
+                    assert!(coords.iter().all(|r| r.x >= 0.0 && r.right() <= w && r.y >= 0.0 && r.bottom() <= h), "{coords:?}, {w}");
+                    if !playing {
+                        idle = coords;
                         return;
                     }
-                    for act in [Act::TaskManager, Act::DiskAnalyzer, Act::DiskCleaner] {
-                        assert_eq!(out.spots.iter().filter(|s| std::mem::discriminant(&s.act) == std::mem::discriminant(&act)).count(), 1);
-                    }
-                    for what in [What::Start, What::Convert, What::Settings(Page::General), What::Player { fullscreen: false }] {
-                        assert_eq!(out.spots.iter().filter(|s| matches!(&s.act, Act::Open(w) if *w == what)).count(), 1, "{what:?}");
-                    }
-                    assert_eq!(out.spots.iter().filter(|s| matches!(s.act, Act::Set(_))).count(), 1);
-                    if matches!(page, What::Menu(_)) {
-                        assert!(out.spots.iter().any(|s| matches!(s.act, Act::Open(What::ConfirmUninstall))));
-                        assert!(!out.spots.iter().any(|s| matches!(s.act, Act::ConfirmRemoval)));
-                    } else {
-                        let (a, _) = out.body.unwrap();
-                        assert!(a.h > 0.0 && a.bottom() <= h);
-                        assert!(out.spots.iter().all(|s| s.r.bottom() <= a.y));
+                    assert_eq!((coords[0].w, coords[0].h), (idle[0].w, idle[0].h));
+                    assert_eq!(coords, idle);
+                    let controls: Vec<_> = out.spots.iter().filter(|s| matches!(s.act, Act::Media(_))).collect();
+                    assert_eq!(controls.len(), 4);
+                    assert!(controls.iter().all(|s| s.r.x >= coords[0].x && s.r.right() <= coords[0].right() && s.r.bottom() <= h));
+                })?;
+            }
+            // A short desktop still presents all six decisions on one vertical canvas.
+            let short = Ctx { h: 240.0, ..ctx };
+            let menu = What::Menu(Menu::Music);
+            let natural = views::size(&st, &gfx.shared, short, &menu);
+            let fitted = layout::popover(&st, short, rect(40.0, 0.0, 24.0, 24.0), natural);
+            gfx.offscreen(fitted.w as u32, fitted.h as u32, 1.0, |p| {
+                let out = view(p, &st, short, &menu, p.area());
+                assert_eq!(out.body, Some((p.area(), natural.1)));
+                p.inner(rect(0.0, 0.0, fitted.w, natural.1), |p| {
+                    let mut ui = Ui::new(p, &st, short);
+                    views::body(&mut ui, &menu);
+                    assert_eq!(ui.out.spots.len(), 6);
+                    assert!(ui.out.spots.last().unwrap().r.bottom() > fitted.h);
+                    assert!(ui.out.body.is_none());
+                });
+            })?;
+            for page in [What::Home, What::Menu(Menu::Music), What::Menu(Menu::Files), What::Menu(Menu::Bin)] {
+                let size = views::size(&st, &gfx.shared, ctx, &page);
+                let r = layout::popover(&st, ctx, rect(350.0, 0.0, 32.0, 32.0), size);
+                gfx.offscreen(r.w as u32, r.h as u32, 1.0, |p| {
+                    let out = view(p, &st, ctx, &page, p.area());
+                    assert!(out.spots.iter().all(|s| s.r.x >= 0.0 && s.r.y >= 0.0 && s.r.right() <= r.w + 0.01 && s.r.bottom() <= r.h + 0.01), "{page:?}");
+                    match page {
+                        What::Home => {
+                            assert_eq!(out.body.is_some(), size.1 > r.h);
+                            let mut out = out;
+                            if let Some((area, total)) = out.body {
+                                assert_eq!(area, p.area());
+                                assert_eq!(total, size.1);
+                                p.inner(rect(0.0, 0.0, area.w, total), |p| {
+                                    let mut ui = Ui::new(p, &st, ctx);
+                                    views::body(&mut ui, &page);
+                                    out = ui.out;
+                                });
+                            }
+                            assert!(out.body.is_none());
+                            assert!(matches!(&out.spots[0].act, Act::Url(u) if u=="ms-settings:signinoptions"));
+                            assert_eq!(out.spots[0].tip.as_deref(), Some("打开账户登录选项"));
+                            let tools = &out.spots[1..9];
+                            assert_eq!(tools.iter().map(|s| s.label.as_str()).collect::<Vec<_>>(), ["任务管理", "计时", "倒计时", "计算器", "PowerShell", "终端", "System 设置", "CareyDesk 设置"]);
+                            assert!(tools[..4].iter().zip(&tools[4..]).all(|(a, b)| a.r.x == b.r.x && a.r.w == b.r.w && a.r.bottom() < b.r.y));
+                            assert!(!out.spots.iter().any(|s| matches!(s.act, Act::DiskAnalyzer | Act::DiskCleaner | Act::Open(What::Convert | What::Search | What::Player { .. }))));
+                            let copies = out.spots.iter().filter(|s| matches!(s.act, Act::StashCopy(_))).count();
+                            assert_eq!(copies, 10);
+                            assert_eq!(out.spots.iter().filter(|s| matches!(s.act, Act::StashDelete(_))).count(), 10);
+                            assert!(matches!(out.spots.last().unwrap().act, Act::StashClear));
+                            assert!(out.spots.iter().all(|s| s.r.bottom() <= size.1));
+                        }
+                        What::Menu(Menu::Music) => {
+                            assert_eq!(out.spots.len(), 6);
+                            assert!(out.spots.iter().any(|s| matches!(s.act, Act::Open(What::ConfirmUninstall))));
+                            assert!(!out.spots.iter().any(|s| matches!(s.act, Act::ConfirmRemoval)));
+                        }
+                        What::Menu(Menu::Files) => assert!(matches!(out.spots[1].act, Act::DiskAnalyzer) && matches!(out.spots[2].act, Act::DiskCleaner)),
+                        What::Menu(Menu::Bin) => assert!(matches!(out.spots[1].act, Act::EmptyBin)),
+                        _ => unreachable!(),
                     }
                 })?;
             }

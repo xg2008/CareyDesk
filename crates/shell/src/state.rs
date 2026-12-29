@@ -35,12 +35,11 @@ pub enum What {
     },
     Island(Island),
     Home,
-    Start,
+    Drawer,
+    Search,
     Code,
     /// What was copied, to choose from.
     Clips,
-    /// The screenshot that was just taken.
-    Shot,
     /// A new version, and what is new in it.
     Update,
     Switcher,
@@ -69,16 +68,18 @@ pub enum Quick {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
+    Bin,
+    Music,
+    Files,
     Fence(usize),
     DesktopWidget(smooth_core::config::DesktopWidgetKind),
     App(String),
-    StartApp(String),
+    DrawerApp(String),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
     Bar,
     Power,
-    ExplorerRecent,
     Clash,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
@@ -136,6 +137,7 @@ pub enum Tab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
+    DesktopKey,
     FenceName,
     QishuiShare,
     CountdownTitle,
@@ -185,6 +187,15 @@ pub type Change = Rc<dyn Fn(&mut Config)>;
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
+    Music,
+    Drawer,
+    RestartDesk,
+    EmptyBin,
+    Console(crate::dock::Console),
+    TimerView(bool),
+    Stopwatch,
+    ResetWatch,
+    StartCountdown,
     Browse(crate::pick::Purpose),
     Convert(crate::convert::Target),
     AddFence,
@@ -200,7 +211,7 @@ pub enum Act {
     NewWindow(String),
     Pin(String),
     Unpin(String),
-    StartPin(String, bool),
+    DrawerPin(String, bool),
     Uninstall(String),
     ToggleUninstallData,
     ConfirmRemoval,
@@ -226,12 +237,12 @@ pub enum Act {
     /// Copy it and put it where the user was writing.
     Paste(u64),
     StashCopy(u64),
+    Edit(String),
     StashPin(u64),
     StashDelete(u64),
     StashClear,
     Sort(Sort),
     /// Draw on a picture.
-    Edit(String),
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
@@ -303,7 +314,6 @@ pub enum Act {
     Update,
     ColorPicker,
     Quit,
-    RestartExplorer,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -398,15 +408,6 @@ pub struct Code {
     pub until: Instant,
 }
 
-/// A screenshot the pill has on offer.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Shot {
-    pub id: u64,
-    pub until: Instant,
-    /// Its picture is still on the way there.
-    pub away: bool,
-}
-
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
@@ -414,7 +415,6 @@ pub enum Pill {
     Agents,
     Volume,
     Toast,
-    Shot,
     Code,
     Timer,
     Next(usize),
@@ -482,7 +482,6 @@ pub struct State {
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
-    pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
 
@@ -500,6 +499,11 @@ pub struct State {
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
+    pub dock_paused: bool,
+    pub bin: crate::dock::Bin,
+    pub timer_view: Option<bool>,
+    pub stopwatch: Option<std::time::Instant>,
+    pub elapsed: std::time::Duration,
     pub timer: Option<Timer>,
 
     // The interface itself.
@@ -587,7 +591,6 @@ impl State {
             notes_denied: false,
             toast: None,
             code: None,
-            shot: None,
             volume_until: None,
             tray: vec![],
             weather: None,
@@ -604,6 +607,11 @@ impl State {
             wallpaper: None,
             wallpapers: vec![],
             recent: vec![],
+            dock_paused: false,
+            bin: Default::default(),
+            timer_view: None,
+            stopwatch: None,
+            elapsed: Default::default(),
             timer: None,
             tab: Tab::Stash,
             day: Date::of(now),
@@ -755,17 +763,12 @@ impl State {
 
     pub fn pill(&self) -> Pill {
         if self.cfg.alerts_in_top_island() {
-            // Screenshot drags have their own landing target on the dock.
-            return if self.shot.is_some_and(|s| s.until > Instant::now()) { Pill::Shot } else { Pill::Idle };
+            return Pill::Idle;
         }
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
-        let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
-        } else if shot.is_some() && shot > toast {
-            // Of these two whichever came last.
-            Pill::Shot
         } else if toast.is_some() {
             Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
@@ -868,7 +871,7 @@ mod tests {
     }
 
     #[test]
-    fn screenshot_drop_target_survives_alert_routing() {
+    fn alerts_follow_the_selected_location() {
         let mut st = crate::render::demo(true, None, None);
         let until = Instant::now() + Duration::from_secs(60);
         st.timer = Some(Timer { total: 60, ends: until, paused: None, focus: false });
@@ -886,8 +889,6 @@ mod tests {
         assert_eq!(st.pill(), Pill::Timer);
         st.cfg.top_bar.island_enabled = true;
         assert_eq!(st.pill(), Pill::Idle);
-        st.shot = Some(Shot { id: 1, until, away: false });
-        assert_eq!(st.pill(), Pill::Shot);
     }
 
     #[test]

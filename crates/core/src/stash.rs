@@ -3,27 +3,6 @@ use crate::color::Color;
 use crate::i18n::tr;
 use crate::search::fold;
 use serde::{Deserialize, Serialize};
-use std::time::{Duration, Instant};
-
-/// The clipboard can report the same capture more than once. Use the stash's
-/// content identity, never a global cooldown that would swallow different shots.
-#[derive(Default)]
-pub struct ShotOffers(Option<(u64, Instant)>);
-
-impl ShotOffers {
-    pub fn accept(&mut self, id: u64, now: Instant) -> bool {
-        if self.0.is_some_and(|(last, at)| last == id && now.saturating_duration_since(at) < Duration::from_millis(1250)) {
-            return false;
-        }
-        self.0 = Some((id, now));
-        true
-    }
-
-    pub fn recent(&self, now: Instant) -> bool {
-        self.0.is_some_and(|(_, at)| now.saturating_duration_since(at) < Duration::from_secs(5))
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum StashKind {
     Text(String),
@@ -43,8 +22,6 @@ pub struct Picture {
     pub w: u32,
     pub h: u32,
     pub bytes: u64,
-    /// Taken of the screen, and not copied from somewhere.
-    pub shot: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -79,10 +56,6 @@ impl StashItem {
             _ => None,
         }
     }
-    pub fn shot(&self) -> bool {
-        self.picture.is_some_and(|p| p.shot)
-    }
-    /// The address, when the text is nothing else.
     pub fn link(&self) -> Option<&str> {
         let StashKind::Text(t) = &self.kind else { return None };
         let t = t.trim();
@@ -125,9 +98,6 @@ impl StashItem {
         if self.face().is_some() {
             t += &format!("\npicture\n{}", tr("Picture"));
         }
-        if self.shot() {
-            t += &format!("\nscreenshot\n{}", tr("Screenshot"));
-        }
         if self.link().is_some() {
             t += "\nlink";
         }
@@ -151,33 +121,6 @@ pub fn is_picture(path: &str) -> bool {
     matches!(end.as_deref(), Some("png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "heic" | "avif" | "ico"))
 }
 
-/// Did a picture on the clipboard come from a program that takes screenshots? Windows does some of it
-/// through helpers; for those `keys` counts, the seconds since the keys for a screenshot were pressed.
-pub fn is_shot(program: &str, keys: Option<u64>) -> bool {
-    let p = program.rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
-    let p = p.strip_suffix(".exe").unwrap_or(&p);
-    const TAKERS: [&str; 16] = [
-        "snippingtool",
-        "screenclippinghost",
-        "screensketch",
-        "sharex",
-        "greenshot",
-        "lightshot",
-        "flameshot",
-        "picpick",
-        "snagit",
-        "snipaste",
-        "pixpin",
-        "ksnip",
-        "gyazo",
-        "monosnap",
-        "fscapture",
-        "winsnap",
-    ];
-    const HELPERS: [&str; 7] = ["", "explorer", "csrss", "svchost", "dllhost", "shellexperiencehost", "applicationframehost"];
-    TAKERS.iter().any(|t| p.starts_with(t)) || HELPERS.contains(&p) && keys.is_some_and(|s| s <= 60)
-}
-
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Stash {
     pub items: Vec<StashItem>,
@@ -185,9 +128,7 @@ pub struct Stash {
 }
 
 impl Stash {
-    /// How many are kept, not counting pinned ones: pictures, and everything else.
-    pub const PICTURES: usize = 60;
-    pub const OTHERS: usize = 150;
+    pub const HISTORY: usize = 10;
     /// How much all of them may take.
     const PICTURE_BYTES: u64 = 400_000_000;
     const TEXT_BYTES: u64 = 1_500_000;
@@ -203,21 +144,30 @@ impl Stash {
         };
         new.at = at;
         if let Some(p) = picture {
-            new.picture = Some(Picture { shot: p.shot || new.shot(), ..p });
+            new.picture = Some(p);
         }
         let image = new.is_image();
         self.items.insert(0, new);
-        self.trim(image)
+        let mut gone = self.trim(image);
+        gone.extend(self.limit_history());
+        gone
+    }
+    /// A shared FIFO for both kinds, including history read from older profiles.
+    pub fn limit_history(&mut self) -> Vec<String> {
+        if self.items.len() <= Self::HISTORY {
+            return vec![];
+        }
+        images(&self.items.split_off(Self::HISTORY))
     }
     /// Let go of the oldest ones of a kind while there are too many. The newest always stays.
     fn trim(&mut self, image: bool) -> Vec<String> {
-        let (most, bytes) = if image { (Self::PICTURES, Self::PICTURE_BYTES) } else { (Self::OTHERS, Self::TEXT_BYTES) };
+        let bytes = if image { Self::PICTURE_BYTES } else { Self::TEXT_BYTES };
         let mut gone = vec![];
         loop {
             let of: Vec<usize> = (0..self.items.len()).filter(|&i| !self.items[i].pinned && self.items[i].is_image() == image).collect();
             let sum: u64 = of.iter().map(|&i| self.items[i].weight()).sum();
             match of.last() {
-                Some(&last) if of.len() > 1 && (of.len() > most || sum > bytes) => gone.push(self.items.remove(last)),
+                Some(&last) if of.len() > 1 && sum > bytes => gone.push(self.items.remove(last)),
                 _ => return images(&gone),
             }
         }
@@ -229,6 +179,10 @@ impl Stash {
         let (gone, keep) = std::mem::take(&mut self.items).into_iter().partition(|i| i.id == id);
         self.items = keep;
         images(&gone)
+    }
+    /// The clock panel explicitly offers to clear everything.
+    pub fn clear_history(&mut self) -> Vec<String> {
+        images(&std::mem::take(&mut self.items))
     }
     /// Pinned things survive.
     pub fn clear(&mut self) -> Vec<String> {
@@ -264,19 +218,20 @@ fn images(v: &[StashItem]) -> Vec<String> {
 mod tests {
     use super::*;
     #[test]
-    fn one_flight_per_capture_not_one_per_clipboard_message() {
-        let mut offers = ShotOffers::default();
-        let now = Instant::now();
-        let at = |ms| now + Duration::from_millis(ms);
-        assert!(!offers.recent(now));
-        assert!(offers.accept(1, now));
-        assert!(!offers.accept(1, at(140)));
-        assert!(!offers.accept(1, at(600)));
-        assert!(offers.accept(2, at(610)));
-        assert!(!offers.accept(2, at(700)));
-        assert!(offers.accept(2, at(1910)));
-        assert!(offers.recent(at(1920)));
-        assert!(!offers.recent(at(6910)));
+    fn mixed_history_evicts_oldest_across_formats() {
+        let mut s = Stash::default();
+        for i in 0..10 {
+            let (kind, meta) = if i % 2 == 0 { (image(i), Some(PICTURE)) } else { (text(&format!("{i}")), None) };
+            assert!(s.push(kind, i, meta).is_empty());
+        }
+        assert_eq!(s.push(text("more"), 11, None), ["0.png"]);
+        assert_eq!(s.items.len(), 10);
+        s.push(image(4), 12, None);
+        assert_eq!(s.items.len(), 10);
+        assert_eq!(s.items[0].picture, Some(PICTURE));
+        s.items[0].pinned = true;
+        assert_eq!(s.clear_history().len(), 4);
+        assert!(s.items.is_empty());
     }
 
     fn text(t: &str) -> StashKind {
@@ -285,65 +240,65 @@ mod tests {
     fn image(n: impl std::fmt::Display) -> StashKind {
         StashKind::Image(format!("{n}.png"))
     }
-    const SHOT: Picture = Picture { w: 8, h: 6, bytes: 900, shot: true };
+    const PICTURE: Picture = Picture { w: 8, h: 6, bytes: 900 };
 
     #[test]
     fn moves_up_and_forgets() {
         let mut s = Stash::default();
-        for i in 0..Stash::OTHERS {
+        for i in 0..Stash::HISTORY {
             assert!(s.push(text(&format!("{i}")), 2, None).is_empty());
         }
         let id = s.items[5].id;
         let again = s.items[5].kind.clone();
         s.push(again, 3, None);
-        assert_eq!((s.items.len(), s.items[0].id, s.items[0].at), (Stash::OTHERS, id, 3), "the same thing, higher up");
+        assert_eq!((s.items.len(), s.items[0].id, s.items[0].at), (Stash::HISTORY, id, 3), "the same thing, higher up");
         s.push(text("one more"), 4, None);
-        assert_eq!((s.items.len(), s.items.iter().any(|i| i.kind == text("0"))), (Stash::OTHERS, false));
+        assert_eq!((s.items.len(), s.items.iter().any(|i| i.kind == text("0"))), (Stash::HISTORY, false));
         s.items[0].pinned = true;
         s.clear();
         assert_eq!(s.items.len(), 1);
     }
     #[test]
-    fn texts_do_not_push_pictures_out() {
+    fn text_and_images_share_capacity() {
         let mut s = Stash::default();
-        s.push(image("a"), 1, Some(SHOT));
-        for i in 0..Stash::OTHERS + 5 {
-            assert!(s.push(text(&format!("{i}")), 2, None).is_empty());
+        s.push(text("old"), 1, None);
+        for i in 0..Stash::HISTORY {
+            s.push(image(i), 2, Some(PICTURE));
         }
-        let gone: Vec<_> = (0..Stash::PICTURES).flat_map(|i| s.push(image(i), 3, Some(SHOT))).collect();
-        assert_eq!(gone, ["a.png"]);
+        assert_eq!(s.items.len(), 10);
+        assert!(s.items.iter().all(StashItem::is_image));
     }
     #[test]
     fn big_pictures_make_room() {
-        let big = Some(Picture { bytes: Stash::PICTURE_BYTES / 2, ..SHOT });
+        let big = Some(Picture { bytes: Stash::PICTURE_BYTES / 2, ..PICTURE });
         let mut s = Stash::default();
         assert!(s.push(image(1), 1, big).is_empty() && s.push(image(2), 2, big).is_empty());
         s.items[1].pinned = true;
         assert!(s.push(image(3), 3, big).is_empty(), "what is pinned does not count");
         assert_eq!(s.push(image(4), 4, big), ["2.png"]);
-        assert_eq!(s.push(image(5), 5, Some(Picture { bytes: Stash::PICTURE_BYTES * 2, ..SHOT })), ["3.png", "4.png"], "the newest stays, whatever it weighs");
+        assert_eq!(s.push(image(5), 5, Some(Picture { bytes: Stash::PICTURE_BYTES * 2, ..PICTURE })), ["3.png", "4.png"], "the newest stays, whatever it weighs");
     }
     #[test]
-    fn a_picture_stays_a_screenshot() {
+    fn picture_keeps_its_dimensions() {
         let mut s = Stash::default();
-        s.push(image(1), 1, Some(SHOT));
-        s.push(image(1), 2, Some(Picture { shot: false, ..SHOT }));
+        s.push(image(1), 1, Some(PICTURE));
+        s.push(image(1), 2, Some(PICTURE));
         s.push(image(1), 3, None);
-        assert_eq!((s.items.len(), s.items[0].picture), (1, Some(SHOT)));
+        assert_eq!((s.items.len(), s.items[0].picture), (1, Some(PICTURE)));
     }
     #[test]
     fn finds() {
         let mut s = Stash::default();
         s.push(text("Zażółć gęślą jaźń"), 1, None);
-        s.push(image(1), 2, Some(SHOT));
-        s.push(image(2), 3, Some(Picture { shot: false, ..SHOT }));
+        s.push(image(1), 2, Some(PICTURE));
+        s.push(image(2), 3, Some(PICTURE));
         s.push(StashKind::Files(vec![r"C:\Trip\Beach.JPG".into(), r"C:\Trip\plan.pdf".into()]), 4, None);
         s.push(text("https://example.com/plan"), 5, None);
         s.items[4].pinned = true;
         let all: Vec<u64> = s.find("", Sort::All);
         assert_eq!(all, [1, 5, 4, 3, 2], "pinned first, then the newest");
         assert_eq!(s.find("gesla ZAZ", Sort::All), [1]);
-        assert_eq!(s.find("screenshot", Sort::All), [2]);
+        assert!(s.find("screenshot", Sort::All).is_empty());
         assert_eq!(s.find("picture", Sort::All), [4, 3, 2]);
         assert_eq!(s.find("plan", Sort::All), [5, 4]);
         assert_eq!(s.find("plan", Sort::Files), [4]);
@@ -362,19 +317,10 @@ mod tests {
         assert!(is_picture(r"C:\a.b\c.PnG") && !is_picture(r"C:\a.png\c") && !is_picture("png"));
     }
     #[test]
-    fn screenshots() {
-        for (program, keys, is) in [
-            (r"C:\Program Files\WindowsApps\Microsoft.ScreenSketch\SnippingTool\SnippingTool.exe", None, true),
-            ("ShareX.exe", None, true),
-            (r"C:\Windows\explorer.exe", Some(3), true),
-            ("", Some(60), true),
-            ("", Some(61), false),
-            ("", None, false),
-            // Someone pressed the keys, gave up, and copied a picture from a page.
-            ("msedge.exe", Some(5), false),
-        ] {
-            assert_eq!(is_shot(program, keys), is, "{program}");
-        }
+    fn legacy_screenshot_is_an_ordinary_picture() {
+        let p: Picture = serde_json::from_str(r#"{"w":15,"h":12,"shot":true}"#).unwrap();
+        assert_eq!((p.w, p.h), (15, 12));
+        assert!(!serde_json::to_string(&p).unwrap().contains("shot"));
     }
     #[test]
     fn reads_what_older_versions_wrote() {

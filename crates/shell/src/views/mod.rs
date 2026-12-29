@@ -7,7 +7,7 @@ pub mod menu;
 pub mod player;
 pub mod quick;
 pub mod settings;
-pub mod start;
+pub mod launcher;
 pub mod switcher;
 pub mod topbar;
 pub mod update;
@@ -62,11 +62,11 @@ pub fn title(st: &State, w: &What) -> String {
         What::ConfirmUninstall => tr("Uninstall and restore").into(),
         What::IslandMedia => "正在播放".into(),
         What::Player { .. } => "黑胶播放器".into(),
-        What::Home => tr("Home").into(),
-        What::Start => tr("Start").into(),
+        What::Home => "工具与剪贴板".into(),
+        What::Search => "搜索".into(),
+        What::Drawer => "App 抽屉".into(),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
-        What::Shot => tr("Screenshot").into(),
         What::Update => tr("New version").into(),
         What::Quick(_) => tr("Quick settings").into(),
         What::Weather => tr("Weather").into(),
@@ -97,10 +97,9 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY | LIMITS | VIEW,
         What::Island(I::DeskHome) => VIEW | APPS,
         What::Island(I::Tray) => TRAY | ICONS,
-        What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
-        What::Island(
-            I::DeskAi | I::DeskChat | I::DeskWeb | I::DeskCloud | I::DeskMedia | I::DeskGames | I::DeskCustom1 | I::DeskCustom2 | I::DeskCustom3 | I::DeskCustom4,
-        ) => APPS | ICONS | VIEW,
+        What::Island(I::Apps) => APPS | ICONS | VIEW | LISTS | CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY | TRAY | MEDIA | LYRICS | PILL | NOTES | TIMER,
+        What::Widget(I::Apps) => APPS | ICONS,
+        What::Island(I::DeskAi | I::DeskChat | I::DeskWeb | I::DeskCloud | I::DeskMedia | I::DeskGames | I::DeskCustom1 | I::DeskCustom2 | I::DeskCustom3 | I::DeskCustom4) => APPS | ICONS | VIEW,
         What::Island(I::DeskWork) => APPS | ICONS | LIMITS | VIEW,
         What::Widget(I::DeskWork) => VIEW | ICONS | APPS,
         What::Widget(I::DeskAi) => ICONS | VIEW,
@@ -114,10 +113,9 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
-        What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
+        What::Drawer | What::Search => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
-        What::Shot => PILL | LISTS | ICONS | VIEW,
         What::Update => UPDATE | VIEW,
         What::Switcher => VIEW | ICONS | EDIT,
         What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
@@ -164,7 +162,6 @@ pub fn key(st: &State, w: &What) -> Key {
         What::TopIsland(_) => (topbar::island_key(st), String::new()),
         What::Island(I::Pill) => (
             match st.pill() {
-                Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
                 Pill::Toast => st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)),
                 p => format!("{p:?}"),
             },
@@ -174,7 +171,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
-        What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
+        What::Search => (format!("search{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         w => (format!("{w:?}"), String::new()),
@@ -199,10 +196,10 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Player { fullscreen: false } => (860.0_f32.min(ctx.w - 24.0), 540.0_f32.min(ctx.h - 24.0)),
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Home => home::size(st, ctx),
-        What::Start => start::size(st, ctx),
+        What::Drawer => launcher::drawer_size(st),
+        What::Search => launcher::size(st, ctx),
         What::Code => bar::CODE_SIZE,
-        What::Clips => clips::size(ctx),
-        What::Shot => clips::shot_size(st),
+        What::Clips => clips::size(st, ctx),
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
@@ -230,7 +227,7 @@ pub fn radius(w: &What, _h: f32) -> f32 {
         What::TopBar | What::Player { fullscreen: true } => 0.0,
         What::TopIsland(smooth_core::config::IslandStyle::Notch) => topbar::NOTCH_RADIUS,
         What::TopIsland(_) => _h / 2.0,
-        What::Island(_) => 9.0,
+        What::Island(_) => _h * 0.46,
         What::Menu(_) => 8.0,
         What::Carried(_) => 8.0,
         What::Tip(_) => 6.0,
@@ -239,7 +236,34 @@ pub fn radius(w: &What, _h: f32) -> f32 {
     }
 }
 
+/// Views with a fixed header own their list. Other oversized panels use one
+/// scrollable canvas, keeping the same coordinates for drawing and hit testing.
+fn whole_page(w: &What) -> bool {
+    use smooth_core::config::Island;
+    matches!(
+        w,
+        What::Home
+            | What::Menu(_)
+            | What::Windows(_)
+            | What::Weather
+            | What::IslandMedia
+            | What::Code
+            | What::Quick(Quick::Main | Quick::Power)
+            | What::Widget(Island::Apps | Island::DeskIme | Island::Memory | Island::Cpu | Island::Network | Island::Disk | Island::Github | Island::ScreenTime | Island::DeskFolders | Island::DeskAi)
+    )
+}
 pub fn draw(ui: &mut Ui, w: &What) {
+    if whole_page(w) {
+        let h = size(ui.st, ui.p.shared(), ui.ctx, w).1;
+        if h > ui.p.area().h + 0.01 {
+            ui.out.body = Some((ui.p.area(), h));
+            return;
+        }
+    }
+    draw_page(ui, w)
+}
+
+fn draw_page(ui: &mut Ui, w: &What) {
     match w {
         What::Convert => crate::convert::draw(ui),
         What::RenameFence(_) => crate::fences::rename(ui),
@@ -251,10 +275,10 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Player { fullscreen } => player::draw(ui, *fullscreen),
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
-        What::Start => start::draw(ui),
+        What::Drawer => launcher::drawer(ui),
+        What::Search => launcher::draw(ui),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
-        What::Shot => clips::shot(ui),
         What::Update => update::draw(ui),
         What::Switcher => switcher::draw(ui),
         What::Quick(q) => quick::draw(ui, *q),
@@ -275,9 +299,12 @@ pub fn draw(ui: &mut Ui, w: &What) {
 
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
 pub fn body(ui: &mut Ui, w: &What) {
+    if whole_page(w) {
+        return draw_page(ui, w);
+    }
     match w {
-        What::Home => home::body(ui),
-        What::Start => start::body(ui),
+        What::Drawer => launcher::body(ui),
+        What::Search => launcher::search_body(ui),
         What::Clips => clips::body(ui),
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
@@ -291,7 +318,7 @@ pub fn body(ui: &mut Ui, w: &What) {
 mod tests {
     use super::*;
     #[test]
-    fn playing_and_paused_tracks_leave_start_visible_and_respect_home_media() {
+    fn playing_and_paused_tracks_leave_tools_unchanged() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
         let mut st = State::new(Default::default(), look);
         let ctx = Ctx { w: 2560.0, h: 1600.0, monitor: 1, apps: 1 };
@@ -299,10 +326,10 @@ mod tests {
         let bottom_only = home::size(&st, ctx).1;
         st.cfg.home.media = true;
         let idle_player = home::size(&st, ctx).1;
-        assert!(idle_player > bottom_only);
+        assert_eq!(idle_player, bottom_only);
         st.cfg.top_bar.enabled = true;
         let with_island = home::size(&st, ctx).1;
-        assert!(with_island < bottom_only);
+        assert_eq!(with_island, bottom_only);
         for playing in [true, false] {
             st.track = Some(smooth_platform::media::Track {
                 app: "汽水音乐".into(),
@@ -327,7 +354,7 @@ mod tests {
                 st.cfg.top_bar.enabled = true;
                 assert_eq!(home::size(&st, ctx).1, with_island);
                 st.cfg.top_bar.island_enabled = false;
-                assert_eq!(home::size(&st, ctx).1 > with_island, enabled);
+                assert_eq!(home::size(&st, ctx).1, with_island);
             }
         }
         assert_ne!(topics(&What::Home) & topic::MEDIA, 0);

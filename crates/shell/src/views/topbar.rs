@@ -152,7 +152,7 @@ pub fn draw(ui: &mut Ui) {
         ui.spot(r, "天气", 7.0, Act::Toggle(What::Weather));
     }
     if cfg.show_search && right.w - dots >= 80.0 {
-        ui.icon_button(right.cut_right(32.0), g::SEARCH, "搜索", Act::Toggle(What::Start));
+        ui.icon_button(right.cut_right(32.0), g::SEARCH, "搜索", Act::Toggle(What::Search));
     }
     if right.w - dots >= 48.0 {
         let r = right.cut_right(48.0);
@@ -250,7 +250,7 @@ pub fn island(ui: &mut Ui) {
         }
         Content::Idle => {
             ui.p.fill(a.center(26.0, 3.0), 1.5, c.dim.alpha(0.6));
-            ("下拉搜索", Act::Toggle(What::Start))
+            ("下拉搜索", Act::Toggle(What::Search))
         }
     };
     ui.spot(a, label, a.h / 2.0, action);

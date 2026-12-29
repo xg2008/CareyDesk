@@ -55,14 +55,19 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
             let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
-            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
+            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + if st.mixer { (session_height(st) + 40.0).max(152.0) } else { 152.0 } + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
         }
-        Quick::Wifi | Quick::Bluetooth => 440.0,
-        Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
-        Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
+        Quick::Wifi => {
+            PAD * 2.0
+                + 94.0
+                + if st.net.wifi == Some(true) && !st.net.blocked && !st.net.networks.is_empty() { st.net.networks.len() as f32 * 48.0 + if st.wifi_ask.is_some() { 46.0 } else { 0.0 } } else { 180.0 }
+        }
+        Quick::Bluetooth => PAD * 2.0 + 94.0 + if st.net.bluetooth == Some(true) && !st.net.devices.is_empty() { st.net.devices.len() as f32 * 48.0 } else { 150.0 },
+        Quick::Tray => PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0,
+        Quick::Sound => PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
     };
-    (W, h.min(ctx.h - 24.0))
+    (W, h)
 }
 
 pub fn draw(ui: &mut Ui, q: Quick) {
@@ -204,11 +209,11 @@ fn main(ui: &mut Ui, mut a: Rect) {
     toggle.tip = Some(label.into());
 
     // Use the tile area so the volume control and the tray stay under the pointer.
-    let mut tiles = a.cut_top(152.0);
+    let mut tiles = a.cut_top(if st.mixer { (session_height(st) + 40.0).max(152.0) } else { 152.0 });
     if st.mixer {
         ui.text(label, tiles.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
         tiles.cut_bottom(12.0);
-        ui.out.body = Some((tiles, session_height(st)));
+        sessions(ui, tiles);
     } else {
         shortcuts(ui, tiles);
     }
@@ -252,7 +257,7 @@ fn shortcuts(ui: &mut Ui, mut a: Rect) {
             let dark = c.dark;
             Act::Set(Rc::new(move |c| c.look.theme = if dark { smooth_core::config::Theme::Light } else { smooth_core::config::Theme::Dark }))
         }),
-        (g::PICTURE, tr("Screenshot"), None, Act::Url("ms-screenclip:".into())),
+        (g::CALC, "计算器", None, Act::Url("calc.exe".into())),
         (g::PICKER, tr("Colour picker"), None, Act::ColorPicker),
         (g::NIGHT, tr("Night light"), None, Act::Url("ms-settings:nightlight".into())),
         (g::CAST, tr("Cast"), None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
@@ -478,7 +483,7 @@ mod tests {
         assert_eq!(size(&st, ctx, Quick::Main), closed);
         assert_eq!(session_height(&st), 56.0);
         st.sound.sessions = vec![smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; 10];
-        assert_eq!(size(&st, ctx, Quick::Main), closed);
+        assert_eq!(size(&st, ctx, Quick::Main).1, closed.1 + 448.0);
         assert_eq!(session_height(&st), 560.0);
     }
 }

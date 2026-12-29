@@ -151,6 +151,12 @@ impl App {
     pub fn selected_paths(&mut self, purpose: Purpose, paths: Vec<String>) {
         let first = paths.first().cloned();
         let page = match purpose {
+            Purpose::Music => {
+                if let Some(path) = first {
+                    self.set(|c| c.general.music_player = path);
+                }
+                return;
+            }
             Purpose::ConvertFiles => {
                 if supported(&paths) {
                     self.st.ring = Ring { files: paths, hover: None };

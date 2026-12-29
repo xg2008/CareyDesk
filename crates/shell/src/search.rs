@@ -1,4 +1,4 @@
-//! What typing in Start finds.
+//! Standalone search results.
 use crate::state::*;
 use crate::ui::g;
 use smooth_core::i18n::tr;
@@ -67,8 +67,8 @@ pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
         run.push((g::SETTINGS, tr("App settings"), Act::Url(format!("ms-settings:appsfeatures-app?{family}"))));
     }
     let mut v = vec![];
-    let start = crate::views::start::pinned(st).iter().any(|p| p == id);
-    v.push(if start { (g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false)) } else { (g::PIN, tr("Pin to Start"), Act::StartPin(id.into(), true)) });
+    let start = crate::views::launcher::pinned(st).iter().any(|p| p == id);
+    v.push(if start { (g::UNPIN, "从抽屉取消固定", Act::DrawerPin(id.into(), false)) } else { (g::PIN, "固定到抽屉", Act::DrawerPin(id.into(), true)) });
     let bar = st.pins().iter().any(|p| p == id);
     v.push(if bar { (g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.into())) } else { (g::PIN, tr("Pin to the bar"), Act::Pin(id.into())) });
     let gone = match st.app(id).map_or(&Remove::No, |a| &a.remove) {
@@ -168,7 +168,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, &a.id, s + known));
         }
     }
-    let commands: [(&'static str, char, Act); 12] = [
+    let commands: [(&'static str, char, Act); 11] = [
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),
@@ -177,7 +177,6 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Sign out", g::SIGN_OUT, Act::Session(Session::SignOut)),
         ("Focus", g::FOCUS, Act::Focus),
         ("Quick settings", g::SETTINGS, Act::Open(What::Quick(Quick::Main))),
-        ("Screenshot", g::PICTURE, Act::Url("ms-screenclip:".into())),
         ("Clipboard", g::STASH, Act::Open(What::Clips)),
         ("Colour picker", g::PICKER, Act::ColorPicker),
         ("Weather", g::SUN, Act::Open(What::Weather)),
@@ -246,7 +245,7 @@ pub fn sort(v: &mut [Hit]) {
     // Reserve up to two rows on the first page for the document group.
     let Some(first) = v.iter().position(|h| h.kind == DOCUMENT) else { return };
     let count = v[first..].iter().take_while(|h| h.kind == DOCUMENT).count();
-    let at = crate::views::start::ROWS - count.min(2);
+    let at = crate::views::launcher::ROWS - count.min(2);
     if first > at {
         v[at..first + count].rotate_right(count);
     }
@@ -293,7 +292,7 @@ mod tests {
         let top = st.results[0].clone();
         st.results.extend(vec![top; 10]);
         sort(&mut st.results);
-        assert!(st.results.iter().take(crate::views::start::ROWS).any(|h| h.kind == DOCUMENT));
+        assert!(st.results.iter().take(crate::views::launcher::ROWS).any(|h| h.kind == DOCUMENT));
     }
     #[test]
     fn maintenance_has_one_result_and_honors_the_disk_switch() {
@@ -323,9 +322,9 @@ mod tests {
     fn pinning_from_the_results_can_be_taken_back() {
         let mut st = state();
         st.results = results(&st, "notep");
-        let can = |st: &State, on: bool| st.results[0].more.iter().any(|m| matches!(&m.2, Act::StartPin(id, x) if id == "notepad" && *x == on));
+        let can = |st: &State, on: bool| st.results[0].more.iter().any(|m| matches!(&m.2, Act::DrawerPin(id, x) if id == "notepad" && *x == on));
         assert!(can(&st, true) && !can(&st, false));
-        st.cfg.bar.start_pins = Some(vec!["notepad".into()]);
+        st.cfg.bar.drawer_pins = Some(vec!["notepad".into()]);
         pins_changed(&mut st);
         assert!(can(&st, false) && !can(&st, true));
         assert!(st.results.iter().filter(|h| !matches!(h.act, Act::Launch(_))).all(|h| h.more.is_empty()));

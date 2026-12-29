@@ -17,42 +17,40 @@ const TRANSPORT: f32 = 44.0;
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
 pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
-    let max = (ctx.h - 76.0).max(320.0);
     let shortcuts = if st.cfg.tools.enable_task_manager || st.cfg.tools.enable_disk_tools { 42.0 } else { 0.0 };
     match w {
-        What::Weather => (400.0, 376.0f32.min(max)),
+        What::Weather => (400.0, 376.0f32),
         What::Windows(id) => {
             let n = st.windows_on(id, ctx.monitor).len().max(1);
-            let cols = n.min(4) as f32;
+            let cols = n.min(preview_columns(ctx));
             let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
-            let available = (ctx.h - 90.0).max(1.0);
-            (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(available))
+            (cols as f32 * 236.0 + 20.0, n.div_ceil(cols) as f32 * 176.0 + 20.0 + keys)
         }
         What::Widget(i) => match i {
-            Island::Memory | Island::Cpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0 + shortcuts).min(max)),
-            Island::Network => (340.0, (PAD * 2.0 + 30.0 + 150.0 + 66.0).min(max)),
-            Island::Disk => (330.0, (PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0 + shortcuts).min(max)),
+            Island::Memory | Island::Cpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0 + shortcuts)),
+            Island::Network => (340.0, (PAD * 2.0 + 30.0 + 150.0 + 66.0)),
+            Island::Disk => (330.0, (PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0 + shortcuts)),
             // Allow AI Usage card to grow up to full screen height above bar so all accounts fit on ONE page!
-            Island::Ai => (420.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) + 8.0 }).min(max)),
-            Island::Github => (400.0, 260.0f32.min(max)),
-            Island::ScreenTime => (350.0, (PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0).min(max)),
-            Island::Wallpaper => (440.0, 560.0f32.min(max)),
+            Island::Ai => (420.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) + 8.0 })),
+            Island::Github => (400.0, 260.0f32),
+            Island::ScreenTime => (350.0, (PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0)),
+            Island::Wallpaper => (440.0, 560.0f32),
             Island::DeskFolders => {
-                let n = st.ai_projects.len().max(st.ai_folders.len()).clamp(1, 10) as f32;
-                (520.0, (PAD * 2.0 + 36.0 + n * 108.0 + 42.0).min(max))
+                let body = if st.ai_projects.is_empty() { (st.ai_folders.len() as f32 * 52.0).max(130.0) } else { st.ai_projects.iter().map(|p| 42.0 + p.threads.len().max(1) as f32 * 23.0).sum() };
+                (520.0, PAD * 2.0 + 34.0 + body + 42.0)
             }
             // Native "问候语" CareyDock + 分工工作台 + MediaDock Hub panel (auto-fills up to full screen height!)
             Island::DeskWork => {
                 let task_h = st.hub.tasks.len().max(1) as f32 * 56.0;
                 let art_h = st.hub.articles.len().max(1) as f32 * 44.0;
                 let h = PAD * 2.0 + 44.0 + 68.0 + 34.0 + task_h + 18.0 + 34.0 + 40.0 + art_h + 44.0;
-                (560.0, h.clamp(420.0, max))
+                (560.0, h.max(420.0))
             }
-            Island::DeskAi => (420.0, (PAD * 2.0 + 36.0 + 3.0 * 74.0 + 16.0).min(max)),
+            Island::DeskAi => (420.0, (PAD * 2.0 + 36.0 + 3.0 * 74.0 + 16.0)),
             Island::DeskIme => (340.0, 232.0),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
-                (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
+                (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0))
             }
             _ => (300.0, 200.0),
         },
@@ -181,9 +179,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.button(foot, Some('\u{E72C}'), "刷新 AI 项目与非 C 盘目录", Kind::Normal, Act::RefreshFolders);
             if !st.ai_projects.is_empty() {
                 let t3_id = st.t3().map(|a| a.id.clone()).unwrap_or_default();
-                for p in st.ai_projects.iter().take(5) {
-                    if a.h < 82.0 { break; }
-                    let lines = p.threads.len().clamp(1, 3);
+                for p in &st.ai_projects {
+                    let lines = p.threads.len().max(1);
                     let card_h = 34.0 + lines as f32 * 23.0 + 8.0;
                     let r = a.cut_top(card_h.min(a.h)).inset(0.0, 3.0);
                     ui.card(r);
@@ -202,15 +199,17 @@ pub fn draw(ui: &mut Ui, w: &What) {
                     }
                     ui.text(&p.title, hdr, 13.0, 600, c.text);
                     q.cut_top(3.0);
-                    for th in p.threads.iter().take(3) {
+                    for th in &p.threads {
                         let tr_r = q.cut_top(22.0);
                         ui.spot(tr_r, &th.title, 5.0, Act::Url(th.link.clone()));
                         ui.text(&format!("•  {}", th.title), tr_r.inset(6.0, 0.0), 11.5, 400, c.dim);
                     }
                 }
             } else if !st.ai_folders.is_empty() {
-                for f in st.ai_folders.iter().take(6) {
-                    if a.h < 50.0 { break; }
+                for f in &st.ai_folders {
+                    if a.h < 50.0 {
+                        break;
+                    }
                     let r = a.cut_top(52.0).inset(0.0, 3.0);
                     ui.card(r);
                     let mut q = r.inset(12.0, 7.0);
@@ -300,7 +299,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.button(btns[1], None, "系统语言设置", Kind::Normal, Act::Url("ms-settings:regionlanguage".into()));
         }
         Island::Apps => {
-            let tasks = st.tasks_on(ui.ctx.monitor);
+            let tasks = super::bar::tasks(st, ui.ctx.monitor);
             let rest = &tasks[ui.ctx.apps.min(tasks.len())..];
             for (n, t) in rest.iter().enumerate() {
                 let r = rect(12.0 + (n % 5) as f32 * 84.0, 12.0 + (n / 5) as f32 * 86.0, 84.0, 86.0).inset(2.0, 2.0);
@@ -630,6 +629,9 @@ fn preview_player<'a>(st: &'a State, id: &str) -> Option<&'a Player> {
 }
 
 /// All windows of one app, as live pictures.
+fn preview_columns(ctx: Ctx) -> usize {
+    (((ctx.w - 36.0) / 236.0) as usize).clamp(1, 4)
+}
 fn app_windows(ui: &mut Ui, id: &str) {
     let (st, c) = (ui.st, ui.c);
     let list = st.windows_on(id, ui.ctx.monitor);
@@ -641,10 +643,11 @@ fn app_windows(ui: &mut Ui, id: &str) {
         let toggle = if p.playing { Button::Pause } else { Button::Play };
         super::home::transport_keys(ui, keys, p.playing, p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next)));
     }
-    let rows = list.len().div_ceil(4).max(1);
+    let cols = preview_columns(ui.ctx);
+    let rows = list.len().div_ceil(cols).max(1);
     let step = ((area.h - 20.0) / rows as f32).min(176.0);
     for (n, w) in list.iter().enumerate() {
-        let r = rect(13.0 + (n % 4) as f32 * 236.0, 13.0 + (n / 4) as f32 * step, PREVIEW.0, step - 6.0);
+        let r = rect(13.0 + (n % cols) as f32 * 236.0, 13.0 + (n / cols) as f32 * step, PREVIEW.0, step - 6.0);
         let on = w.hwnd == st.active;
         if on {
             ui.p.fill(r, 15.0, c.accent.alpha(0.18));
@@ -685,7 +688,7 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
 fn desk_work_body_height(st: &State) -> f32 {
     let banner = if st.hub_msg.is_empty() { 0.0 } else { 36.0 };
     let tasks = if st.hub.tasks.is_empty() { 52.0 } else { st.hub.tasks.len() as f32 * 54.0 };
-    let arts = if st.hub.articles.is_empty() { 46.0 } else { st.hub.articles.len().min(5) as f32 * 44.0 };
+    let arts = if st.hub.articles.is_empty() { 46.0 } else { st.hub.articles.len() as f32 * 44.0 };
     banner + 26.0 + 4.0 + tasks + 14.0 + 26.0 + 6.0 + 34.0 + 10.0 + 20.0 + 4.0 + arts + 14.0
 }
 
@@ -764,7 +767,7 @@ pub fn body(ui: &mut Ui, w: &What) {
             ui.card(empty_r);
             ui.center("暂无已导入文章（在 T3 生成文章后会自动同步至此处）", empty_r, 12.0, 400, c.dim);
         } else {
-            for (idx, art) in st.hub.articles.iter().take(5).enumerate() {
+            for (idx, art) in st.hub.articles.iter().enumerate() {
                 let row_r = a.cut_top(44.0).inset(0.0, 2.5);
                 ui.card(row_r);
                 let mut q = row_r.inset(11.0, 6.0);
@@ -866,6 +869,8 @@ mod tests {
         assert_eq!(height, size(&st, ctx, &what).1 + TRANSPORT);
         st.cfg.home.media = true;
         ctx.h = 300.0;
-        assert_eq!(size(&st, ctx, &what).1, 210.0);
+        assert_eq!(size(&st, ctx, &what).1, height);
+        let fit = crate::layout::popover(&st, ctx, Rect::default(), size(&st, ctx, &what));
+        assert_eq!(fit.h, 220.0);
     }
 }

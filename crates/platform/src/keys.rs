@@ -2,17 +2,14 @@
 //! rest of the program does, typing stays immediate.
 use crate::Post;
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use windows::Win32::Foundation::*;
-use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Key {
-    /// The Windows key on its own.
-    Win,
     /// Win+1…9, counted from 0; with Shift: a new window.
     App(usize, bool),
     Quick,
@@ -71,15 +68,6 @@ pub static CLIPS: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
-/// When keys for a screenshot were pressed last, in milliseconds since the start of Windows; 0 for never.
-static SNIP: AtomicU64 = AtomicU64::new(0);
-
-/// Seconds since keys for a screenshot were pressed: Print Screen or Win+Shift+S.
-pub fn since_snip() -> Option<u64> {
-    let t = SNIP.load(Relaxed);
-    (t != 0).then(|| unsafe { GetTickCount64() }.saturating_sub(t) / 1000)
-}
-
 /// What to do with one key event. No system calls, so it can be tested.
 #[derive(Debug)]
 struct Machine {
@@ -171,12 +159,8 @@ impl Machine {
                     }
                 } else {
                     self.win = false;
-                    if !self.used && (on.win || self.kept) {
-                        out.mask = true;
-                        if !self.kept {
-                            out.key = Some(Key::Win);
-                        }
-                    }
+                    // Leave a solitary Win key to Windows.
+                    out.mask = !self.used && self.kept;
                 }
                 return out;
             }
@@ -285,9 +269,6 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let v = STATE.with_borrow_mut(|(m, post)| {
                     let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
                     let v = VIRTUAL_KEY(k.vkCode as u16);
-                    if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
-                        SNIP.store(GetTickCount64(), Relaxed);
-                    }
                     m.agree(k.vkCode as u16, Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) });
                     if on.switching && !m.alt && !held(VK_MENU) {
                         // Alt was released where we could not see it.
@@ -398,13 +379,15 @@ mod tests {
     const TAB: u16 = VK_TAB.0;
 
     #[test]
-    fn win_alone_opens_start_and_hides_it_from_windows() {
+    fn win_alone_is_native_and_never_launches_a_panel() {
         let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (LWIN, true), (LWIN, false)]);
-        assert_eq!(v[2], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
+        assert!(v.iter().all(|e| *e == Verdict::default()));
         assert!(v.iter().all(|v| !v.swallow));
     }
     #[test]
     fn windows_shortcuts_stay_with_windows() {
+        let capture = [(VK_SNAPSHOT.0, true), (VK_SNAPSHOT.0, false)];
+        assert!(run(&mut Machine::default(), &ALL, &capture).iter().all(|v| *v == Verdict::default()));
         // Win+E, Win+Shift+S
         for keys in [&[(LWIN, true), (0x45, true), (0x45, false), (LWIN, false)][..], &[(LWIN, true), (VK_LSHIFT.0, true), (0x53, true), (0x53, false), (VK_LSHIFT.0, false), (LWIN, false)]] {
             assert!(run(&mut Machine::default(), &ALL, keys).iter().all(|v| *v == Verdict::default()));

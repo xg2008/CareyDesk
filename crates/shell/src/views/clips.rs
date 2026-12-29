@@ -1,5 +1,4 @@
-//! What was copied: the list under Win+V with a closer look at what is selected, and the card of a
-//! screenshot that was just taken.
+//! Clipboard search and preview.
 use super::home::ago;
 use crate::icons::BIG;
 use crate::state::*;
@@ -11,7 +10,6 @@ use smooth_core::{rect, Rect};
 
 const PAD: f32 = 18.0;
 const TOP: f32 = 44.0;
-const LIST: f32 = 440.0;
 const ROW: f32 = 56.0;
 const HEAD: f32 = 28.0;
 /// Pictures stand next to each other when there is nothing else in the list.
@@ -20,8 +18,15 @@ const CELL: f32 = 138.0;
 /// How many rows Page Up and Page Down go.
 pub const PAGE: usize = 6;
 
-pub fn size(ctx: Ctx) -> (f32, f32) {
-    (800.0f32.min(ctx.w - 24.0), (PAD + TOP + 12.0 + LIST + 12.0 + 20.0 + PAD).min(ctx.h - 24.0))
+pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    let count = st.clips.len();
+    let list = if grid(st) {
+        count.div_ceil(COLS) as f32 * CELL
+    } else {
+        let pins = pins(st);
+        count as f32 * ROW + if pins > 0 { HEAD * if pins < count { 2.0 } else { 1.0 } } else { 0.0 }
+    };
+    (800.0f32.min(ctx.w - 24.0), PAD * 2.0 + TOP + 44.0 + list.max(300.0))
 }
 fn grid(st: &State) -> bool {
     st.sort == Sort::Pictures
@@ -184,7 +189,6 @@ pub fn title(i: &StashItem) -> String {
                 first.to_string()
             }
         }
-        StashKind::Image(_) if i.shot() => tr("Screenshot").into(),
         StashKind::Image(_) => tr("Picture").into(),
         StashKind::Code { code, .. } => super::bar::spaced(code),
     }
@@ -333,50 +337,4 @@ fn framed(ui: &Ui, b: &smooth_compose::Bitmap, a: Rect) {
     let q = 12.0f32.min(r.w.min(r.h) / 4.0);
     ui.p.image(b, r, q, 1.0);
     ui.p.stroke(r, q, 1.0, ui.c.line);
-}
-
-const SHOT_W: f32 = 380.0;
-const SHOT_PAD: f32 = 10.0;
-const SHOT_FOOT: f32 = 40.0;
-
-fn shot_item(st: &State) -> Option<&StashItem> {
-    st.stash.get(st.shot?.id)
-}
-pub fn shot_size(st: &State) -> (f32, f32) {
-    let shape = shot_item(st).and_then(|i| i.picture).map_or(0.6, |p| p.h as f32 / p.w.max(1) as f32);
-    (SHOT_W, SHOT_PAD + ((SHOT_W - 2.0 * SHOT_PAD) * shape).clamp(96.0, 250.0).round() + 8.0 + SHOT_FOOT + SHOT_PAD)
-}
-/// The screenshot preview, ready to drag away, draw on, keep or delete.
-pub fn shot(ui: &mut Ui) {
-    let (st, c) = (ui.st, ui.c);
-    let Some(i) = shot_item(st) else { return };
-    let Some(p) = i.face() else { return };
-    let mut a = ui.p.area().inset(SHOT_PAD, SHOT_PAD);
-    let mut foot = a.cut_bottom(SHOT_FOOT);
-    a.cut_bottom(8.0);
-    ui.p.fill(a, 18.0, c.well);
-    if let Some(b) = st.icon(&format!("{BIG}{p}")) {
-        let (w, h) = (b.w as f32, b.h as f32);
-        let k = (a.w / w).min(a.h / h).min(2.0);
-        let r = a.center(w * k, h * k);
-        ui.p.image(&b, r, if r.h > a.h - 2.0 && r.w > a.w - 2.0 { 18.0 } else { 6.0 }, 1.0);
-    }
-    let s = ui.spot(a, &format!("{}: {}", tr("Screenshot"), tr("Open")), 18.0, Act::Url(p.into()));
-    s.alt = Act::Open(What::Menu(Menu::Stash(i.id)));
-    s.take = Some(i.id);
-    // Light over it would only dull the picture.
-    s.glow = None;
-    let keep = if i.pinned { (g::UNPIN, tr("Unpin")) } else { (g::PIN, tr("Keep")) };
-    for (glyph, label, act) in [
-        (g::DELETE, tr("Delete"), Act::StashDelete(i.id)),
-        (keep.0, keep.1, Act::StashPin(i.id)),
-        (g::FOLDER, tr("Show in folder"), Act::Reveal(p.into())),
-        (g::EDIT, tr("Draw on it"), Act::Edit(p.into())),
-    ] {
-        ui.icon_button(foot.cut_right(36.0).center(34.0, 34.0), glyph, label, act);
-    }
-    foot.cut_left(8.0);
-    foot.cut_right(4.0);
-    ui.text(tr("Drag it anywhere"), rect(foot.x, foot.y + 3.0, foot.w, 19.0), 13.0, 600, c.text);
-    ui.text(&about(i), rect(foot.x, foot.y + 21.0, foot.w, 16.0), 11.5, 400, c.dim);
 }

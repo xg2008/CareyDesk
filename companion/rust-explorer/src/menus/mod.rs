@@ -3,7 +3,12 @@
 
 #[test]
 fn conversion_and_archive_commands_are_distinct_from_shell_actions() {
-    assert_ne!(MENU_SAVE_SPACE, MENU_START_PIN);
+    assert_ne!(MENU_DISK, MENU_CLEAN);
+    for id in [MENU_DISK, MENU_CLEAN] {
+        assert_ne!(id, MENU_SAVE_SPACE);
+        assert_eq!(format_for(id), None);
+        assert!(!share::is_share_id(id));
+    }
     assert_eq!(format_for(MENU_SAVE_SPACE), None);
     for (i, (_, target)) in FORMATS.iter().enumerate() {
         let id = MENU_CONVERT + i as u32;
@@ -128,9 +133,10 @@ pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], shor
         reuse(if extra.iter().any(|e| e.0 == MENU_TERM) { MENU_TERM } else { MENU_CMD }, "\u{E756}");
         reuse(MENU_CODE, "\u{E943}");
         reuse(MENU_PIN, "\u{E718}");
-        reuse(MENU_START_PIN, "\u{E718}");
         let _spots = extra.iter().any(|e| e.0 == MENU_LABEL).then(|| labels::append(m, &paths[0]));
         menu::sep(m);
+        reuse(MENU_DISK, "\u{E7F1}");
+        reuse(MENU_CLEAN, "\u{E896}");
         reuse(MENU_CALC_SIZE, "\u{E9D9}");
         reuse(MENU_CHECKSUM, "\u{E928}");
         add(MENU_PROPERTIES, "\u{E946}", properties_label());
@@ -143,19 +149,6 @@ pub(super) fn rename_label() -> &'static str { t!("Переименовать", 
 
 /// Windows 10's Delete row: the Chinese menus show its key as "(D)"; pressing D while the menu is open deletes.
 pub(super) fn delete_label() -> &'static str { t!("Удалить", "Delete", ar: "حذف", ja: "削除", pt: "Excluir", zh: "删除(D)", es: "Eliminar", de: "Löschen", fr: "Supprimer", tr: "Sil", tw: "刪除(D)", uk: "Видалити", pl: "Usuń") }
-
-/// WinRust's own Start pins cover shortcut and program entries; the bar reloads its list when Start opens.
-fn is_start_pin_candidate(path: &Path) -> bool {
-    path.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk") || e.eq_ignore_ascii_case("exe"))
-}
-
-fn start_pin_label(path: &Path) -> &'static str {
-    if start_pins::is_pinned(path) {
-        t!("Открепить от меню «Пуск»", "Unpin from Start", ar: "إلغاء التثبيت من قائمة ابدأ", ja: "スタートからピン留めを解除", pt: "Desafixar do Iniciar", zh: "从开始菜单取消固定", es: "Desanclar de Inicio", de: "Vom Start lösen", fr: "Désépingler de Démarrer", tr: "Başlat'tan kaldır", tw: "從開始選單取消釘選", uk: "Відкріпити від «Пуску»", pl: "Odepnij od Start")
-    } else {
-        t!("Закрепить в меню «Пуск»", "Pin to Start", ar: "التثبيت في قائمة ابدأ", ja: "スタートにピン留め", pt: "Fixar no Iniciar", zh: "固定到开始菜单", es: "Anclar a Inicio", de: "An Start anheften", fr: "Épingler à Démarrer", tr: "Başlat'a sabitle", tw: "釘選到開始選單", uk: "Закріпити в «Пуску»", pl: "Przypnij do Start")
-    }
-}
 
 /// The switch in the folder menu and in the desktop's View menu (#1425).
 pub(super) fn full_menu_label() -> &'static str {
@@ -240,8 +233,11 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
     extra.extend(screens.iter().map(|(id, label)| (*id, label.as_str())));
     let pin = match paths { [path] => ui::pin_action(path), _ => None };
     if let Some(action) = pin { extra.push((MENU_PIN, action.label())); }
-    if let [path] = paths { if is_start_pin_candidate(path) { extra.push((MENU_START_PIN, start_pin_label(path))); } }
-    if matches!(paths, [p] if p.is_dir()) { extra.push((MENU_LABEL, labels::menu_label())); }
+    if matches!(paths, [p] if p.is_dir()) {
+        extra.push((MENU_DISK, "CareyDesk 磁盘分析（CareyDisk）"));
+        extra.push((MENU_CLEAN, "CareyDesk 磁盘维护（CareyClean）"));
+        extra.push((MENU_LABEL, labels::menu_label()));
+    }
     if can_calc_folder_sizes(dir) && ST.with_borrow(|st| !folder_names_for(dir, &st.rows, paths).is_empty()) {
         extra.push((MENU_CALC_SIZE, calc_size_label()));
     }
@@ -270,6 +266,14 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
         }
     };
     match picked {
+        Ok(sh::MenuChoice::Custom(id @ (MENU_DISK | MENU_CLEAN))) => {
+            if let (Ok(exe), [path]) = (std::env::current_exe(), paths) {
+                let Some(root) = exe.parent() else { return };
+                if let Some(desk) = [root.join("CareyDesk.exe"), root.join("../CareyDesk.exe")].into_iter().find(|p| p.is_file()) {
+                    let _ = std::process::Command::new(desk).arg(if id == MENU_DISK { "--disk" } else { "--clean" }).arg(path).spawn();
+                }
+            }
+        }
         Ok(sh::MenuChoice::Custom(MENU_OPEN)) => unsafe { open_all(h, paths.iter().map(|p| (p.clone(), p.is_dir())).collect(), false) },
         Ok(sh::MenuChoice::Custom(MENU_OPEN_TAB)) => if let [p] = paths { tab_open(p.clone()); },
         Ok(sh::MenuChoice::Custom(MENU_OPEN_WITH)) => openwith::open_with(h, &paths[0]),
@@ -312,9 +316,6 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
         Ok(sh::MenuChoice::Custom(MENU_PS_ADMIN)) => open_admin(h, here, true),
         Ok(sh::MenuChoice::Custom(MENU_CODE)) => open_code(h, paths),
         Ok(sh::MenuChoice::Custom(MENU_PIN)) => { if let Some(action) = pin { edit_pin(h, &paths[0], action); } }
-        Ok(sh::MenuChoice::Custom(MENU_START_PIN)) => {
-            if let Err(e) = start_pins::toggle(&paths[0]) { warn(h, &e); }
-        }
         Ok(sh::MenuChoice::Custom(MENU_LABEL)) => labels::ask(h, &paths[0], at),
         Ok(sh::MenuChoice::Custom(id)) if labels::is_color(id) => labels::pick(h, &paths[0], id),
         Ok(sh::MenuChoice::Custom(MENU_RENAME)) | Ok(sh::MenuChoice::Rename) => batch_rename::start(h),

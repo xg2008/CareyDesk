@@ -84,6 +84,7 @@ pub fn install() -> Done {
             }
         }
     }
+    tools::sync_shell_verbs(Some(&to), tools::tool_path("CareyDisk.exe").is_some())?;
     let path = to.to_string_lossy();
     apps::write_link(&shortcut(), &path, "", tr("A shell for Windows 11"))?;
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
@@ -256,6 +257,10 @@ pub fn sync_photo() -> Done {
     if !installed_copy(&installation()) {
         return Err(wrong("安装路径不匹配。"));
     }
+    tools::sync_shell_verbs(Some(&exe()), tools_enabled())?;
+    if !tools_enabled() {
+        return Ok(());
+    }
     let cfg = crate::app::load_config();
     tools::sync_photo_viewer_default(cfg.tools.photo_viewer_default).map_err(wrong)
 }
@@ -284,6 +289,7 @@ pub fn uninstall(ask: bool, clean: bool) -> Done {
     stop_installed(&dir)?;
     taskbar::restore();
     crate::careydesk::set_system_ime_bar_hidden(false);
+    tools::sync_shell_verbs(None, false)?;
     tools::restore_photo_viewer_default().map_err(wrong)?;
     let _ = claude_undo();
     set_autostart(false)?;

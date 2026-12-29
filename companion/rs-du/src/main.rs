@@ -63,6 +63,12 @@ fn main() {
         unsafe { windows_sys::Win32::System::Console::SetConsoleTitleW(title.as_ptr()) };
     }
     let a: Vec<String> = std::env::args().skip(1).collect();
+    if let [flag, dir] = a.as_slice() {
+        if flag == "--tools" && std::path::Path::new(dir).is_dir() {
+            winrust_common::maintenance::run(dir.clone());
+            return;
+        }
+    }
     if a == ["--tools"] || (a.is_empty() && std::io::IsTerminal::is_terminal(&std::io::stdout())) {
         winrust_common::maintenance::run(winrust_common::launch::downloads_dir());
         return;

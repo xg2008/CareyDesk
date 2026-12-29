@@ -41,6 +41,21 @@ pub fn open_photo(path: &Path) -> bool {
         .is_some_and(|viewer| std::process::Command::new(viewer).arg(path).spawn().is_ok())
 }
 
+pub(crate) fn accent() -> Option<u32> {
+    let c = config()?;
+    let text = c.get("look")?.get("accent")?.as_str()?;
+    if text == "windows" {
+        let mut color = 0;
+        let mut opaque = 0;
+        if unsafe { windows_sys::Win32::Graphics::Dwm::DwmGetColorizationColor(&mut color, &mut opaque) } >= 0 {
+            return Some(color.swap_bytes() >> 8);
+        }
+    }
+    let hex = text.trim_start_matches('#');
+    let rgb = u32::from_str_radix(hex, 16).ok()?;
+    (hex.len() == 6).then_some(rgb.swap_bytes() >> 8)
+}
+
 pub(crate) fn light_theme() -> Option<bool> {
     let config = config()?;
     match config.get("look")?.get("theme")?.as_str()? {

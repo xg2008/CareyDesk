@@ -186,7 +186,16 @@ pub(super) unsafe fn insert_extra_items<T: AsRef<str>>(menu: HMENU, extra: &[(u3
             for (id, text) in extra.iter().rev() {
                 let t: Vec<u16> = text.as_ref().encode_utf16().chain([0]).collect();
                 let flags = if *id == crate::MENU_BG_FULL && full_checked { MF_BYPOSITION | MF_STRING | MF_CHECKED } else { MF_BYPOSITION | MF_STRING };
-                let _ = InsertMenuW(menu, 0, flags, *id as usize, PCWSTR(t.as_ptr()));
+                if *id == crate::MENU_CONVERT {
+                    if let Ok(sub) = CreatePopupMenu() {
+                        for (i, (label, _)) in crate::menus::FORMATS.iter().enumerate() {
+                            let _ = AppendMenuW(sub, MF_STRING, *id as usize + i, PCWSTR(crate::w(label).as_ptr()));
+                        }
+                        let _ = InsertMenuW(menu, 0, flags | MF_POPUP, sub.0 as usize, PCWSTR(t.as_ptr()));
+                    }
+                } else {
+                    let _ = InsertMenuW(menu, 0, flags, *id as usize, PCWSTR(t.as_ptr()));
+                }
             }
         }
     }

@@ -90,6 +90,46 @@ fn rar4(items: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 #[test]
+fn checked_tar_and_rar_round_trips_and_rejects_links() {
+    let d = dir("verified");
+    let run = |path: &Path| crate::jobs::verified::extract(path, &Progress::new(String::new()));
+    for (name, bytes) in [
+        ("one.tar", tar(&[(b"item", b'0', b"", b"one")])),
+        ("four.rar", rar4(&[("item", b"one")])),
+        ("five.rar", rar5(&[("item", b"one")])),
+    ] {
+        let path = d.join(name);
+        fs::write(&path, bytes).unwrap();
+        let (out, _) = run(&path).unwrap();
+        assert!(!path.exists());
+        assert_eq!(fs::read(out.join("item")).unwrap(), b"one");
+    }
+    for mut data in [rar4(&[("item", b"unique bytes")]), rar5(&[("item", b"unique bytes")])] {
+        let i = data.windows(12).position(|s| s == b"unique bytes").unwrap();
+        data[i] ^= 1;
+        let path = d.join("damaged.rar");
+        fs::write(&path, &data).unwrap();
+        let err = run(&path).unwrap_err().to_string();
+        assert!(err.contains("CRC") || err.to_ascii_lowercase().contains("checksum"), "{err}");
+        assert_eq!(fs::read(path).unwrap(), data);
+    }
+    let path = d.join("link.tar");
+    let bytes = tar(&[(b"item", b'0', b"", b"one"), (b"link", b'2', b"../outside", b"")]);
+    fs::write(&path, &bytes).unwrap();
+    assert!(run(&path).is_err());
+    assert_eq!(fs::read(path).unwrap(), bytes);
+    // Windows may briefly retain a sharing lock on a just-read archive.
+    for attempt in 0..10 {
+        match fs::remove_dir_all(&d) {
+            Ok(()) => break,
+            Err(e) if e.raw_os_error() == Some(32) && attempt < 9 =>
+                std::thread::sleep(std::time::Duration::from_millis(100)),
+            Err(e) => panic!("fixture cleanup: {e}"),
+        }
+    }
+}
+
+#[test]
 fn endings_and_folder_names() {
     for (name, want) in [("a.tar", Some("a")), ("a.TAR.GZ", Some("a")), ("v1.2.tar.xz", Some("v1.2")), ("a.tgz", Some("a")), ("ü.rar", Some("ü")), ("a.gz", None), ("a.zip", None), (".tar", None), ("tar", None)] {
         assert_eq!(stem(Path::new(name)).as_deref(), want, "{name}");

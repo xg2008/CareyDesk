@@ -37,6 +37,8 @@ pub mod window_list;
 pub mod zip_temp;
 pub mod store;
 pub mod carey;
+pub mod panel;
+pub mod maintenance;
 pub mod bar_displays;
 pub use i18n::{Lang, lang, oem_to_utf8, reload_lang, set_lang};
 

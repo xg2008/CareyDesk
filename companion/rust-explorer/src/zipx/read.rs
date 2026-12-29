@@ -32,7 +32,11 @@ fn read_at<F: Read + Seek>(f: &mut F, pos: u64, n: usize) -> io::Result<Vec<u8>>
 
 // Browsing can borrow UTF-8 names directly from the directory buffer. Only extraction
 // needs to keep every entry after the directory has been validated.
-pub(super) fn central_directory<F: Read + Seek>(f: &mut F, mut visit: impl FnMut(Cow<'_, str>, Entry)) -> io::Result<()> {
+pub(super) fn central_directory<F: Read + Seek>(f: &mut F, visit: impl FnMut(Cow<'_, str>, Entry)) -> io::Result<()> {
+    directory(f, false, visit)
+}
+
+fn directory<F: Read + Seek>(f: &mut F, strict: bool, mut visit: impl FnMut(Cow<'_, str>, Entry)) -> io::Result<()> {
     #[cfg(windows)]
     let code_page = unsafe { windows_sys::Win32::Globalization::GetOEMCP() };
     #[cfg(not(windows))]
@@ -41,6 +45,9 @@ pub(super) fn central_directory<F: Read + Seek>(f: &mut F, mut visit: impl FnMut
     let tail_len = end.min(22 + 65535);
     let tail = read_at(f, end - tail_len, tail_len as usize)?;
     let at = (0..tail.len().saturating_sub(21)).rev().find(|&i| u32_at(&tail, i) == 0x0605_4b50).ok_or_else(|| bad(winrust_common::t!("Это не ZIP-архив", "not a ZIP archive", ar: "ليس أرشيف ZIP", zh: "文件不是 ZIP 压缩包", tw: "檔案不是 ZIP 壓縮檔", ja: "ZIP ファイルではありません", pt: "Não é um arquivo ZIP", cs: "Nejde o archiv ZIP", es: "No es un archivo ZIP", de: "Kein ZIP-Archiv", fr: "Ce fichier n’est pas une archive ZIP", tr: "ZIP arşivi değil", ko: "ZIP 파일이 아닙니다", uk: "Це не ZIP-архів", pl: "to nie jest archiwum ZIP")))?;
+    if strict && (at + 22 + u16_at(&tail, at + 20) as usize != tail.len() || u32_at(&tail, at + 4) != 0 || u16_at(&tail, at+8) != u16_at(&tail, at+10)) {
+        return Err(bad("ZIP 分卷或尾部异常"));
+    }
     let eocd = end - tail_len + at as u64;
     let (mut count, mut size, mut start) = (u16_at(&tail, at + 10) as u64, u32_at(&tail, at + 12) as u64, u32_at(&tail, at + 16) as u64);
     let mut dir_end = eocd; // what stands right after the directory
@@ -65,6 +72,9 @@ pub(super) fn central_directory<F: Read + Seek>(f: &mut F, mut visit: impl FnMut
     // A self-extracting archive has a program before it, and its offsets may not count that: then the directory is not at `start`.
     let in_place = count == 0 || read_at(f, start, 4).is_ok_and(|b| u32_at(&b, 0) == 0x0201_4b50);
     let before = if in_place { 0 } else { dir_end.saturating_sub(start.saturating_add(size)) };
+    if strict && (count == 0 || before != 0 || start.checked_add(size) != Some(dir_end)) {
+        return Err(bad("ZIP 目录不完整"));
+    }
     let cd = read_at(f, start + before, size as usize)?;
     let mut i = 0usize;
     for _ in 0..count {
@@ -103,8 +113,42 @@ pub(super) fn central_directory<F: Read + Seek>(f: &mut F, mut visit: impl FnMut
             x = &x[4 + sz..];
         }
         e.offset = e.offset.saturating_add(before);
+        if strict && (u16_at(&cd, i+34) != 0 || (u32_at(&cd,i+38)>>16)&0xf000 == 0xa000) {
+            return Err(bad("不支持分卷或符号链接"));
+        }
         visit(decode_name(&cd[i + 46..i + 46 + nl], flags, code_page), e);
         i += 46 + nl + el + cl;
+    }
+    if strict && i != cd.len() { return Err(bad("ZIP 条目计数不符")); }
+    Ok(())
+}
+
+/// Destructive mode never skips, overwrites, or silently deduplicates a central directory entry.
+pub(crate) fn verified_entries(f: &mut fs::File, mut emit: impl FnMut(&str, bool, u64, u32, &mut dyn Read) -> io::Result<()>) -> io::Result<()> {
+    let mut entries = vec![];
+    directory(f, true, |name,e| entries.push((name.into_owned(),e)))?;
+    for (name,e) in entries {
+        let header = read_at(f,e.offset,30)?;
+        if u32_at(&header,0) != 0x0403_4b50 || u16_at(&header,8) != e.method || u16_at(&header,6) != e.flags || e.flags & 1 != 0 {
+            return Err(bad("ZIP 本地头异常或已加密"));
+        }
+        let mut raw = vec![0; u16_at(&header,26) as usize];
+        f.read_exact(&mut raw)?;
+        if decode_name(&raw,e.flags,unsafe { windows_sys::Win32::Globalization::GetOEMCP() }) != name || name.contains('\u{fffd}') {
+            return Err(bad("ZIP 文件名不一致"));
+        }
+        f.seek(SeekFrom::Current(u16_at(&header,28) as i64))?;
+        let dir = name.ends_with(['/', '\\']);
+        let mut stream = (&mut *f).take(e.csize);
+        match e.method {
+            0 if e.csize == e.usize => emit(&name,dir,e.usize,e.crc,&mut stream)?,
+            8 => {
+                let mut decoder = flate2::read::DeflateDecoder::new(stream);
+                emit(&name,dir,e.usize,e.crc,&mut decoder)?;
+                if decoder.total_in() != e.csize { return Err(bad("ZIP 压缩长度不符")); }
+            }
+            _ => return Err(bad("不支持的压缩方法或长度异常")),
+        }
     }
     Ok(())
 }

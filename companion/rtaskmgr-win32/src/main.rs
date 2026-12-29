@@ -6,6 +6,7 @@ mod data;
 mod draw;
 mod events;
 mod gpu;
+mod locks;
 mod hw;
 mod model;
 mod net;

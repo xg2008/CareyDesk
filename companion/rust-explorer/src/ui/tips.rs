@@ -31,6 +31,7 @@ pub(crate) fn tip_text(k: i32) -> &'static str {
             t!("Удалить", "Delete", ar: "حذف", ja: "削除", pt: "Excluir", zh: "删除", es: "Eliminar", de: "Löschen", fr: "Supprimer", tr: "Sil", tw: "刪除", uk: "Видалити", pl: "Usuń", cs: "Odstranit", ko: "삭제"),
             ps_label(),
             ps_admin_label(),
+            "原地省空间解压",
         ][(k - CMD) as usize],
         _ => "",
     }

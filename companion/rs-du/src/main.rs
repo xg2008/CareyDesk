@@ -63,9 +63,13 @@ fn main() {
         unsafe { windows_sys::Win32::System::Console::SetConsoleTitleW(title.as_ptr()) };
     }
     let a: Vec<String> = std::env::args().skip(1).collect();
+    if a == ["--tools"] || (a.is_empty() && std::io::IsTerminal::is_terminal(&std::io::stdout())) {
+        winrust_common::maintenance::run(winrust_common::launch::downloads_dir());
+        return;
+    }
     let flag = |f: &str| a.iter().any(|x| x == f);
     let Some((drive, top, depth)) = scan_args(a.iter().map(String::as_str)) else {
-        eprintln!("CareyClean [X:] [--top N] [--depth N] [--logical] [--json]");
+        eprintln!("CareyClean --tools | [X:] [--top N] [--depth N] [--logical] [--json]");
         std::process::exit(2);
     };
     let (logical, json) = (flag("--logical"), flag("--json"));

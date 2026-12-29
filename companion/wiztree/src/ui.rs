@@ -139,7 +139,9 @@ unsafe fn paint(hwnd: HWND) {
                     footer_hint(get(Action::DiskUp), get(Action::DiskNextDrive), get(Action::DiskRefresh))
                 });
             }
-            text(&head, RECT { left: (12.0 * k) as i32, top: 0, right: w - 12, bottom: top }, pal.accent, one);
+            let tools = w - (230.0 * k) as i32;
+            text("磁盘维护   ·   查重 / 卸载 / 启动", RECT { left: tools, top: 0, right: w - 12, bottom: top }, pal.accent, one);
+            text(&head, RECT { left: (12.0 * k) as i32, top: 0, right: tools - 8, bottom: top }, pal.accent, one);
             text(&foot, RECT { left: (12.0 * k) as i32, top: h - bot, right: w - 12, bottom: h }, pal.dim, one);
         });
         BitBlt(dc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
@@ -218,6 +220,18 @@ pub(crate) unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
                 0
             }
             WM_LBUTTONDOWN => {
+                let mut rc = RECT::default();
+                GetClientRect(hwnd, &mut rc);
+                let folder = APP.with_borrow(|a| {
+                    let left = rc.right - 230 * a.dpi as i32 / 96;
+                    ((lp as u16 as i32) >= left && ((lp >> 16) as i32) < a.bars().0).then(|| {
+                        a.tree.as_ref().map_or_else(|| format!("{}:\\", a.drive), |t| path_of(&t.recs, a.cur, a.drive).0)
+                    })
+                });
+                if let Some(path) = folder {
+                    std::thread::spawn(move || winrust_common::maintenance::run(path));
+                    return 0;
+                }
                 let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
                 let act = APP.with_borrow_mut(|a| {
                     let id = a.cells[a.hit(lp)?].1;

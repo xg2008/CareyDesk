@@ -176,6 +176,7 @@ pub(super) unsafe fn on_ui(h: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     _ => {}
                 }
             }
+            17 if !in_zip() => jobs::save_space(h as isize, &selected().2),
             15 | 16 => {
                 let dir = cur_dir();
                 if console_dir(&dir) { if wp == 15 { open_ps(h, &dir) } else { open_admin(h, &dir, true) } }

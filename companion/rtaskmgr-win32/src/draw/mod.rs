@@ -268,6 +268,8 @@ mod tests {
         let items = perf_items(&d);
         let (g, n) = (&items[items.len() - 2], &items[items.len() - 1]);
         assert_eq!((g.title.as_str(), g.graphs.len()), ("GPU 0", 6));
+        assert_eq!((g.line2.as_str(), g.graphs[0].right.as_str()), ("N/A (55 °C)", "N/A"));
+        assert_eq!(g.graphs[0].series.len(), 2);
         assert_eq!((n.title.as_str(), n.line2.as_str(), n.graphs.len()), ("NPU 0", "42%", 2));
         assert_eq!(perf_metrics(&d, n.kind), n.metrics());
     }

@@ -1,6 +1,17 @@
 //! rust-explorer: the context menus and "open terminal here".
 //! (split out of main.rs; shares its items through `super::*`).
 
+#[test]
+fn conversion_and_archive_commands_are_distinct_from_shell_actions() {
+    assert_ne!(MENU_SAVE_SPACE, MENU_START_PIN);
+    assert_eq!(format_for(MENU_SAVE_SPACE), None);
+    for (i, (_, target)) in FORMATS.iter().enumerate() {
+        let id = MENU_CONVERT + i as u32;
+        assert!(!share::is_share_id(id));
+        assert_eq!(format_for(id), Some(*target));
+    }
+}
+
 use super::*;
 
 mod launch;
@@ -48,6 +59,16 @@ pub(super) fn zip_menu(h: HWND, paths: &[PathBuf], at: Option<POINT>) {
 }
 
 
+use crate::converter::ConvertTarget as Target;
+pub(crate) const FORMATS: [(&str, Target); 6] = [
+    ("PNG", Target::Png), ("JPG", Target::Jpeg), ("WebP", Target::WebP),
+    ("ICO", Target::Ico), ("BMP", Target::Bmp), ("转 PDF（多选合并）", Target::Pdf),
+];
+
+pub(crate) fn format_for(id: u32) -> Option<Target> {
+    FORMATS.get(id.checked_sub(MENU_CONVERT)? as usize).map(|x| x.1)
+}
+
 /// The short menu for the selection: WinRust's own, so it shows at once. `extra` = the items the long menu has on top,
 /// their labels are reused here. Returns `(picked_id, share_entries)` (id 0: none).
 pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], shortcut: bool, at: Option<POINT>) -> (u32, Vec<share::ShareEntry>) {
@@ -94,6 +115,14 @@ pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], shor
         reuse(MENU_RENAME, "\u{E8AC}");
         menu::item_key(m, MENU_DELETE as usize, "\u{E74D}", delete_label(), 'D');
         menu::sep(m);
+        reuse(MENU_SAVE_SPACE, "\u{E896}");
+        if extra.iter().any(|e| e.0 == MENU_CONVERT) {
+            let sub = CreatePopupMenu();
+            for (i, (label, _)) in FORMATS.iter().enumerate() {
+                menu::item(sub, MENU_CONVERT as usize + i, "", label, false);
+            }
+            menu::submenu(m, "\u{E8B9}", "快捷转换格式", sub);
+        }
         reuse(MENU_EXTRACT, "\u{E896}");
         reuse(MENU_ZIP, "\u{E8B7}");
         reuse(if extra.iter().any(|e| e.0 == MENU_TERM) { MENU_TERM } else { MENU_CMD }, "\u{E756}");
@@ -198,7 +227,11 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
         extra.retain(|(id, _)| *id != MENU_CMD);
     }
     if paths.iter().all(|p| p.is_file() && jobs::is_archive(p)) {
+        if paths.len() == 1 { extra.push((MENU_SAVE_SPACE, "原地省空间解压")); }
         extra.insert(0, (MENU_EXTRACT, t!("Извлечь сюда", "Extract here", ar: "استخراج هنا", ja: "ここに展開", pt: "Extrair aqui", zh: "解压到此处", es: "Extraer aquí", de: "Hier entpacken", fr: "Extraire ici", tr: "Buraya çıkar", tw: "解壓縮至此處", uk: "Розпакувати сюди", pl: "Wyodrębnij tutaj")));
+    }
+    if !paths.is_empty() && paths.iter().all(|p| p.is_file() && !converter::available_targets(p).is_empty()) {
+        extra.push((MENU_CONVERT, "快捷转换格式"));
     }
     // the shell menu has no Rename here (it needs the shell's own folder view to answer it): the same command as F2
     if !paths.is_empty() { extra.push((MENU_RENAME, rename_label())); }
@@ -290,6 +323,8 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
             let dest = jobs::free_name(own, &format!("{base}.zip"), false);
             jobs::zip(h as isize, paths.to_vec(), dest);
         }
+        Ok(sh::MenuChoice::Custom(MENU_SAVE_SPACE)) => jobs::save_space(h as isize, paths),
+        Ok(sh::MenuChoice::Custom(id)) if format_for(id).is_some() => jobs::convert(h as isize, paths.to_vec(), format_for(id).unwrap()),
         Ok(sh::MenuChoice::Custom(MENU_EXTRACT)) => _ = jobs::extract(h as isize, paths.iter().map(|p| (p.clone(), item_folder(dir, p, searching).to_path_buf())).collect()),
         Ok(sh::MenuChoice::EmptyBin) => recycle::empty_from_menu(h),
         Ok(sh::MenuChoice::Dismissed) | Err(_) => {} // keep the selection when no command ran

@@ -36,6 +36,7 @@ pub use row_actions::descendants;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Btn {
     RunTask,
+    FileLocks,
     EndTask,
     Efficiency,
     More,
@@ -150,6 +151,7 @@ impl Ui {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Act {
     RunTask,
+    FileLocks,
     EndTask,
     EndTree,
     Efficiency,
@@ -263,7 +265,7 @@ pub fn col_width(cfg: &store::Settings, page: Page, i: usize, default: f64) -> f
 
 pub(super) fn page_buttons(p: Page) -> Vec<(Btn, &'static str, char)> {
     match p {
-        Page::Processes => vec![(Btn::RunTask, t!("Запустить новую задачу", "Run new task", ar: "تشغيل مهمة جديدة", ja: "新しいタスクの実行", pt: "Executar nova tarefa", zh: "运行新任务", es: "Ejecutar nueva tarea", de: "Neuen Task ausführen", fr: "Exécuter une nouvelle tâche", tr: "Yeni görev çalıştır", tw: "執行新工作", uk: "Запустити нове завдання", pl: "Uruchom nowe zadanie"), '\u{E710}'), (Btn::EndTask, t!("Снять задачу", "End task", ar: "إنهاء المهمة", ja: "タスクの終了", pt: "Finalizar tarefa", zh: "结束任务", es: "Finalizar tarea", de: "Task beenden", fr: "Terminer la tâche", tr: "Görevi sonlandır", tw: "結束工作", uk: "Зняти завдання", pl: "Zakończ zadanie"), '\u{E711}'), (Btn::Efficiency, t!("Режим эффективности", "Efficiency mode", ar: "وضع الكفاءة", ja: "効率モード", pt: "Modo de eficiência", zh: "能效模式", es: "Modo de eficiencia", de: "Effizienzmodus", fr: "Mode d’efficacité", tr: "Verimlilik modu", tw: "效率模式", uk: "Режим ефективності", pl: "Tryb wydajności"), '\u{E945}'), (Btn::More, "", '\u{E712}')],
+        Page::Processes => vec![(Btn::FileLocks, "文件占用", '\u{E72E}'), (Btn::RunTask, t!("Запустить новую задачу", "Run new task", ar: "تشغيل مهمة جديدة", ja: "新しいタスクの実行", pt: "Executar nova tarefa", zh: "运行新任务", es: "Ejecutar nueva tarea", de: "Neuen Task ausführen", fr: "Exécuter une nouvelle tâche", tr: "Yeni görev çalıştır", tw: "執行新工作", uk: "Запустити нове завдання", pl: "Uruchom nowe zadanie"), '\u{E710}'), (Btn::EndTask, t!("Снять задачу", "End task", ar: "إنهاء المهمة", ja: "タスクの終了", pt: "Finalizar tarefa", zh: "结束任务", es: "Finalizar tarea", de: "Task beenden", fr: "Terminer la tâche", tr: "Görevi sonlandır", tw: "結束工作", uk: "Зняти завдання", pl: "Zakończ zadanie"), '\u{E711}'), (Btn::Efficiency, t!("Режим эффективности", "Efficiency mode", ar: "وضع الكفاءة", ja: "効率モード", pt: "Modo de eficiência", zh: "能效模式", es: "Modo de eficiencia", de: "Effizienzmodus", fr: "Mode d’efficacité", tr: "Verimlilik modu", tw: "效率模式", uk: "Режим ефективності", pl: "Tryb wydajności"), '\u{E945}'), (Btn::More, "", '\u{E712}')],
         Page::Users => vec![(Btn::EndTask, t!("Снять задачу", "End task", ar: "إنهاء المهمة", ja: "タスクの終了", pt: "Finalizar tarefa", zh: "结束任务", es: "Finalizar tarea", de: "Task beenden", fr: "Terminer la tâche", tr: "Görevi sonlandır", tw: "結束工作", uk: "Зняти завдання", pl: "Zakończ zadanie"), '\u{E711}'), (Btn::More, "", '\u{E712}')],
         Page::Details => vec![(Btn::RunTask, t!("Запустить новую задачу", "Run new task", ar: "تشغيل مهمة جديدة", ja: "新しいタスクの実行", pt: "Executar nova tarefa", zh: "运行新任务", es: "Ejecutar nueva tarea", de: "Neuen Task ausführen", fr: "Exécuter une nouvelle tâche", tr: "Yeni görev çalıştır", tw: "執行新工作", uk: "Запустити нове завдання", pl: "Uruchom nowe zadanie"), '\u{E710}'), (Btn::EndTask, t!("Снять задачу", "End task", ar: "إنهاء المهمة", ja: "タスクの終了", pt: "Finalizar tarefa", zh: "结束任务", es: "Finalizar tarea", de: "Task beenden", fr: "Terminer la tâche", tr: "Görevi sonlandır", tw: "結束工作", uk: "Зняти завдання", pl: "Zakończ zadanie"), '\u{E711}'), (Btn::More, "", '\u{E712}')],
         Page::Rules => vec![(Btn::RuleDelete, t!("Удалить правило", "Delete rule", ar: "حذف القاعدة", ja: "ルールを削除", pt: "Excluir regra", zh: "删除规则", es: "Eliminar regla", de: "Regel löschen", fr: "Supprimer la règle", tr: "Kuralı sil", tw: "刪除規則", uk: "Видалити правило", pl: "Usuń regułę"), '\u{E74D}'), (Btn::More, "", '\u{E712}')],

@@ -47,6 +47,7 @@ library! {
     fn archive_entry_pathname_w(Entry) -> *const u16;
     fn archive_entry_hardlink_w(Entry) -> *const u16;
     fn archive_entry_filetype(Entry) -> u16;
+    fn archive_entry_size(Entry) -> i64;
     fn archive_entry_mtime(Entry) -> i64;
 }
 
@@ -170,6 +171,49 @@ fn unpack(archive: &Path, out: &Path, p: &Progress, utf8: bool, shown: &mut i64)
     for (d, t) in dirs.into_iter().rev() { set_mtime(&d, t); } // writing into a folder changes its time
     if links > 0 { return Err(links_left_out(links)); }
     Ok(true)
+}
+
+// Saving space requires a stricter reader than ordinary extraction: warnings,
+// unrepresentable names, links and unknown lengths cannot be silently skipped.
+pub(super) fn verified(archive: &Path, out: &mut super::verified::Output<'_>, checksums: Option<Vec<u32>>) -> std::io::Result<()> {
+    use std::io::{self, Read};
+    struct Data<'a>(&'a Reader);
+    impl Read for Data<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let r = self.0;
+            let n = unsafe { (r.0.archive_read_data)(r.1, buf.as_mut_ptr().cast(), buf.len()) };
+            usize::try_from(n).map_err(|_| io::Error::other(r.error()))
+        }
+    }
+    let mut checksums = checksums.map(Vec::into_iter);
+    let r = Reader::open(archive, true).map_err(io::Error::other)?;
+    unsafe {
+        loop {
+            let mut e = std::ptr::null_mut();
+            match (r.0.archive_read_next_header)(r.1, &mut e) {
+                EOF => break,
+                0 if !e.is_null() => {}
+                _ => return Err(io::Error::other(r.error())),
+            }
+            let p = (r.0.archive_entry_pathname_w)(e);
+            if p.is_null() || !(r.0.archive_entry_hardlink_w)(e).is_null() { return Err(io::Error::other("不支持链接或无效条目")); }
+            let n = (0..).take_while(|&i| *p.add(i) != 0).count();
+            let name = String::from_utf16(std::slice::from_raw_parts(p,n)).map_err(io::Error::other)?;
+            let dir = match (r.0.archive_entry_filetype)(e) & 0xf000 {
+                0x4000 => true,
+                0x8000 => false,
+                _ => return Err(io::Error::other("不支持链接或特殊文件")),
+            };
+            let size = u64::try_from((r.0.archive_entry_size)(e)).map_err(io::Error::other)?;
+            let crc = match &mut checksums {
+                Some(values) if !dir => Some(values.next().ok_or_else(|| io::Error::other("RAR 条目不符"))?),
+                _ => None,
+            };
+            out.entry(&name, dir, size, crc, &mut Data(&r))?;
+        }
+    }
+    if checksums.is_some_and(|v| v.len() != 0) { return Err(io::Error::other("RAR 条目缺失")); }
+    Ok(())
 }
 
 fn links_left_out(n: u32) -> String {

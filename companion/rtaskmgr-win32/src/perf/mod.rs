@@ -11,7 +11,11 @@ pub(super) fn wide(s: &str) -> Vec<u16> {
 /// не дал бы отправить его между потоками. Тип тот же, что у PDH_HCOUNTER.
 struct Counter(usize);
 
+mod traffic;
+
+#[derive(Default)]
 pub struct Perf {
+    traffic: traffic::Traffic,
     query: usize, // PDH_HQUERY; usize по той же причине, что и у Counter
     disk_read: Option<Counter>,
     disk_write: Option<Counter>,
@@ -98,13 +102,15 @@ impl Perf {
         unsafe {
             let mut query: PDH_HQUERY = null_mut();
             if PdhOpenQueryW(std::ptr::null(), 0, &mut query) != 0 {
-                return None;
+                // IP Helper is independent of PDH.
+                return Some(Self::default());
             }
             let add = |path: &str| -> Option<Counter> {
                 let mut c: PDH_HCOUNTER = null_mut();
                 (PdhAddEnglishCounterW(query, wide(path).as_ptr(), 0, &mut c) == 0).then_some(Counter(c as usize))
             };
             let p = Perf {
+                traffic: traffic::Traffic::default(),
                 query: query as usize,
                 disk_read: add(r"\PhysicalDisk(_Total)\Disk Read Bytes/sec"),
                 disk_write: add(r"\PhysicalDisk(_Total)\Disk Write Bytes/sec"),
@@ -160,7 +166,7 @@ impl Perf {
             (0..count as usize)
                 .filter_map(|i| {
                     let it = &*items.add(i);
-                    if it.szName.is_null() || it.FmtValue.CStatus != 0 {
+                    if it.szName.is_null() || it.FmtValue.CStatus > 1 {
                         return None;
                     }
                     let mut n = 0;
@@ -175,7 +181,7 @@ impl Perf {
     }
 
     pub fn sample(&mut self) -> Sample {
-        unsafe { PdhCollectQueryData(self.query as PDH_HQUERY) };
+        if self.query != 0 { unsafe { PdhCollectQueryData(self.query as PDH_HQUERY); } }
         let mut s = Sample {
             disk_read: Self::value(&self.disk_read),
             disk_write: Self::value(&self.disk_write),
@@ -193,6 +199,15 @@ impl Perf {
         s.mem_standby = (Self::value(&self.mem_sb_res) + Self::value(&self.mem_sb_norm) + Self::value(&self.mem_sb_core)) as u64;
         s.mem_free = Self::value(&self.mem_free) as u64;
 
+        if let Some(nics) = self.traffic.read() {
+            s.net = nics.iter().max_by(|a,b| (a.rx+a.tx).total_cmp(&(b.rx+b.tx))).cloned();
+            if let Some(n) = s.net.as_ref().filter(|n| n.bw > 0.) {
+                s.net_util = ((n.rx+n.tx)*800./n.bw).min(100.) as f32;
+            }
+            s.nics = nics;
+            return s;
+        }
+        // Retain PDH as a fallback when IP Helper is unavailable.
         let (rx, tx, bw) = (Self::array(&self.net_rx), Self::array(&self.net_tx), Self::array(&self.net_bw));
         let tx: HashMap<String, f64> = tx.into_iter().collect();
         let bw: HashMap<String, f64> = bw.into_iter().collect();
@@ -221,7 +236,7 @@ impl Perf {
 
 impl Drop for Perf {
     fn drop(&mut self) {
-        unsafe { PdhCloseQuery(self.query as PDH_HQUERY) };
+        if self.query != 0 { unsafe { PdhCloseQuery(self.query as PDH_HQUERY); } }
     }
 }
 
@@ -234,6 +249,14 @@ pub use sysinfo::{MemInfo, SysInfo, mem_info, static_info, uptime_secs};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ip_helper_works_without_a_pdh_query() {
+        let mut perf = Perf::default();
+        let sample = perf.sample();
+        assert!(sample.gpus.is_empty());
+        assert!(sample.nics.iter().all(|n| n.rx == 0.0 && n.tx == 0.0));
+    }
 
     #[test]
     fn luid_is_parsed_from_counter_instance_names() {

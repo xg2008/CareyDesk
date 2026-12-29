@@ -24,11 +24,20 @@ impl GraphBuffers {
         }
         let pts = &mut self.polygons[slot];
         pts.clear();
-        pts.reserve(n + 2);
-        pts.extend(data.iter().enumerate().map(|(i, &v)| POINT {
-            x: r.r - ((n - 1 - i) as i32) * r.w() / (CAP as i32 - 1),
-            y: r.b - 1 - ((v / ymax.max(0.001)).clamp(0.0, 1.0) * (r.h() - 2) as f32) as i32,
-        }));
+        // Interpolate wide intervals with a bounded smoothstep, preserving peaks and timestamps.
+        let steps = (r.w() / (CAP as i32 - 1) / 2).clamp(1, 8);
+        pts.reserve(n * steps as usize + 2);
+        for (i, &value) in data.iter().enumerate() {
+            let x = r.r - (n - 1 - i) as i32 * r.w() / (CAP as i32 - 1);
+            let prev = pts.last().map_or(x, |p| p.x);
+            for j in (if i == 0 { steps } else { 1 })..=steps {
+                let t = j as f32 / steps as f32;
+                let a = data[i.saturating_sub(1)];
+                let v = a + (value - a) * t * t * (3. - 2. * t);
+                pts.push(POINT { x: prev + (x-prev)*j/steps,
+                    y: r.b - 1 - ((v / ymax.max(0.001)).clamp(0.0, 1.0) * (r.h() - 2) as f32) as i32 });
+            }
+        }
         pts.push(POINT { x: r.r, y: r.b });
         pts.push(POINT { x: pts[0].x, y: r.b });
         pts

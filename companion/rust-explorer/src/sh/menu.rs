@@ -72,7 +72,7 @@ unsafe fn show_inline(hwnd: HWND, target: &MenuTarget, extra: &[(u32, &str)], pt
         let id = TrackPopupMenuEx(menu, TPM_RETURNCMD.0 | TPM_RIGHTBUTTON.0, pt.x, pt.y, hwnd, None).0;
         let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
         drop(_guard);
-        if id == 0 || extra.iter().any(|e| e.0 as i32 == id) {
+        if id == 0 || extra.iter().any(|e| e.0 as i32 == id || (e.0 == crate::MENU_CONVERT && crate::menus::format_for(id as u32).is_some())) {
             return Ok(if id == 0 { MenuChoice::Dismissed } else { MenuChoice::Custom(id as u32) });
         }
         if id > 0 {
@@ -235,7 +235,7 @@ pub(super) fn show_target(h: *mut c_void, target: MenuTarget, extra: &[(u32, &st
             let _ = PostMessageW(Some(host), WM_NULL, WPARAM(0), LPARAM(0));
             drop(_guard);
 
-            if id == 0 || extra_owned.iter().any(|e| e.0 as i32 == id) {
+            if id == 0 || extra_owned.iter().any(|e| e.0 as i32 == id || (e.0 == crate::MENU_CONVERT && crate::menus::format_for(id as u32).is_some())) {
                 if !desktop && GetForegroundWindow() == host {
                     let _ = SetForegroundWindow(HWND(main_raw as *mut c_void));
                 }

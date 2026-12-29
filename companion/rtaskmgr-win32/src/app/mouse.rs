@@ -221,7 +221,7 @@ pub(super) fn tip_text(s: &str) -> String {
 /// Whether a button above the list can be pressed.
 pub(super) fn enabled(ui: &Ui, _d: &Data, b: Btn) -> bool {
     match b {
-        Btn::RunTask | Btn::More => true,
+        Btn::FileLocks | Btn::RunTask | Btn::More => true,
         Btn::EndTask | Btn::Efficiency | Btn::RuleDelete => ui.sel.is_some(),
     }
 }

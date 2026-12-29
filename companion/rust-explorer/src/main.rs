@@ -43,6 +43,14 @@ mod newfile; // "New" submenu: registry ShellNew file types with their icons, pl
 mod layouts; // desktop icon history, manual checkpoints and undo restore
 mod listing;
 mod date_format;
+include!(concat!(env!("OUT_DIR"), "/modules.rs"));
+
+#[cfg(test)]
+fn test_dir(label: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("carey-files-{label}-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    dir
+}
 mod actions; mod ask_delete; mod icons_only; mod batch_rename; // the question before the Recycle Bin (#1931); Rename: the name box on one item, a window for several
 mod undo; // Ctrl+Z / Ctrl+Y: undo and redo file operations made through this window
 mod menus;

@@ -232,6 +232,10 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                 actions::finish_job_transfer(h, done.err.is_none() && !jobs::last_cancelled());
                 show_pasted(h);
                 ui::status_dirty(h);
+                if let Some(s) = done.notice {
+                    after_job(h);
+                    MessageBoxW(h, w(&s).as_ptr(), w("CareyFiles").as_ptr(), MB_ICONINFORMATION);
+                }
                 if let Some(e) = done.err { MessageBoxW(h, w(&e).as_ptr(), w("CareyFiles").as_ptr(), MB_ICONWARNING); }
                 if let Some(seq) = done.cut { actions::cut_arrived(seq); }
                 if let Some((files, open)) = done.taken { actions::taken(h, files, open); }

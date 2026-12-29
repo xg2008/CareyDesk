@@ -201,6 +201,7 @@ impl App {
             return; // grey; with nothing selected the click says to select a row
         }
         match b {
+            Btn::FileLocks => self.do_act(Act::FileLocks),
             Btn::RunTask => self.do_act(Act::RunTask),
             Btn::EndTask => self.do_act(Act::EndTask),
             Btn::Efficiency => self.do_act(Act::Efficiency),

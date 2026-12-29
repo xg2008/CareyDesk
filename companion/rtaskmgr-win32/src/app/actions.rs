@@ -8,6 +8,7 @@ impl App {
             Act::ShowWindow => return self.show_window(),
             Act::Exit => return self.quit(),
             Act::Go(p) => return self.go_page(p),
+            Act::FileLocks => crate::locks::show(),
             Act::RunTask => {
                 // своё окно ввода: «Выполнить» проводника тянет за собой процесс explorer.exe,
                 // который после закрытия диалога живёт ещё десятки секунд (время жизни COM-сервера)

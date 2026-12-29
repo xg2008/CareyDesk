@@ -70,6 +70,7 @@ impl App {
     pub(super) fn more_menu(&self) -> Vec<MI> {
         let d = self.data.borrow();
         vec![
+            MI::Item("文件占用", Act::FileLocks),
             MI::Item(t!("Запустить новую задачу", "Run new task", ar: "تشغيل مهمة جديدة", ja: "新しいタスクの実行", pt: "Executar nova tarefa", zh: "运行新任务", es: "Ejecutar nueva tarea", de: "Neuen Task ausführen", fr: "Exécuter une nouvelle tâche", tr: "Yeni görev çalıştır", tw: "執行新工作", uk: "Запустити нове завдання", pl: "Uruchom nowe zadanie"), Act::RunTask),
             MI::Item(t!("Экспорт в CSV", "Export to CSV", ar: "تصدير إلى CSV", ja: "CSV にエクスポート", pt: "Exportar para CSV", zh: "导出为 CSV", es: "Exportar a CSV", de: "Als CSV exportieren", fr: "Exporter au format CSV", tr: "CSV'ye aktar", tw: "匯出為 CSV", uk: "Експорт у CSV", pl: "Eksportuj do CSV"), Act::Export),
             MI::Sep,

@@ -105,7 +105,7 @@ mod huffman;
 mod inflate;
 mod made;
 pub use made::Made;
-mod mark;
+pub(crate) mod mark;
 mod names;
 mod pick;
 pub use pick::size_of;
@@ -115,6 +115,7 @@ mod write;
 use deflate::{deflate, CHUNK};
 #[cfg(test)]
 use inflate::{copy_match, inflate};
+pub(crate) use read::verified_entries;
 pub use read::{list_dir, safe_path, split_zip, dos_to_filetime, extract, extract_some, extract_some_with};
 pub(crate) use write::set_mtime;
 pub use write::{Prepared, prepare_bytes, Writer, dos_time};

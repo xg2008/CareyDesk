@@ -243,6 +243,9 @@ pub fn toggle_pause() -> bool {
 
 
 mod archive;
+mod verified;
+mod rar_checks;
+pub use verified::{convert, save_space};
 mod copy;
 mod delete;
 mod tar_rar;

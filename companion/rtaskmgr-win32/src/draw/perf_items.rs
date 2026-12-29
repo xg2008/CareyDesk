@@ -6,6 +6,11 @@ pub(super) fn gb(b: u64) -> String {
     tf!("{} ГБ", "{} GB", ar: "{} GB", ja: "{} GB", pt: "{} GB", zh: "{} GB", es: "{} GB", de: "{} GB", fr: "{} Go", tw: "{} GB", uk: "{} ГБ", pl: "{} GB", dec(b as f64 / 1_073_741_824.0, 1))
 }
 
+fn byte_rate(kbps: f32) -> String {
+    let kb = kbps * 125. / 1024.;
+    if kb < 1024. { format!("{kb:.1} KB/s") } else { format!("{:.2} MB/s", kb / 1024.) }
+}
+
 /// A network rate as Windows' Task Manager writes it: Kbps below 1000, then Mbps, then Gbps. "530544 Kbps" on a gigabit
 /// link was hard to hold against its speed (#457).
 pub(super) fn rate(kbps: f32) -> String {
@@ -129,12 +134,12 @@ pub fn perf_items_for<'a>(d: &'a Data, only: Option<PerfKind>) -> Vec<PerfItem<'
                     kind,
                     title: title.clone(),
                     line1: conn.into(),
-                    line2: tf!("О: {} П: {}", "S: {} R: {}", ar: "S: {} R: {}", ja: "送: {} 受: {}", pt: "E: {} R: {}", zh: "发送：{} 接收：{}", es: "Env.: {} Rec.: {}", fr: "E : {} R : {}", tw: "傳送：{} 接收：{}", uk: "В: {} О: {}", de: "S: {} E: {}", pl: "W: {} O: {}", rate(tx), rate(rx)),
-                    graphs: vec![GraphSpec { label: t!("Пропускная способность", "Throughput", ar: "الإنتاجية", ja: "スループット", pt: "Taxa de transferência", zh: "吞吐量", es: "Rendimiento", de: "Durchsatz", fr: "Débit", tr: "Verim", tw: "輸送量", uk: "Пропускна здатність", pl: "Przepływność").into(), right: rate(ymax), series: vec![(&n.s_rx, col(3)), (&n.s_tx, col(3).lerp(Rgb(255, 255, 255), 0.4))], shade: None, ymax, tag: None }],
+                    line2: tf!("О: {} П: {}", "S: {} R: {}", ar: "S: {} R: {}", ja: "送: {} 受: {}", pt: "E: {} R: {}", zh: "发送：{} 接收：{}", es: "Env.: {} Rec.: {}", fr: "E : {} R : {}", tw: "傳送：{} 接收：{}", uk: "В: {} О: {}", de: "S: {} E: {}", pl: "W: {} O: {}", byte_rate(tx), byte_rate(rx)),
+                    graphs: vec![GraphSpec { label: t!("Пропускная способность", "Throughput", ar: "الإنتاجية", ja: "スループット", pt: "Taxa de transferência", zh: "吞吐量", es: "Rendimiento", de: "Durchsatz", fr: "Débit", tr: "Verim", tw: "輸送量", uk: "Пропускна здатність", pl: "Przepływność").into(), right: format!("{} ({})", byte_rate(ymax), rate(ymax)), series: vec![(&n.s_rx, col(3)), (&n.s_tx, col(3).lerp(Rgb(255, 255, 255), 0.4))], shade: None, ymax, tag: None }],
                     layout: GLayout::Single,
                     big_title: title,
                     device: n.name.clone(),
-                    stats: if !full { vec![] } else { vec![(t!("Отправка", "Send", ar: "إرسال", ja: "送信", pt: "Enviar", zh: "发送", es: "Enviar", de: "Senden", fr: "Envoyés", tr: "Gönder", tw: "傳送", uk: "Надсилання", pl: "Wysyłanie").into(), rate(tx)), (t!("Получение", "Receive", ar: "تلقّي", ja: "受信", pt: "Receber", zh: "接收", es: "Recibir", de: "Empfangen", fr: "Reçus", tr: "Al", tw: "接收", uk: "Отримання", pl: "Odbieranie").into(), rate(rx))] },
+                    stats: if !full { vec![] } else { vec![(t!("Отправка", "Send", ar: "إرسال", ja: "送信", pt: "Enviar", zh: "发送", es: "Enviar", de: "Senden", fr: "Envoyés", tr: "Gönder", tw: "傳送", uk: "Надсилання", pl: "Wysyłanie").into(), byte_rate(tx)), (t!("Получение", "Receive", ar: "تلقّي", ja: "受信", pt: "Receber", zh: "接收", es: "Recibir", de: "Empfangen", fr: "Reçus", tr: "Al", tw: "接收", uk: "Отримання", pl: "Odbieranie").into(), byte_rate(rx))] },
                     stat_cols: 2,
                     facts: if !full { vec![] } else { vec![(t!("Имя адаптера:", "Adapter name:", ar: "اسم المحوّل:", ja: "アダプター名:", pt: "Nome do adaptador:", zh: "适配器名称：", es: "Nombre del adaptador:", de: "Adaptername:", fr: "Nom de l’adaptateur :", tr: "Bağdaştırıcı adı:", tw: "介面卡名稱：", uk: "Назва адаптера:", pl: "Nazwa karty:").into(), n.name.clone()), (t!("Тип подключения:", "Connection type:", ar: "نوع الاتصال:", ja: "接続の種類:", pt: "Tipo de conexão:", zh: "连接类型：", es: "Tipo de conexión:", de: "Verbindungstyp:", fr: "Type de connexion :", tr: "Bağlantı türü:", tw: "連線類型：", uk: "Тип підключення:", pl: "Typ połączenia:").into(), conn.into()), (t!("Скорость канала:", "Link speed:", ar: "سرعة الارتباط:", ja: "リンク速度:", pt: "Velocidade do link:", zh: "链接速度：", es: "Velocidad de vínculo:", de: "Verbindungsgeschwindigkeit:", fr: "Vitesse de liaison :", tr: "Bağlantı hızı:", tw: "連結速度：", uk: "Швидкість каналу:", pl: "Szybkość łącza:").into(), tf!("{:.0} Мбит/с", "{:.0} Mbps", ar: "{:.0} Mbps", ja: "{:.0} Mbps", pt: "{:.0} Mbps", zh: "{:.0} Mbps", es: "{:.0} Mbps", de: "{:.0} Mbit/s", fr: "{ :.0} Mbps", tw: "{:.0} Mbps", uk: "{:.0} Мбіт/с", pl: "{:.0} Mb/s", n.bw / 1e6))] },
                     thumb: None,
@@ -150,6 +155,8 @@ pub fn perf_items_for<'a>(d: &'a Data, only: Option<PerfKind>) -> Vec<PerfItem<'
             PerfKind::Gpu(i) => {
                 let g = &d.gpus[i];
                 let a = &g.adapter;
+                let available = d.sample.gpus.get(&a.luid).is_some_and(|s| !s.types.is_empty());
+                let usage = if available { format!("{:.0}%", g.util) } else { "N/A".into() };
                 let vram = a.dedicated.max(g.reg.vram);
                 let shared_total = a.shared;
                 let temp = g.temp.map(|t| format!("{} °C", dec(t as f64, 0)));
@@ -162,11 +169,16 @@ pub fn perf_items_for<'a>(d: &'a Data, only: Option<PerfKind>) -> Vec<PerfItem<'
                     title: title.clone(),
                     line1: name.clone(),
                     line2: match &temp {
-                        Some(t) => format!("{:.0}% ({t})", g.util),
-                        None => format!("{:.0}%", g.util),
+                        Some(t) => format!("{usage} ({t})"),
+                        None => usage.clone(),
                     },
                     graphs: vec![
-                        gspec("3D", "100%", &g.series.g3d, col(4), 100.0),
+                        GraphSpec {
+                            label: "GPU / 3D".into(),
+                            right: if available { "100%" } else { "N/A" }.into(),
+                            series: vec![(&g.series.total, col(4)), (&g.series.g3d, col(4).lerp(col(3), 0.55))],
+                            shade: None, ymax: 100.0, tag: None,
+                        },
                         gspec(t!("Копирование", "Copy", ar: "نسخ", ja: "コピー", pt: "Copiar", zh: "复制", es: "Copia", de: "Kopieren", fr: "Copie", tr: "Kopyala", tw: "複製", uk: "Копіювання", pl: "Kopiuj"), "100%", &g.series.gcopy, col(4), 100.0),
                         gspec(t!("Видеокодирование", "Video encode", ar: "ترميز الفيديو", ja: "ビデオ エンコード", pt: "Codificação de vídeo", zh: "视频编码", es: "Codificación de video", de: "Videocodierung", fr: "Encodage vidéo", tr: "Video kodlama", tw: "視訊編碼", uk: "Кодування відео", pl: "Kodowanie wideo"), "100%", &g.series.genc, col(4), 100.0),
                         gspec(t!("Видеодекодирование", "Video decode", ar: "فك ترميز الفيديو", ja: "ビデオ デコード", pt: "Decodificação de vídeo", zh: "视频解码", es: "Decodificación de video", de: "Videodecodierung", fr: "Décodage vidéo", tr: "Video çözme", tw: "視訊解碼", uk: "Декодування відео", pl: "Dekodowanie wideo"), "100%", &g.series.gdec, col(4), 100.0),
@@ -177,7 +189,7 @@ pub fn perf_items_for<'a>(d: &'a Data, only: Option<PerfKind>) -> Vec<PerfItem<'
                     big_title: title,
                     device: name.clone(),
                     stats: if !full { vec![] } else { vec![
-                        (t!("Использование", "Utilization", ar: "الاستخدام", ja: "使用率", pt: "Utilização", zh: "利用率", es: "Uso", de: "Auslastung", fr: "Utilisation", tr: "Kullanım", tw: "使用率", uk: "Використання", pl: "Użycie").into(), format!("{:.0}%", g.util)),
+                        (t!("Использование", "Utilization", ar: "الاستخدام", ja: "使用率", pt: "Utilização", zh: "利用率", es: "Uso", de: "Auslastung", fr: "Utilisation", tr: "Kullanım", tw: "使用率", uk: "Використання", pl: "Użycie").into(), usage),
                         (t!("Общая память GPU", "Shared GPU memory", ar: "ذاكرة GPU المشتركة", ja: "共有 GPU メモリ", pt: "Memória compartilhada da GPU", zh: "共享 GPU 内存", es: "Memoria de GPU compartida", de: "Gemeinsam genutzter GPU-Speicher", fr: "Mémoire partagée du GPU", tr: "Paylaşılan GPU belleği", tw: "共用 GPU 記憶體", uk: "Спільна пам'ять GPU", pl: "Współużytkowana pamięć GPU").into(), format!("{}/{}", dec(g.shr_used as f64 / 1_073_741_824.0, 1), gb(shared_total))),
                         (t!("Память GPU", "GPU memory", ar: "ذاكرة GPU", ja: "GPU メモリ", pt: "Memória da GPU", zh: "GPU 内存", es: "Memoria de GPU", de: "GPU-Speicher", fr: "Mémoire du GPU", tr: "GPU belleği", tw: "GPU 記憶體", uk: "Пам'ять GPU", pl: "Pamięć GPU").into(), format!("{}/{}", dec((g.ded_used + g.shr_used) as f64 / 1_073_741_824.0, 1), gb(vram + shared_total))),
                         (t!("Температура GPU", "GPU temperature", ar: "درجة حرارة GPU", ja: "GPU 温度", pt: "Temperatura da GPU", zh: "GPU 温度", es: "Temperatura de la GPU", de: "GPU-Temperatur", fr: "Température du GPU", tr: "GPU sıcaklığı", tw: "GPU 溫度", uk: "Температура GPU", pl: "Temperatura GPU").into(), temp.clone().unwrap_or_else(|| "—".into())),

@@ -31,6 +31,24 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
     match m {
+        Menu::Fence(index) => {
+            use crate::fences::{change, remove};
+            let n = *index;
+            let Some(z) = st.cfg.fences.zones.get(n) else { return vec![] };
+            let mut items = vec![
+                i(g::ADD, "新增分区", Act::AddFence),
+                i(g::EDIT, "重命名", Act::Open(What::RenameFence(n))),
+                i(g::LOCK, if z.locked { "解锁位置" } else { "锁定位置" }, change(n, |z| z.locked ^= true)),
+                i(g::FOLDER, "绑定目录…", Act::Browse(crate::pick::Purpose::Fence(z.id.clone()))),
+            ];
+            if let Some(path) = &z.folder_path {
+                items.push(i(g::RIGHT, "打开目录", Act::Url(path.clone())));
+                items.push(i(g::UNPIN, "改为虚拟分区", change(n, |z| z.folder_path = None)));
+            }
+            items.push(None);
+            items.push(bad(g::DELETE, "删除分区，保留文件", remove(n)));
+            items
+        }
         Menu::DesktopWidget(kind) => {
             use super::desktop_widgets::change;
             use smooth_core::config::WidgetSize::*;

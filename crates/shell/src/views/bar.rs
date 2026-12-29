@@ -748,7 +748,7 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(8.0);
         }
         Pill::Toast => {
-            let Some(Toast { note: n, .. }) = &st.toast else { return };
+            let Some(Toast { note: n, to, .. }) = &st.toast else { return };
             f.gap(16.0);
             f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
                 _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
@@ -760,9 +760,17 @@ fn pill(f: &mut Flow, st: &State) {
             let body = n.body.replace('\n', " · ");
             let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
             f.add(w, |ui, r| {
+                if let To::Output(path) = to {
+                    ui.spot(r, "打开转换结果", 8.0, Act::Url(path.clone()));
+                }
                 ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
                 ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
             });
+            if let To::Output(path) = to {
+                f.add(30.0, |ui, r| {
+                    ui.icon_button(r.center(28.0, 28.0), g::FOLDER, "打开所在目录", Act::Reveal(path.clone()));
+                });
+            }
             f.gap(8.0);
             f.add(30.0, |ui, r| {
                 ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));

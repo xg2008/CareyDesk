@@ -59,8 +59,29 @@ pub fn run(args: &[String]) -> Result<()> {
             };
             return layers(&gfx, staged, icons, &dir, &names, scale);
         }
-        if !has("pl") && matches!(name, "home" | "bar" | "settings-topbar" | "settings-widgets" | "settings-player" | "settings-look" | "settings-tools" | "confirm-uninstall" | "about" | "top-menu") {
+        if !has("pl")
+            && matches!(
+                name,
+                "search-pinyin-doc"
+                    | "settings-search"
+                    | "convert-ring"
+                    | "fences"
+                    | "home"
+                    | "bar"
+                    | "settings-topbar"
+                    | "settings-widgets"
+                    | "settings-player"
+                    | "settings-look"
+                    | "settings-tools"
+                    | "confirm-uninstall"
+                    | "about"
+                    | "top-menu"
+            )
+        {
             smooth_core::i18n::set_lang(smooth_core::config::Lang::Zh, false);
+        }
+        if name == "fences" {
+            return fences(&gfx, &mut st, scale, args.get(1).map_or("out.png", String::as_str));
         }
         if name == "desktop-widgets" {
             pick(&mut st, "player-vinyl");
@@ -150,6 +171,23 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.tab = Tab::Notes;
             What::Home
         }
+        "convert-ring" => {
+            st.ring.files = vec!["海报.png".into(), "现场.jpg".into(), "封面.webp".into()];
+            What::Convert
+        }
+        "search-pinyin-doc" => {
+            st.drafts.insert(Field::Search, TextBox::new("wx"));
+            st.field = Some(Field::Search);
+            for name in ["微信", "微信开发者工具", "企业微信"] {
+                st.apps.push(os::apps::App { id: name.into(), name: name.into(), ..Default::default() });
+            }
+            st.results = crate::search::results(st, "wx");
+            let docs = [("渠道运营手册.pdf", "微信渠道使用 WX 标识，按周汇总访问量。"), ("活动方案.docx", "素材编号 WX-28，周五前完成首轮审核。")]
+                .map(|(name, snippet)| smooth_core::doc_search::DocumentHit { path: std::path::Path::new("文档").join("工作资料").join(name), snippet: snippet.into() });
+            crate::search::merge_files(st, "wx", vec![], docs.to_vec());
+            st.selected = st.results.iter().position(|h| h.kind == crate::search::DOCUMENT).unwrap_or(0);
+            What::Start
+        }
         "start" => What::Start,
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
@@ -191,6 +229,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "about" => What::Settings(Page::About),
+        "settings-search" => {
+            st.cfg.search.doc_search_roots = vec!["桌面".into(), "文档".into()];
+            What::Settings(Page::Search)
+        }
+        "settings-widgets" => {
+            st.cfg.fences.enabled = true;
+            let mut zone = crate::fences::new_zone("常用工作区");
+            zone.folder_path = Some("桌面".into());
+            st.cfg.fences.zones = vec![zone, crate::fences::new_zone("快捷收纳")];
+            What::Settings(Page::Widgets)
+        }
         "settings-tools" => What::Settings(Page::Tools),
         "confirm-uninstall" => What::ConfirmUninstall,
         "top-menu" => What::TopMenu,
@@ -504,6 +553,28 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     });
     out
 }
+fn fences(gfx: &Rc<Gfx>, st: &mut State, scale: f32, path: &str) -> Result<()> {
+    let mut work = crate::fences::new_zone("常用工作区");
+    work.folder_path = Some("桌面".into());
+    st.folders.insert("桌面".into(), ["项目简报.pdf", "工作资料", "季度排期.xlsx", "灵感素材", "产品演示.pptx", "预算表.xlsx", "会议纪要.docx", "封面.png"].map(String::from).to_vec());
+    let mut quick = crate::fences::new_zone("快捷收纳");
+    quick.entries = ["常用工具", "微信.lnk", "设计稿", "参考图.jpg", "工作台.lnk", "本周计划.pdf"].map(String::from).to_vec();
+    let mut folded = crate::fences::new_zone("已归档");
+    folded.collapsed = true;
+    folded.locked = true;
+    st.cfg.fences.zones = vec![work, quick, folded];
+    let ctx = Ctx { apps: 0, monitor: 1, w: 752.0, h: 392.0 };
+    let (w, h) = ((ctx.w * scale) as u32, (ctx.h * scale) as u32);
+    let bgra = gfx.offscreen(w, h, scale, |p| {
+        p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x304a70)), (0.54, rgb(0x685785)), (1.0, rgb(0xb46a7f))], true);
+        for (i, r) in [rect(40.0, 40.0, 328.0, 240.0), rect(384.0, 40.0, 328.0, 240.0), rect(40.0, 300.0, 328.0, 44.0)].into_iter().enumerate() {
+            glass(p, st, r, 22.0);
+            p.inner(r, |p| crate::fences::draw(&mut Ui::new(p, st, ctx), i));
+        }
+    })?;
+    os::image::save_png(std::path::Path::new(path), &Pixels { w, h, bgra })
+}
+
 fn gallery(gfx: &Rc<Gfx>, st: &State, scale: f32, path: &str) -> Result<()> {
     use smooth_core::config::{DesktopWidgetKind::*, WidgetSize::*};
     let (w, h) = ((1104.0 * scale) as u32, (672.0 * scale) as u32);
@@ -535,7 +606,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
         None => (1920.0, 130.0),
         Some(What::TopBar) => (ctx.w, 88.0),
         Some(What::Player { fullscreen: true }) => (ctx.w, ctx.h),
-        Some(x @ What::Settings(Page::Look | Page::TopBar | Page::Player | Page::Widgets | Page::Tools | Page::About)) => {
+        Some(x @ What::Settings(Page::Look | Page::TopBar | Page::Player | Page::Widgets | Page::Tools | Page::Search | Page::About)) => {
             // Include all rows in the exported picture without changing the live viewport.
             let (width, height) = views::size(st, sh, ctx, x);
             let mut extra = 0.0;
@@ -798,7 +869,19 @@ mod tests {
         let gfx = Gfx::new()?;
         let mut st = demo(true, None, None);
         let ctx = Ctx { apps: 0, monitor: 1, w: 1280.0, h: 720.0 };
-        for name in ["player-vinyl", "player-cover", "player-full", "settings-topbar", "settings-player", "settings-widgets", "settings-look", "settings-tools", "confirm-uninstall", "about"] {
+        for name in [
+            "player-vinyl",
+            "player-cover",
+            "player-full",
+            "settings-topbar",
+            "settings-player",
+            "settings-widgets",
+            "settings-look",
+            "settings-search",
+            "settings-tools",
+            "confirm-uninstall",
+            "about",
+        ] {
             let page = pick(&mut st, name).unwrap().remove(0);
             let (w, h) = views::size(&st, &gfx.shared, ctx, &page);
             gfx.offscreen(w as u32, h as u32, 1.0, |p| {
@@ -827,7 +910,8 @@ mod tests {
                             What::Settings(Page::Player) => assert!(buttons.iter().any(|s| matches!(s.act, Act::Submit(Field::QishuiShare)))),
                             What::Settings(Page::Widgets) => assert!(buttons.iter().any(|s| matches!(s.act, Act::Submit(Field::CountdownDate)))),
                             What::Settings(Page::Tools) => {
-                                assert_eq!(buttons.iter().filter(|s| matches!(s.act, Act::Set(_))).count(), 4);
+                                assert_eq!(buttons.iter().filter(|s| matches!(s.act, Act::Set(_))).count(), 5);
+                                assert!(buttons.iter().any(|s| matches!(s.act, Act::Open(What::Convert))));
                                 assert!(buttons.iter().any(|s| matches!(&s.act, Act::Url(url) if url == "ms-settings:defaultapps")));
                             }
                             What::Settings(Page::About) => assert!(buttons.iter().any(|s| matches!(s.act, Act::Open(What::ConfirmUninstall)))),

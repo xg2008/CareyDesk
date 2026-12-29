@@ -273,7 +273,7 @@ impl App {
             _ => None,
         };
         if self.soft {
-            let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(crate::overlay::panel_owner) == Some(i)));
+            let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || (s==Slot::Sheet && self.panel()==Some(&What::Convert)) || matches!(s, Slot::Bar(i) if self.panel().and_then(crate::overlay::panel_owner) == Some(i)));
             match (&windows, self.panel()) {
                 (Some(a), Some(What::Windows(b))) if a == b => self.cancel(Tick::Unhover),
                 // From one app to the next without waiting.
@@ -605,6 +605,11 @@ impl App {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].point(x, y);
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
+        if self.screens[n].surface(slot).is_some_and(|s| s.what == What::Start) && !self.st.draft(Field::Search).trim().is_empty() && self.st.results.len() > crate::views::start::ROWS {
+            self.st.selected = self.st.selected.saturating_add_signed(-(delta.signum() as isize)).min(self.st.results.len() - 1);
+            self.dirty |= topic::SEARCH;
+            return;
+        }
         if search_wheel(slot, delta) {
             return self.island_search(n);
         }
@@ -769,7 +774,7 @@ impl App {
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
-                let n = self.st.results.len().min(crate::views::start::ROWS);
+                let n = self.st.results.len();
                 if n > 0 {
                     self.st.selected = (self.st.selected + if k == VK_UP { n - 1 } else { 1 }) % n;
                     self.dirty |= topic::SEARCH;
@@ -987,6 +992,7 @@ impl App {
                     toggle(self, What::Start)
                 }
             }
+            Key::Convert => toggle(self, What::Convert),
             Key::Search => toggle(self, What::Start),
             Key::Clips => toggle(self, What::Clips),
             Key::Quick => toggle(self, What::Quick(Quick::Main)),
@@ -1130,6 +1136,14 @@ impl App {
     // Dragging from other programs.
 
     pub fn dragged(&mut self, h: isize, at: Option<(i32, i32)>) {
+        if at.is_some_and(|point| self.ring_drag(h, point, false)) {
+            return;
+        }
+        if at.is_none() && self.panel() == Some(&What::Convert) {
+            self.st.ring.hover = None;
+            self.after(Tick::Unhover, 500);
+            self.dirty |= topic::VIEW;
+        }
         let Some(n) = self.index(h) else { return };
         match at {
             Some((x, y)) => {

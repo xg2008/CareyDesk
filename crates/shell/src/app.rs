@@ -67,6 +67,7 @@ pub enum Tick {
     Switcher,
     Apps,
     Files,
+    Folders,
     Towns,
     Rescan,
     Weather,
@@ -153,6 +154,9 @@ pub struct App {
     pub motion: Motion,
     pub run: Run,
     pub link: Link,
+    pub drag_images: Vec<String>,
+    pub folder_scan: bool,
+    documents: jobs::Documents,
     rx: Receiver<Msg>,
     host: isize,
     pub to: Services,
@@ -309,6 +313,9 @@ impl App {
             to,
             screens: vec![],
             widgets: Default::default(),
+            drag_images: vec![],
+            folder_scan: false,
+            documents: Default::default(),
             shown: Shown::default(),
             dirty: topic::ALL,
             timers: vec![],
@@ -379,7 +386,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Folders, Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -692,10 +699,17 @@ impl App {
                     self.after(Tick::Apps, ms);
                 }
             }
+            Tick::Folders => self.scan_folders(),
             Tick::Files => {
                 let q = self.st.draft(Field::Search).trim().to_string();
-                if self.st.cfg.search.files && q.chars().count() >= 2 {
-                    jobs::files(&self.link, q);
+                if self.panel() == Some(&What::Start) {
+                    let s = &self.st.cfg.search;
+                    if s.doc_content_search_enabled && crate::search::document_query(&q).is_some() {
+                        self.documents.request(&self.link, q.clone(), s.doc_search_roots.clone());
+                    }
+                    if s.files && q.chars().count() >= 2 && !q.starts_with("doc:") {
+                        jobs::files(&self.link, q, if s.pinyin_search_enabled { s.doc_search_roots.clone() } else { vec![] });
+                    }
                 }
             }
             Tick::Towns => {
@@ -846,7 +860,14 @@ impl App {
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
-            Ev::Drop(h, files, text) => self.dropped(h, files, text),
+            Ev::DragFiles(files) => self.drag_images = if crate::convert::images(&files) { files } else { vec![] },
+            Ev::Drop(h, point, files, text) => {
+                self.drag_images = if crate::convert::images(&files) { files.clone() } else { vec![] };
+                if !self.ring_drag(h, point, true) && !self.fence_drop(h, &files) {
+                    self.dropped(h, files, text);
+                }
+                self.drag_images.clear();
+            }
             Ev::Drag(h, at) => self.dragged(h, at),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
             e => self.input(e),
@@ -963,6 +984,24 @@ impl App {
         let st = &mut self.st;
         match m {
             Msg::ExitFailed => self.say("未能完全退出", "Windows 拒绝操作或无法安全识别进程"),
+            Msg::Selected(purpose, paths) => self.selected_paths(purpose, paths),
+            Msg::Converted(title, body, path) => {
+                self.say(&title, &body);
+                if let (Some(t), Some(path)) = (&mut self.st.toast, path) {
+                    t.to = To::Output(path);
+                }
+            }
+            Msg::Folders(folders) => {
+                self.folder_scan = false;
+                if st.folders != folders {
+                    st.folders = folders;
+                    self.dirty |= topic::LISTS;
+                }
+            }
+            Msg::CopiedIntoFence(count, failed) => {
+                self.say("分区收纳", &format!("已复制 {count} 项，跳过 {failed} 项"));
+                self.after(Tick::Folders, 0);
+            }
             Msg::Key(k) => self.key(k),
             Msg::Players(players) => {
                 st.players = players;
@@ -1138,10 +1177,14 @@ impl App {
                 self.dirty |= topic::SEARCH;
             }
             Msg::Files(q, v) => {
-                if st.draft(Field::Search).trim() == q {
-                    st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
-                    st.results.extend(v.iter().map(crate::search::file_hit));
-                    crate::search::sort(&mut st.results);
+                if st.cfg.search.files && st.draft(Field::Search).trim() == q {
+                    crate::search::merge_files(st, &q, v, vec![]);
+                    self.dirty |= topic::SEARCH;
+                }
+            }
+            Msg::Documents(q, v) => {
+                if st.cfg.search.doc_content_search_enabled && st.draft(Field::Search).trim() == q {
+                    crate::search::merge_files(st, &q, vec![], v);
                     self.dirty |= topic::SEARCH;
                 }
             }
@@ -1374,7 +1417,12 @@ impl App {
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
-        if on && !self.game && (g.win_key || g.alt_tab || g.media_keys || clips) {
+        let search = &self.st.cfg.search;
+        let ms = if on && search.double_ctrl_enabled { search.double_ctrl_ms } else { 0 };
+        keys::DOUBLE_CTRL_MS.store(ms, Relaxed);
+        let ring = on && self.st.cfg.converter.ring_enabled;
+        keys::CONVERT.store(ring, Relaxed);
+        if on && !self.game && (g.win_key || g.alt_tab || g.media_keys || clips || ms > 0 || ring) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1735,6 +1783,12 @@ impl App {
         let watch = matches!(w, What::Quick(Quick::Sound));
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
+            What::RenameFence(i) => {
+                if let Some(zone) = self.st.cfg.fences.zones.get(*i) {
+                    self.st.drafts.insert(Field::FenceName, TextBox::new(&zone.title));
+                    self.set_field(Some(Field::FenceName));
+                }
+            }
             What::Start => {
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
@@ -1803,6 +1857,10 @@ impl App {
         self.close_menu();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
+        if p.what == What::Convert {
+            self.st.ring = Default::default();
+            self.drag_images.clear();
+        }
         self.commit_field();
         self.set_field(None);
         self.forget_password();
@@ -2154,6 +2212,9 @@ impl App {
     pub fn set(&mut self, f: impl FnOnce(&mut Config)) {
         let was = self.st.cfg.clone();
         f(&mut self.st.cfg);
+        if was.fences.zones.len() == self.st.cfg.fences.zones.len() && was.fences != self.st.cfg.fences {
+            self.widgets.remember_locked(&mut self.st.cfg.fences.zones);
+        }
         self.st.cfg.repair();
         let now = self.st.cfg.clone();
         if was == now {
@@ -2196,13 +2257,21 @@ impl App {
             let g = &c.general;
             (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.bar.reserve_space, c.bar.hide)
         };
+        if was.fences != now.fences {
+            self.st.fence_pages.clear();
+            self.after(Tick::Folders, 0);
+        }
         if was.top_bar != now.top_bar {
             if was.top_bar.reserve_space != now.top_bar.reserve_space || was.top_bar.enabled != now.top_bar.enabled {
                 self.reserve();
             }
             self.look_around();
         }
-        if g(&was) != g(&now) {
+        if g(&was) != g(&now)
+            || was.search.double_ctrl_enabled != now.search.double_ctrl_enabled
+            || was.search.double_ctrl_ms != now.search.double_ctrl_ms
+            || was.converter.ring_enabled != now.converter.ring_enabled
+        {
             self.take_over();
             self.look_around();
         }
@@ -2305,7 +2374,7 @@ impl App {
 }
 
 fn needs_all_screens(cfg: &Config) -> bool {
-    cfg.bar.all_screens || cfg.top_bar.enabled && cfg.top_bar.all_screens || cfg.widgets.items.iter().any(|w| w.enabled)
+    cfg.fences.enabled || cfg.bar.all_screens || cfg.top_bar.enabled && cfg.top_bar.all_screens || cfg.widgets.items.iter().any(|w| w.enabled)
 }
 
 /// Start the interface and stay in it until the end.

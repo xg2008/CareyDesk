@@ -18,6 +18,7 @@ pub enum Key {
     Quick,
     Tray,
     Search,
+    Convert,
     /// Win+V: what was copied.
     Clips,
     /// Alt+Tab pressed; true goes backwards.
@@ -29,6 +30,38 @@ pub enum Key {
     VolumeUp,
     VolumeDown,
     Mute,
+}
+
+/// Zero disables detection. A release completes a tap, so Ctrl+key never races the shortcut.
+pub static DOUBLE_CTRL_MS: AtomicU32 = AtomicU32::new(0);
+pub static CONVERT: AtomicBool = AtomicBool::new(false);
+
+#[derive(Debug, Default)]
+struct CtrlTaps {
+    press: Option<(VIRTUAL_KEY, u32)>,
+    last: Option<u32>,
+}
+
+impl CtrlTaps {
+    fn event(&mut self, key: VIRTUAL_KEY, down: bool, time: u32, limit: u32, blocked: bool) -> bool {
+        if limit == 0 || blocked || !matches!(key, VK_LCONTROL | VK_RCONTROL | VK_CONTROL) {
+            *self = Self::default();
+        } else if down {
+            if self.press.is_some() {
+                *self = Self::default();
+            } else {
+                self.press = Some((key, time));
+            }
+        } else if self.press.take().is_some_and(|(k, start)| k == key && time.wrapping_sub(start) <= 400) {
+            if self.last.take().is_some_and(|prev| time.wrapping_sub(prev) <= limit) {
+                return true;
+            }
+            self.last = Some(time);
+        } else {
+            self.last = None;
+        }
+        false
+    }
 }
 
 pub static WIN: AtomicBool = AtomicBool::new(false);
@@ -50,6 +83,7 @@ pub fn since_snip() -> Option<u64> {
 /// What to do with one key event. No system calls, so it can be tested.
 #[derive(Debug)]
 struct Machine {
+    taps: CtrlTaps,
     win: bool,
     /// Something else was pressed while Win was down, and Windows saw it.
     used: bool,
@@ -64,7 +98,7 @@ struct Machine {
 }
 impl Default for Machine {
     fn default() -> Self {
-        Self { win: false, used: false, kept: false, alt: false, shift: false, alt_kept: false, down: [false; 256], eaten: [false; 256] }
+        Self { taps: CtrlTaps::default(), win: false, used: false, kept: false, alt: false, shift: false, alt_kept: false, down: [false; 256], eaten: [false; 256] }
     }
 }
 #[derive(Debug, PartialEq, Default)]
@@ -191,6 +225,7 @@ impl Machine {
         if self.win {
             if !self.alt && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize] {
                 let k = match vk {
+                    0x49 if self.shift && CONVERT.load(Relaxed) => Some(Key::Convert),
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
                     _ if !on.win => None,
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
@@ -261,7 +296,16 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                             p(Key::SwitchDone);
                         }
                     }
-                    let v = m.step(k.vkCode as u16, down, &on);
+                    let limit = DOUBLE_CTRL_MS.load(Relaxed);
+                    let blocked = k.flags.contains(LLKHF_INJECTED)
+                        || (down
+                            && matches!(v, VK_LCONTROL | VK_RCONTROL | VK_CONTROL)
+                            && (held(VK_SHIFT) || held(VK_MENU) || held(VK_LWIN) || held(VK_RWIN) || m.down.iter().any(|&pressed| pressed)));
+                    let tapped = m.taps.event(v, down, k.time, limit, blocked);
+                    let mut v = m.step(k.vkCode as u16, down, &on);
+                    if tapped {
+                        v.key = Some(Key::Search);
+                    }
                     if let (Some(key), Some(p)) = (v.key, post.as_ref()) {
                         // Before the shell gets to it, so the next key already goes to the switcher.
                         if matches!(key, Key::Switch(_)) {
@@ -324,6 +368,27 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_two_clean_short_taps_trigger_search() {
+        let mut taps = CtrlTaps::default();
+        let (l, r) = (VK_LCONTROL, VK_RCONTROL);
+        let mut event = |k, d, t| taps.event(k, d, t, 350, false);
+        assert!(!event(l, true, 0) && !event(l, false, 40) && !event(r, true, 100) && event(r, false, 160));
+        assert!(!event(l, true, 200) && !event(l, false, 210) && !event(l, true, 600) && !event(l, false, 620));
+        assert!(!event(l, true, 700) && !event(l, false, 1101) && !event(r, true, 1120) && !event(r, false, 1160));
+        for key in [VK_C, VK_V, VK_A, VK_LSHIFT, VK_RCONTROL] {
+            let mut taps = CtrlTaps::default();
+            for (i, (k, d)) in [(l, true), (l, false), (l, true), (key, true), (key, false), (l, false), (l, true), (l, false)].into_iter().enumerate() {
+                assert!(!taps.event(k, d, i as u32 * 20, 350, false));
+            }
+        }
+        for (limit, blocked) in [(0, false), (350, true)] {
+            let mut taps = CtrlTaps::default();
+            for i in 0..4 {
+                assert!(!taps.event(l, i % 2 == 0, i * 20, limit, blocked));
+            }
+        }
+    }
     const ALL: On = On { win: true, alt_tab: true, volume: true, clips: true, switching: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on)).collect()

@@ -23,6 +23,10 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 /// Everything that arrives from other threads.
 pub enum Msg {
+    Selected(crate::pick::Purpose, Vec<String>),
+    Converted(String, String, Option<String>),
+    Folders(std::collections::HashMap<String, Vec<String>>),
+    CopiedIntoFence(usize, usize),
     ExitFailed,
     Key(os::keys::Key),
     Lyrics(String, Vec<LyricsSource>, Option<SyncedLyrics>),
@@ -54,6 +58,7 @@ pub enum Msg {
     Name(String, String),
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),
+    Documents(String, Vec<smooth_core::doc_search::DocumentHit>),
     Weather(Option<Weather>),
     Towns(Vec<Town>),
     Events(Vec<Event>),
@@ -319,14 +324,51 @@ pub fn wallpapers(link: &Link) {
     thread("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(60))));
 }
 
+// A single cache and worker for the lifetime of the shell. Drain superseded requests.
+#[derive(Default)]
+pub struct Documents(Option<Sender<(String, Vec<String>)>>);
+impl Documents {
+    pub fn request(&mut self, link: &Link, q: String, roots: Vec<String>) {
+        let tx = self.0.get_or_insert_with(|| {
+            let (tx, rx) = channel::<(String, Vec<String>)>();
+            let link = link.clone();
+            std::thread::Builder::new()
+                .name("document-search".into())
+                .spawn(move || {
+                    let mut index = smooth_core::doc_search::DocumentIndex::default();
+                    while let Ok(first) = rx.recv() {
+                        let (q, roots) = rx.try_iter().last().unwrap_or(first);
+                        if let Some(term) = crate::search::document_query(&q) {
+                            let timeout = if q.starts_with("doc:") { 2500 } else { 650 };
+                            let docs = index.search(&roots, term, Duration::from_millis(timeout), 7);
+                            link.send(Msg::Documents(q, docs));
+                        }
+                    }
+                })
+                .ok();
+            tx
+        });
+        let _ = tx.send((q, roots));
+    }
+}
+
 static QUERY: AtomicU64 = AtomicU64::new(0);
-pub fn files(link: &Link, query: String) {
+pub fn files(link: &Link, query: String, roots: Vec<String>) {
     let link = link.clone();
     let turn = QUERY.fetch_add(1, SeqCst) + 1;
     thread("files", move || {
         const MAX: usize = 8;
         // Something else may be typed in the meantime.
         let current = || QUERY.load(SeqCst) == turn;
+        if !roots.is_empty() && query.bytes().any(|b| b.is_ascii_alphabetic()) {
+            let names = os::files::pinyin_names(&roots, &query, MAX, current);
+            if current() && !names.is_empty() {
+                link.send(Msg::Files(query.clone(), names));
+            }
+        }
+        if !current() {
+            return;
+        }
         let mut hits = os::files::search(&query, MAX).unwrap_or_default();
         if current() {
             link.send(Msg::Files(query.clone(), hits.clone()));

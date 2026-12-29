@@ -56,3 +56,45 @@ fn find(dir: &str, filter: &str, max: usize) -> Result<Vec<Hit>> {
         .filter(|h| !h.path.is_empty() && !OF_NO_USE.iter().any(|p| h.path.contains(p)))
         .collect())
 }
+
+/// Windows Search cannot retrieve a Chinese filename from its initials.
+/// Limit the supplemental walk to user search roots and skip reparse points.
+pub fn pinyin_names(roots: &[String], query: &str, limit: usize, current: impl Fn() -> bool) -> Vec<Hit> {
+    use std::{
+        os::windows::fs::MetadataExt,
+        path::PathBuf,
+        time::{Duration, Instant},
+    };
+    let until = Instant::now() + Duration::from_millis(160);
+    let mut dirs: std::collections::VecDeque<_> = roots.iter().map(PathBuf::from).collect();
+    let mut found = vec![];
+    while let Some(dir) = dirs.pop_front() {
+        if !current() || Instant::now() >= until {
+            break;
+        }
+        if !dir.symlink_metadata().is_ok_and(|m| m.file_attributes() & 0x1400 == 0) {
+            continue;
+        }
+        let Ok(entries) = dir.read_dir() else { continue };
+        for file in entries.flatten() {
+            if !current() || Instant::now() >= until {
+                break;
+            }
+            let Ok(meta) = file.metadata() else { continue };
+            if meta.file_attributes() & 0x1402 != 0 {
+                continue;
+            }
+            if meta.is_dir() {
+                dirs.push_back(file.path());
+            }
+            let name = file.file_name().to_string_lossy().into_owned();
+            if !name.is_ascii() {
+                if let Some(m) = smooth_core::pinyin::match_query(&name, query) {
+                    found.push((m.score, Hit { name, path: file.path().to_string_lossy().into_owned(), folder: meta.is_dir() }));
+                }
+            }
+        }
+    }
+    found.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    found.into_iter().take(limit).map(|(_, h)| h).collect()
+}

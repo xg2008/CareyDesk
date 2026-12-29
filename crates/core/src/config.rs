@@ -550,6 +550,8 @@ pub struct DesktopFenceZone {
     #[serde(default)]
     pub folder_path: Option<String>,
     #[serde(default)]
+    pub placed: bool,
+    #[serde(default)]
     pub x: f32,
     #[serde(default)]
     pub y: f32,
@@ -563,6 +565,9 @@ pub struct DesktopFenceZone {
     pub locked: bool,
     #[serde(default = "zone_icon_size")]
     pub icon_size: u16,
+    /// Virtual shortcuts, preserved when temporarily bound to a directory.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<String>,
     /// Suggestions only. Loading a zone never moves files.
     #[serde(default)]
     pub rules: Vec<String>,
@@ -584,6 +589,7 @@ impl Default for DesktopFenceZone {
             id: String::new(),
             title: String::new(),
             folder_path: None,
+            placed: false,
             x: 0.0,
             y: 0.0,
             width: zone_width(),
@@ -591,6 +597,7 @@ impl Default for DesktopFenceZone {
             collapsed: false,
             locked: false,
             icon_size: zone_icon_size(),
+            entries: vec![],
             rules: vec![],
         }
     }

@@ -41,6 +41,14 @@ impl App {
             }
         }
         match a {
+            Act::Browse(purpose) => crate::pick::browse(self.link.clone(), purpose),
+            Act::Convert(target) => self.convert(target),
+            Act::AddFence => self.add_fence(),
+            Act::FencePage(i, next) => {
+                let page = self.st.fence_pages.entry(i).or_default();
+                *page = if next { page.saturating_add(1) } else { page.saturating_sub(1) };
+                self.dirty |= topic::LISTS;
+            }
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
@@ -887,6 +895,16 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
+            Field::FenceName => {
+                if let Some(What::RenameFence(i)) = self.panel().cloned().filter(|_| !text.is_empty()) {
+                    self.set(|c| {
+                        if let Some(z) = c.fences.zones.get_mut(i) {
+                            z.title = text
+                        }
+                    });
+                    self.close(true);
+                }
+            }
             Field::QishuiShare => self.import_lyrics(Some(text), false),
             Field::CountdownTitle => self.set_field(Some(Field::CountdownDate)),
             Field::CountdownDate => {

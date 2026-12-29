@@ -63,7 +63,7 @@ pub fn panel_owner(w: &What) -> Option<Island> {
     }
 }
 pub fn in_the_middle(w: &What) -> bool {
-    matches!(w, What::ConfirmUninstall | What::Settings(_) | What::Welcome(_) | What::Switcher | What::Player { .. })
+    matches!(w, What::Convert | What::RenameFence(_) | What::ConfirmUninstall | What::Settings(_) | What::Welcome(_) | What::Switcher | What::Player { .. })
 }
 
 /// How much of the bar a screen shows.
@@ -448,6 +448,7 @@ impl Overlay {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
                 What::Player { fullscreen: true } => rect(0.0, 0.0, s.0, s.1),
+                What::Convert if p.from.w == 1.0 => rect((p.from.x - s.0 / 2.0).clamp(0.0, (cx.ctx.w - s.0).max(0.0)), (p.from.y - s.1 / 2.0).clamp(0.0, (cx.ctx.h - s.1).max(0.0)), s.0, s.1),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 _ if p.top => layout::below(cx.ctx, p.from, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
@@ -686,7 +687,11 @@ impl Overlay {
             let f = self.surface(s)?;
             let below = || matches!(f.what, What::Island(_)).then(|| self.to_the_edge(st, f.rect)).filter(|e| e.contains(x, y)).map(|_| (x - f.rect.x, f.rect.h / 2.0));
             let (lx, ly) = f.local(x, y).or_else(below)?;
-            let hit = f.page.hit(lx, ly);
+            let hit = if f.what == What::Convert {
+                st.ring.hit(lx, ly).and_then(|target| f.page.out.spots.iter().position(|s| matches!(s.act,Act::Convert(t) if t==target))).map(Place::Chrome).or_else(|| f.page.hit(lx, ly))
+            } else {
+                f.page.hit(lx, ly)
+            };
             (s != Slot::TopBar || hit.is_some()).then_some((s, hit))
         })
     }

@@ -16,11 +16,11 @@ const NAV: f32 = 216.0;
 const ROW_PAD: f32 = 16.0;
 const ROW_RADIUS: f32 = 14.0;
 
-fn page(p: Page) -> (char, &'static str) {
+pub fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::TopBar => (g::WINDOW, "顶栏与灵动岛"),
         Page::Player => (g::HEADPHONES, "播放器与歌词"),
-        Page::Widgets => (g::APPS, "桌面小组件"),
+        Page::Widgets => (g::APPS, "小组件与收纳分区"),
         Page::General => (g::SETTINGS, tr("General")),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
@@ -265,6 +265,28 @@ fn rows(l: &mut List, p: Page) {
             l.button("沉浸模式", "", "进入全屏歌词", Act::Open(What::Player { fullscreen: true }));
         }
         Page::Widgets => {
+            let f = &cfg.fences;
+            l.section("桌面收纳");
+            l.toggle("收纳分区", "双击标题栏卷起，拖动边缘调整大小", f.enabled, crate::fences::toggle);
+            if f.enabled {
+                l.button("虚拟分区", "拖入文件只添加快捷方式，原文件留在原处", "新增分区", Act::AddFence);
+                for (i, z) in f.zones.iter().enumerate() {
+                    let detail = z.folder_path.as_deref().unwrap_or("虚拟分区");
+                    if let Some(mut r) = l.row(&z.title, detail, 194.0) {
+                        for (glyph, label, act) in [
+                            (g::DELETE, "删除分区，保留文件", crate::fences::remove(i)),
+                            (g::EDIT, "重命名", Act::Open(What::RenameFence(i))),
+                            (g::FOLDER, "绑定目录", Act::Browse(crate::pick::Purpose::Fence(z.id.clone()))),
+                            (if z.locked { g::LOCK } else { g::PIN }, "锁定或解锁位置", crate::fences::change(i, |z| z.locked ^= true)),
+                            (if z.collapsed { g::DOWN } else { g::UP }, "卷起或展开", crate::fences::change(i, |z| z.collapsed ^= true)),
+                        ] {
+                            l.ui.icon_button(r.cut_right(38.0).center(32.0, 32.0), glyph, label, act).tip = Some(label.into());
+                        }
+                    }
+                }
+                l.note("绑定目录后，拖入的文件会复制到该目录，重名文件会跳过。右键分区可解除绑定。");
+            }
+            l.section("小组件布局");
             let w = &cfg.widgets;
             l.toggle("锁定小组件位置", "", w.locked, |c| c.widgets.locked ^= true);
             l.toggle("模拟表盘时钟", "", w.clock_analog, |c| c.widgets.clock_analog ^= true);
@@ -531,6 +553,29 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
         }
         Page::Search => {
+            let s = &cfg.search;
+            l.section("快速搜索");
+            l.toggle("双击 Ctrl 打开搜索", "左右 Ctrl 均可，组合键和长按不会触发", s.double_ctrl_enabled, |c| c.search.double_ctrl_enabled ^= true);
+            if s.double_ctrl_enabled {
+                l.pick("双击间隔", "毫秒", picks!(s.double_ctrl_ms, search.double_ctrl_ms; "250" => 250, "350" => 350, "500" => 500));
+            }
+            l.toggle("拼音首字母与全拼", "输入 wx 或 weixin 查找微信", s.pinyin_search_enabled, |c| c.search.pinyin_search_enabled ^= true);
+            l.toggle("Office 与 PDF 正文", "输入至少两个字符，或用 doc:关键词 只查正文", s.doc_content_search_enabled, |c| c.search.doc_content_search_enabled ^= true);
+            if s.doc_content_search_enabled || (s.files && s.pinyin_search_enabled) {
+                l.button("本地搜索目录", "用于拼音文件名与文档内容检索", "添加目录", Act::Browse(crate::pick::Purpose::Documents));
+                for (i, dir) in s.doc_search_roots.iter().enumerate() {
+                    l.button(
+                        dir,
+                        "",
+                        "移除",
+                        Act::Set(Rc::new(move |c| {
+                            if i < c.search.doc_search_roots.len() {
+                                c.search.doc_search_roots.remove(i);
+                            }
+                        })),
+                    );
+                }
+            }
             l.section(tr("Search"));
             l.pick(
                 tr("Search the web with"),
@@ -693,6 +738,17 @@ fn rows(l: &mut List, p: Page) {
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::Tools => {
+            let cv = &cfg.converter;
+            l.section("图片格式转换");
+            l.toggle("拖拽转换环", "拖入底栏、灵动岛或分区图片按钮", cv.ring_enabled, |c| c.converter.ring_enabled ^= true);
+            if cv.ring_enabled {
+                l.button("离线转换", "Win + Shift + I  ·  多张图片可合并为 PDF", "打开转换环", Act::Open(What::Convert));
+                let path = cv.output_mode.output_dir().and_then(|p| p.to_str());
+                l.button("输出目录", path.unwrap_or("原图所在目录"), "选择目录", Act::Browse(crate::pick::Purpose::Output));
+                if path.is_some() {
+                    l.button("跟随原图", "", "恢复默认", Act::Set(Rc::new(|c| c.converter.output_mode = OutputMode::SameDirectory)));
+                }
+            }
             let t = &cfg.tools;
             let status = |exe| if smooth_platform::tools::tool_path(exe).is_some() { tr("Installed") } else { tr("Not found") };
             l.section(tr("Image viewer"));

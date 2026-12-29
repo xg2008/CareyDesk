@@ -54,6 +54,8 @@ pub mod topic {
 pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
     match w {
+        What::Convert => "图片格式转换".into(),
+        What::RenameFence(_) => "重命名分区".into(),
         What::TopBar => "菜单栏".into(),
         What::TopIsland(_) => "灵动岛".into(),
         What::TopMenu => "CareyDesk".into(),
@@ -84,6 +86,7 @@ pub fn topics(w: &What) -> u32 {
     use smooth_core::config::Island as I;
     use topic::*;
     match w {
+        What::Convert | What::RenameFence(_) => VIEW | EDIT,
         What::TopBar => CLOCK | APPS | NET | SOUND | POWER | WEATHER | PRIVACY | VIEW,
         What::TopIsland(_) => PILL | TIMER | NOTES | SOUND | MEDIA | ICONS | VIEW | LYRICS,
         What::IslandMedia => MEDIA | ICONS | VIEW | LYRICS,
@@ -182,6 +185,8 @@ pub fn key(st: &State, w: &What) -> Key {
 /// Size in units of the interface, before scaling.
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
+        What::Convert => crate::convert::SIZE,
+        What::RenameFence(_) => (360.0, 148.0),
         What::TopBar => (ctx.w, topbar::HEIGHT),
         What::TopIsland(_) => {
             let r = topbar::island_rect(st, ctx.w);
@@ -236,6 +241,8 @@ pub fn radius(w: &What, _h: f32) -> f32 {
 
 pub fn draw(ui: &mut Ui, w: &What) {
     match w {
+        What::Convert => crate::convert::draw(ui),
+        What::RenameFence(_) => crate::fences::rename(ui),
         What::TopBar => topbar::draw(ui),
         What::TopIsland(_) => topbar::island(ui),
         What::TopMenu => topbar::menu(ui),

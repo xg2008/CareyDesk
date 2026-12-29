@@ -94,10 +94,55 @@ pub fn file_hit(f: &smooth_platform::files::Hit) -> Hit {
     h
 }
 
+pub const DOCUMENT: &str = "文档内容";
+
+pub fn document_query(q: &str) -> Option<&str> {
+    let q = q.trim();
+    if let Some(term) = q.strip_prefix("doc:") {
+        return (!term.trim().is_empty()).then_some(term.trim());
+    }
+    (q.chars().count() >= 2).then_some(q)
+}
+
+fn rank(q: &str, name: &str, pinyin: bool) -> Option<i32> {
+    let literal = search::score(q, name);
+    if !pinyin || name.is_ascii() {
+        return literal;
+    }
+    literal.max(smooth_core::pinyin::match_query(name, q).map(|m| m.score))
+}
+
+pub fn merge_files(st: &mut State, query: &str, files: Vec<smooth_platform::files::Hit>, docs: Vec<smooth_core::doc_search::DocumentHit>) {
+    if query != st.draft(Field::Search).trim() {
+        return;
+    }
+    let selected = st.results.get(st.selected).filter(|_| st.selected != 0).map(|h| (h.title.clone(), h.icon.clone()));
+    let same_path = |a: &IconRef, b: &IconRef| matches!((a,b),(IconRef::File(x),IconRef::File(y)) if x.eq_ignore_ascii_case(y));
+    for f in files {
+        let mut h = file_hit(&f);
+        h.score = rank(query, &f.name, st.cfg.search.pinyin_search_enabled).unwrap_or(160).clamp(120, 900) - 60;
+        if !st.results.iter().any(|r| same_path(&r.icon, &h.icon)) {
+            st.results.push(h);
+        }
+    }
+    for d in docs {
+        let path = d.path.to_string_lossy().into_owned();
+        let name = d.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let mut h = file_hit(&smooth_platform::files::Hit { name, path, folder: false });
+        h.kind = DOCUMENT;
+        h.sub = d.snippet;
+        h.score = 220;
+        st.results.retain(|r| !same_path(&r.icon, &h.icon));
+        st.results.push(h);
+    }
+    sort(&mut st.results);
+    st.selected = selected.and_then(|(title, icon)| st.results.iter().position(|h| h.icon == icon && h.title == title)).unwrap_or(0);
+}
+
 /// Everything that can be answered at once. Files arrive later, from `file_hit`.
 pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let q = query.trim();
-    if q.is_empty() {
+    if q.is_empty() || q.starts_with("doc:") {
         return vec![];
     }
     let mut v = vec![];
@@ -114,14 +159,16 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     if let Some((name, url)) = search::shortcut(q) {
         v.push(hit(&format!("{}: {}", name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
     }
+    let score = |name: &str| rank(q, name, st.cfg.search.pinyin_search_enabled);
     for a in &st.apps {
-        if let Some(s) = search::score(q, &a.name) {
+        let alias = if a.name.eq_ignore_ascii_case("wechat") || a.name.eq_ignore_ascii_case("weixin") { score("微信") } else { None };
+        if let Some(s) = score(&a.name).max(alias) {
             // Something already open or pinned is more likely to be meant.
             let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
             v.push(app_hit(st, &a.id, s + known));
         }
     }
-    let commands: [(&'static str, char, Act); 13] = [
+    let commands: [(&'static str, char, Act); 12] = [
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),
@@ -133,25 +180,50 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Screenshot", g::PICTURE, Act::Url("ms-screenclip:".into())),
         ("Clipboard", g::STASH, Act::Open(What::Clips)),
         ("Colour picker", g::PICKER, Act::ColorPicker),
-        ("Task Manager", g::SPEED, Act::Url("taskmgr.exe".into())),
         ("Weather", g::SUN, Act::Open(What::Weather)),
     ];
     for (name, glyph, act) in commands {
         if name == "Weather" && st.weather.is_none() {
             continue;
         }
-        if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
+        if let Some(s) = score(tr(name)).max(score(name)) {
             v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
         }
     }
     for (name, url, glyph) in PAGES {
-        if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
+        if let Some(s) = score(tr(name)).max(score(name)) {
             v.push(hit(tr(name), tr("Windows settings"), IconRef::Glyph(*glyph), tr("Settings"), Act::Url(url.to_string()), s - 45));
+        }
+    }
+    let manager = if st.cfg.tools.enable_task_manager { Act::TaskManager } else { Act::Url("taskmgr.exe".into()) };
+    for (name, alias, glyph, act) in [
+        ("文件管理器", "CareyFiles", g::FOLDER, Act::Files),
+        ("任务管理器", "Task Manager CareyTaskMgr", g::SPEED, manager),
+        ("磁盘分析", "CareyDisk", g::DISK, Act::DiskAnalyzer),
+        ("磁盘清理", "CareyClean", g::DISK, Act::DiskCleaner),
+        ("计算器", "Calculator", g::CALC, Act::Url("calc.exe".into())),
+        ("图片格式转换", "convert", g::PICTURE, Act::Open(What::Convert)),
+    ] {
+        if matches!(act, Act::Open(What::Convert)) && !st.cfg.converter.ring_enabled {
+            continue;
+        }
+        if let Some(s) = score(name).max(score(alias)) {
+            if !v.iter().any(|h| h.title == name || h.title.eq_ignore_ascii_case(alias)) {
+                v.push(hit(name, smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 20));
+            }
+        }
+    }
+    for page in Page::ALL {
+        let (glyph, name) = crate::views::settings::page(page);
+        if let Some(s) = score(name) {
+            if !v.iter().any(|h| h.title == name) {
+                v.push(hit(name, smooth_core::APP, IconRef::Glyph(glyph), tr("Settings"), Act::Open(What::Settings(page)), s - 35));
+            }
         }
     }
     for w in &st.wins {
         if q.chars().count() >= 3 {
-            if let Some(s) = search::score(q, &w.title).filter(|s| *s > 100) {
+            if let Some(s) = score(&w.title).filter(|s| *s > 100) {
                 let id = st.owner.get(&w.hwnd).cloned().unwrap_or_default();
                 v.push(hit(&w.title, &st.app_name(&id), IconRef::App(id), tr("Open window"), Act::Window(w.hwnd), s - 70));
             }
@@ -167,11 +239,18 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
 }
 pub fn sort(v: &mut [Hit]) {
     v.sort_by(|a, b| b.score.cmp(&a.score).then(a.title.len().cmp(&b.title.len())));
+    // Reserve up to two rows on the first page for the document group.
+    let Some(first) = v.iter().position(|h| h.kind == DOCUMENT) else { return };
+    let count = v[first..].iter().take_while(|h| h.kind == DOCUMENT).count();
+    let at = crate::views::start::ROWS - count.min(2);
+    if first > at {
+        v[at..first + count].rotate_right(count);
+    }
 }
 /// Recompute search results after the app list changed, keeping file hits that arrived earlier.
 pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
     let mut v = results(st, query);
-    if !v.is_empty() {
+    if !query.trim().is_empty() {
         v.extend(previous.iter().filter(|h| matches!(h.icon, IconRef::File(_))).cloned());
         sort(&mut v);
     }
@@ -186,6 +265,31 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
+    }
+    #[test]
+    fn pinyin_and_document_groups_share_one_ranking() {
+        let mut st = state();
+        st.apps.push(smooth_platform::apps::App { id: "wechat".into(), name: "微信".into(), ..Default::default() });
+        for (q, expected) in [("wx", "微信"), ("weixin", "微信"), ("jsq", "计算器"), ("wj", "文件管理器"), ("rw", "任务管理器")] {
+            assert_eq!(results(&st, q)[0].title, expected);
+        }
+        st.cfg.search.pinyin_search_enabled = false;
+        assert!(!results(&st, "wx").iter().any(|h| h.title == "微信"));
+        assert_eq!(document_query("doc: 文"), Some("文"));
+        assert_eq!(document_query("文"), None);
+        assert!(results(&st, "doc:文").is_empty());
+        st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("note"));
+        st.results = results(&st, "note");
+        let doc = smooth_core::doc_search::DocumentHit { path: "notes.pdf".into(), snippet: "note text".into() };
+        merge_files(&mut st, "note", vec![], vec![doc]);
+        merge_files(&mut st, "note", vec![smooth_platform::files::Hit { name: "notes.pdf".into(), path: "notes.pdf".into(), folder: false }], vec![]);
+        assert_eq!(st.results[0].title, "Notepad");
+        assert_eq!(st.results.iter().filter(|h| h.title == "notes.pdf").count(), 1);
+        assert_eq!(st.results.iter().find(|h| h.kind == DOCUMENT).unwrap().sub, "note text");
+        let top = st.results[0].clone();
+        st.results.extend(vec![top; 10]);
+        sort(&mut st.results);
+        assert!(st.results.iter().take(crate::views::start::ROWS).any(|h| h.kind == DOCUMENT));
     }
     #[test]
     fn the_obvious_answer_comes_first() {

@@ -68,6 +68,7 @@ impl IDropTarget_Impl for Target_Impl {
             }
         }
         if self.good.get() {
+            push(Ev::DragFiles(d.as_ref().map(files).unwrap_or_default()));
             push(Ev::Drag(self.win, Some(self.over(pt))));
         }
         Ok(())
@@ -105,7 +106,7 @@ impl IDropTarget_Impl for Target_Impl {
             }
             let f = files(d);
             let t = if f.is_empty() { text(d) } else { None };
-            push(Ev::Drop(self.win, f, t));
+            push(Ev::Drop(self.win, self.over(pt), f, t));
         }
         Ok(())
     }

@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 /// Something that can be shown in a piece of glass.
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
+    Convert,
+    RenameFence(usize),
     TopBar,
     TopIsland(smooth_core::config::IslandStyle),
     TopMenu,
@@ -67,6 +69,7 @@ pub enum Quick {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
+    Fence(usize),
     DesktopWidget(smooth_core::config::DesktopWidgetKind),
     App(String),
     StartApp(String),
@@ -132,6 +135,7 @@ pub enum Tab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
+    FenceName,
     QishuiShare,
     CountdownTitle,
     CountdownDate,
@@ -180,6 +184,10 @@ pub type Change = Rc<dyn Fn(&mut Config)>;
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
+    Browse(crate::pick::Purpose),
+    Convert(smooth_core::converter::ConvertTarget),
+    AddFence,
+    FencePage(usize, bool),
     None,
     Open(What),
     Toggle(What),
@@ -342,6 +350,7 @@ pub enum To {
     Sender,
     /// A thread of T3 Code.
     Thread(String),
+    Output(String),
     Update,
 }
 
@@ -411,6 +420,9 @@ pub enum Pill {
 }
 
 pub struct State {
+    pub ring: crate::convert::Ring,
+    pub folders: HashMap<String, Vec<String>>,
+    pub fence_pages: HashMap<usize, usize>,
     pub cfg: Config,
     pub uninstall_data: bool,
     pub look: os::util::SystemLook,
@@ -520,6 +532,9 @@ impl State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
         State {
+            ring: Default::default(),
+            folders: Default::default(),
+            fence_pages: Default::default(),
             pal: Palette::with_preset(true, accent, cfg.look.tint, cfg.look.preset),
             cfg,
             uninstall_data: false,

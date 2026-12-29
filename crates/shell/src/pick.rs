@@ -12,6 +12,39 @@ use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+#[derive(Clone)]
+pub enum Purpose {
+    Images,
+    Output,
+    Documents,
+    Fence(String),
+}
+
+pub fn browse(link: Link, purpose: Purpose) {
+    smooth_platform::util::thread("picker", move || {
+        let paths = selected(matches!(purpose, Purpose::Images)).unwrap_or_default();
+        link.send(Msg::Selected(purpose, paths));
+    });
+}
+
+fn selected(images: bool) -> Option<Vec<String>> {
+    unsafe {
+        CoUninitialize();
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
+        let flags = if images {
+            d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("图片"), pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.ico;*.webp;*.gif") }]).ok()?;
+            FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST
+        } else {
+            FOS_PICKFOLDERS
+        };
+        d.SetOptions(d.GetOptions().ok()? | flags | FOS_FORCEFILESYSTEM).ok()?;
+        d.Show(None).ok()?;
+        let items = d.GetResults().ok()?;
+        (0..items.GetCount().ok()?).map(|i| items.GetItemAt(i).ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)).collect()
+    }
+}
+
 /// Blocks, so call it on its own thread.
 pub fn file() -> Option<String> {
     unsafe {

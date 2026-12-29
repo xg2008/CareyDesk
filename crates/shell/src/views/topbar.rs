@@ -195,8 +195,12 @@ pub fn island(ui: &mut Ui) {
             let close = row.cut_right(26.0);
             let title = if n.title.is_empty() { &n.app } else { &n.title };
             let text = if n.body.is_empty() { title.clone() } else { format!("{title} · {}", n.body.replace('\n', " ")) };
+            if let To::Output(path) = &t.to {
+                ui.icon_button(row.cut_right(28.0), g::FOLDER, "打开所在目录", Act::Reveal(path.clone()));
+            }
             ui.text(&text, row, 12.5, 550, c.text);
             let act = match &t.to {
+                To::Output(path) => Act::Url(path.clone()),
                 To::Sender => Act::NoteOpen(n.id),
                 To::Thread(id) => Act::Agent(id.clone()),
                 To::Update => Act::Open(What::Update),

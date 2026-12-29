@@ -155,7 +155,11 @@ fn results(ui: &mut Ui, mut a: Rect) {
         ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
         return;
     }
-    for (i, h) in st.results.iter().take(ROWS).enumerate() {
+    let from = st.selected.saturating_add(1).saturating_sub(ROWS);
+    if st.results.len() > ROWS {
+        ui.right(&format!("{} / {}", st.selected + 1, st.results.len()), foot, 11.5, 400, c.dim);
+    }
+    for (i, h) in st.results.iter().enumerate().skip(from).take(ROWS) {
         let r = a.cut_top(ROW);
         let q = r.inset(0.0, 1.5);
         if i == st.selected {
@@ -163,6 +167,12 @@ fn results(ui: &mut Ui, mut a: Rect) {
         }
         let s = ui.spot(q, &format!("{}. {}", h.title, h.kind), 13.0, Act::Result(i));
         s.role = Role::Radio(i == st.selected);
+        if let IconRef::File(path) = &h.icon {
+            if h.kind == crate::search::DOCUMENT {
+                s.tip = Some(path.clone());
+                s.detail = format!("{path}  {}", h.sub);
+            }
+        }
         s.alt = match (&h.act, &h.icon) {
             (Act::Launch(id), _) => Act::Open(What::Menu(Menu::StartApp(id.clone()))),
             (_, IconRef::File(p)) => Act::Open(What::Menu(Menu::File(p.clone()))),
@@ -192,6 +202,11 @@ fn results(ui: &mut Ui, mut a: Rect) {
     }
     side.cut_top(10.0);
     ui.center(&h.title, side.cut_top(24.0), 16.0, 600, c.text);
+    if let IconRef::File(path) = &h.icon {
+        if h.kind == crate::search::DOCUMENT {
+            ui.center(path, side.cut_top(20.0), 11.5, 400, c.dim);
+        }
+    }
     ui.center(if h.sub.is_empty() { h.kind } else { &h.sub }, side.cut_top(20.0), 12.0, 400, c.dim);
     side.cut_top(12.0);
     ui.button(side.cut_top(36.0), None, tr("Open"), Kind::Primary, Act::Result(st.selected));

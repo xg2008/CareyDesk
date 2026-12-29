@@ -340,6 +340,11 @@ mod tests {
         for tag in ["v2.00", "v2.0.0"] {
             assert!(version_matches("CareyDesk 2.0.0", release::Version::parse(tag).unwrap()));
         }
+        for tag in ["v2.11", "v2.1.1"] {
+            let patch = release::Version::parse(tag).unwrap();
+            assert!(version_matches("CareyDesk 2.1.1", patch));
+            assert!(!version_matches("CareyDesk 2.1.0", patch));
+        }
         let v = release::Version(2, 1, 0);
         for tag in ["v2.10", "v2.1.0"] {
             assert!(version_matches("CareyDesk 2.1.0", release::Version::parse(tag).unwrap()));

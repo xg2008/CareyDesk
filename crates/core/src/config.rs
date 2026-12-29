@@ -63,8 +63,11 @@ fn enabled() -> bool {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TopBarCfg {
-    #[serde(default = "enabled")]
+    #[serde(default)]
     pub enabled: bool,
+    // Absent on profiles saved before 2.1.1. New profiles already use the new default.
+    #[serde(default)]
+    pub v211_topbar_default_off: bool,
     #[serde(default)]
     pub all_screens: bool,
     #[serde(default)]
@@ -92,7 +95,8 @@ pub struct TopBarCfg {
 impl Default for TopBarCfg {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
+            v211_topbar_default_off: true,
             all_screens: false,
             reserve_space: false,
             hide_in_fullscreen: true,
@@ -847,10 +851,23 @@ impl Config {
 
     /// One bad value must not throw away the whole file, so each section is read on its own.
     pub fn parse(text: &str) -> Config {
-        if let Some(config) = Self::from_json(text) {
-            return config;
+        Self::decode(text, None).unwrap_or_default()
+    }
+
+    fn decode(text: &str, migrate_to: Option<&Path>) -> Option<Self> {
+        if text.trim_start().starts_with('{') {
+            let mut config: Self = serde_json::from_str(text).ok()?;
+            let legacy = !config.top_bar.v211_topbar_default_off;
+            config.repair();
+            if let Some(local) = migrate_to.filter(|_| legacy) {
+                let _ = config.save(local);
+            }
+            return Some(config);
         }
-        let Ok(t) = text.parse::<toml::Table>() else { return Config::default() };
+        let mut t = text.parse::<toml::Table>().ok()?;
+        if let Some(local) = migrate_to {
+            Self::migrate_top_bar(&mut t, local);
+        }
         fn section<T: for<'a> Deserialize<'a> + Default + Serialize>(t: &toml::Table, k: &str) -> T {
             let Some(v) = t.get(k) else { return T::default() };
             if let Ok(x) = v.clone().try_into() {
@@ -886,9 +903,13 @@ impl Config {
             ai: section(&t, "ai"),
         };
         c.repair();
-        c
+        Some(c)
     }
     pub fn repair(&mut self) {
+        if !self.top_bar.v211_topbar_default_off {
+            self.top_bar.enabled = false;
+            self.top_bar.v211_topbar_default_off = true;
+        }
         // Migrate partial lists without losing existing priorities or placements.
         let mut seen = Vec::new();
         self.lyrics.sources.retain(|s| {
@@ -962,25 +983,36 @@ impl Config {
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
-    fn from_json(text: &str) -> Option<Self> {
-        if !text.trim_start().starts_with('{') {
-            return None;
+    // Update only the two affected keys. A roaming profile is imported into the local directory.
+    fn migrate_top_bar(table: &mut toml::Table, local: &Path) {
+        let Some(top) = table.entry("top_bar").or_insert_with(|| toml::Value::Table(Default::default())).as_table_mut() else { return };
+        if top.get("v211_topbar_default_off").and_then(toml::Value::as_bool) == Some(true) {
+            return;
         }
-        let mut config: Self = serde_json::from_str(text).ok()?;
-        config.repair();
-        Some(config)
+        top.insert("enabled".into(), false.into());
+        top.insert("v211_topbar_default_off".into(), true.into());
+        if let Ok(updated) = toml::to_string_pretty(table) {
+            // A failed write is retried at next startup. The current session still uses the new default.
+            let _ = crate::store::write_atomic(local, updated.as_bytes());
+        }
     }
 
     pub fn load(path: &Path) -> Config {
-        let Some(t) = crate::store::read(path) else { return Config::default() };
-        if let Some(config) = Self::from_json(&t) {
-            return config;
-        }
-        if t.parse::<toml::Table>().is_err() {
+        Self::read_profile(path, None)
+    }
+
+    /// Only the running shell persists the migration. Setup and trial runs remain read-only.
+    pub fn load_at_startup(path: &Path, local: &Path) -> Config {
+        Self::read_profile(path, Some(local))
+    }
+
+    fn read_profile(path: &Path, migrate_to: Option<&Path>) -> Config {
+        let Some(text) = crate::store::read(path) else { return Config::default() };
+        Self::decode(&text, migrate_to).unwrap_or_else(|| {
             // A slip made by hand would otherwise be lost for good with the next change.
             let _ = std::fs::copy(path, path.with_extension("broken.toml"));
-        }
-        Config::parse(&t)
+            Config::default()
+        })
     }
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
@@ -1097,14 +1129,51 @@ mod tests {
     }
 
     #[test]
+    fn default_profile_uses_only_the_bottom_bar() {
+        for c in [Config::default(), Config::parse(""), Config::parse("[top_bar]\nreserve_space = true")] {
+            assert_eq!(c.bar.edge, Edge::Bottom);
+            assert!(!c.top_bar.enabled && !c.bottom_status_deduped());
+            assert!(c.show_home_media() && !c.alerts_in_top_island());
+        }
+    }
+
+    #[test]
+    fn legacy_top_bar_is_reset_once_and_opt_in_survives_restart() {
+        let dir = crate::test_dir("v211-top-bar");
+        let roaming = dir.join("roaming.toml");
+        let local = dir.join("config.toml");
+        for legacy in [
+            "[home]\nmedia = true",
+            "[top_bar]\nenabled = true\nreserve_space = true",
+            "[top_bar]\nenabled = true\nauto_dedup_bottom_status = true\nroute_alerts_to_island = true",
+            "[top_bar]\nenabled = false",
+            r#"{"top_bar":{"enabled":true}}"#,
+        ] {
+            std::fs::write(&roaming, legacy).unwrap();
+            let mut cfg = Config::load_at_startup(&roaming, &local);
+            assert!(!cfg.top_bar.enabled && cfg.top_bar.v211_topbar_default_off);
+            assert_eq!(cfg.top_bar.reserve_space, legacy.contains("reserve_space"));
+            assert_eq!(std::fs::read_to_string(&roaming).unwrap(), legacy);
+            let saved = std::fs::read_to_string(&local).unwrap();
+            assert!(saved.contains("v211_topbar_default_off = true"));
+            assert_eq!(Config::load_at_startup(&local, &local), cfg);
+            cfg.top_bar.enabled = true;
+            cfg.save(&local).unwrap();
+            assert_eq!(Config::load_at_startup(&local, &local), cfg);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn top_bar_routing_respects_independent_preferences() {
         let mut c = Config::default();
         c.home.media = true;
+        c.top_bar.enabled = true;
         assert!(!c.show_home_media() && c.alerts_in_top_island() && c.bottom_status_deduped());
         c.top_bar.route_alerts_to_island = false;
         c.top_bar.auto_dedup_bottom_status = false;
         assert!(!c.show_home_media() && !c.alerts_in_top_island() && !c.bottom_status_deduped());
-        c.top_bar = TopBarCfg { island_enabled: false, ..Default::default() };
+        c.top_bar = TopBarCfg { enabled: true, island_enabled: false, ..Default::default() };
         assert!(c.show_home_media() && !c.alerts_in_top_island() && !c.bottom_status_deduped());
         c.top_bar = TopBarCfg { enabled: false, ..Default::default() };
         assert!(c.show_home_media() && !c.alerts_in_top_island() && !c.bottom_status_deduped());

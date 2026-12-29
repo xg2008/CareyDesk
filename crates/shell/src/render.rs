@@ -120,6 +120,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "topbar" | "island" | "island-media" | "notch" | "player" | "player-vinyl" | "player-full" | "player-cover" => {
             st.code = None;
+            st.cfg.top_bar.enabled = matches!(name, "topbar" | "island" | "island-media" | "notch");
             st.in_use.camera.push("Camera.exe".into());
             st.in_use.microphone.push("Meeting.exe".into());
             let t = st.track.as_ref()?;

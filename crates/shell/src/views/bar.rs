@@ -320,6 +320,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     s.detail = detail;
                 }
             };
+            // Quick settings hosts the full tray even when no icons have been pinned.
+            if !st.cfg.top_bar.enabled {
+                chunk(f, tr("In the background"), tr("Quick settings").into(), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
+                    f.icon(g::UP, 12.0, status_fg);
+                });
+            }
             // Live foreground IME chunk (click to open IME control panel above)
             let ime_label = if st.ime.chinese { "中文输入" } else { "英文输入" };
             chunk(f, "输入法状态与切换", ime_label.into(), Act::Toggle(What::Widget(Island::DeskIme)), &mut |f| {

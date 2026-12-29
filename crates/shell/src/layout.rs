@@ -172,6 +172,16 @@ mod tests {
     }
 
     #[test]
+    fn default_dock_has_one_status_and_desktop_button_and_no_top_bar() {
+        let (mut ctx, st) = screen(1920.0, 1080.0);
+        assert!(!crate::views::topbar::enabled(&st, ctx.monitor));
+        let row = islands(&st, &shared(), &mut ctx, None);
+        for item in [Island::Pill, Island::Status, Island::DeskHome] {
+            assert_eq!(row.iter().filter(|i| i.0 == item).count(), 1, "{item:?}");
+        }
+    }
+
+    #[test]
     fn status_and_alerts_return_without_rewriting_the_dock() {
         let (mut ctx, mut st) = screen(1920.0, 1080.0);
         let sh = shared();

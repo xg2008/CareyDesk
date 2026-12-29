@@ -60,7 +60,7 @@ clipboard = true
     assert_eq!(c.bar.tray_pins, ["chat.exe"]);
     assert!(c.home.todo && c.home.calendar && c.feeds.clipboard && c.home.media);
     assert_eq!(c.feeds.calendars, ["https://example.invalid/team.ics"]);
-    assert!(!c.show_home_media());
+    assert!(c.show_home_media() && !c.bottom_status_deduped() && !c.alerts_in_top_island());
     c.save(&cfg).unwrap();
     assert_eq!(Config::load(&cfg), c);
     assert!(!cfg.with_extension("broken.toml").exists());

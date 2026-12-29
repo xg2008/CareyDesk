@@ -240,13 +240,18 @@ pub fn file(name: &str) -> PathBuf {
 
 // Match CareyFiles when upgrading from a roaming profile. Future saves stay local.
 pub fn load_config() -> Config {
-    let local = file("config.toml");
-    let roaming = std::env::var_os("APPDATA").map(PathBuf::from).map(|dir| dir.join(smooth_core::APP).join("config.toml"));
-    load_profile(&local, roaming.as_deref().filter(|_| std::env::var_os("SMOOTH_HOME").is_none()))
+    read_config(false)
 }
 
-fn load_profile(local: &std::path::Path, roaming: Option<&std::path::Path>) -> Config {
-    Config::load(roaming.filter(|path| !local.exists() && path.is_file()).unwrap_or(local))
+fn read_config(startup: bool) -> Config {
+    let local = file("config.toml");
+    let roaming = std::env::var_os("APPDATA").map(PathBuf::from).map(|dir| dir.join(smooth_core::APP).join("config.toml"));
+    load_profile(&local, roaming.as_deref().filter(|_| std::env::var_os("SMOOTH_HOME").is_none()), startup)
+}
+
+fn load_profile(local: &std::path::Path, roaming: Option<&std::path::Path>, startup: bool) -> Config {
+    let path = roaming.filter(|path| !local.exists() && path.is_file()).unwrap_or(local);
+    if startup { Config::load_at_startup(path, local) } else { Config::load(path) }
 }
 
 #[test]
@@ -255,12 +260,12 @@ fn setup_and_startup_respect_photo_opt_out() {
     std::fs::create_dir(&root).unwrap();
     let local = root.join("local.toml");
     let roaming = root.join("roaming.toml");
-    let enabled = || load_profile(&local, Some(&roaming)).tools.photo_viewer_default;
+    let enabled = || load_profile(&local, Some(&roaming), false).tools.photo_viewer_default;
     assert!(enabled());
     let off = "[tools]\nphoto_viewer_default = false\n";
     std::fs::write(&roaming, off).unwrap();
     assert!(!enabled());
-    assert!(load_profile(&local, None).tools.photo_viewer_default);
+    assert!(load_profile(&local, None, false).tools.photo_viewer_default);
     std::fs::write(&local, "[tools]").unwrap();
     assert!(enabled());
     std::fs::write(&local, off).unwrap();
@@ -272,7 +277,7 @@ fn setup_and_startup_respect_photo_opt_out() {
 impl App {
     pub fn new(run: Run) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
-        let cfg = load_config();
+        let cfg = read_config(!run.trial);
         let look = util::system_look();
         win::register()?;
         let host = win::host()?;

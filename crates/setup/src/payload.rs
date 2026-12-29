@@ -128,25 +128,25 @@ mod tests {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         for name in FILES.iter().map(|s| s.to_string()).chain(tools::COMPANIONS.iter().chain(tools::NOTICES).map(|n| format!("tools/{n}"))) {
             zip.start_file(name, zip::write::SimpleFileOptions::default())?;
-            zip.write_all(b"2.1.0")?;
+            zip.write_all(env!("CARGO_PKG_VERSION").as_bytes())?;
         }
         let bytes = zip.finish()?.into_inner();
         let root = std::env::temp_dir().join(format!("CareyDesk upgrade {}", windows::core::GUID::new()?.to_u128()));
         fs::create_dir(&root)?;
         let exe = root.join("CareyDesk.exe");
-        fs::write(&exe, "2.0.0")?;
+        fs::write(&exe, "2.1.0")?;
         fs::write(root.join("config.toml"), "preserved")?;
         assert!(deploy(b"invalid", &root, true, false, |_| panic!("invalid payload stopped the app")).is_err());
         deploy(&bytes, &root, false, false, |helper| {
-            assert_eq!(fs::read(&exe)?, b"2.0.0");
-            assert_eq!(fs::read(helper)?, b"2.1.0");
+            assert_eq!(fs::read(&exe)?, b"2.1.0");
+            assert_eq!(fs::read(helper)?, env!("CARGO_PKG_VERSION").as_bytes());
             Ok(())
         })?;
         assert!(!root.join("tools").exists());
-        assert_eq!(fs::read(&exe)?, b"2.1.0");
+        assert_eq!(fs::read(&exe)?, env!("CARGO_PKG_VERSION").as_bytes());
         deploy(&bytes, &root, true, false, |_| Ok(()))?;
         for file in tools::COMPANIONS.iter().chain(tools::NOTICES) {
-            assert_eq!(fs::read(root.join("tools").join(file))?, b"2.1.0");
+            assert_eq!(fs::read(root.join("tools").join(file))?, env!("CARGO_PKG_VERSION").as_bytes());
         }
         assert_eq!(fs::read(root.join("config.toml"))?, b"preserved");
         fs::remove_dir_all(root)?;

@@ -1,6 +1,10 @@
-# CareyDesk v2.10
+# CareyDesk v2.11
 
 CareyDesk 是 Windows 11 x64 上的桌面栏和应用启动器。它基于 [Smooth](https://github.com/fursonek/smooth) 独立开发，退出后会恢复 Windows 原生任务栏。
+
+## v2.11 默认只显示底部任务栏
+
+从 v2.00 或 v2.10 升级后，顶栏会关闭一次。点击底栏时钟可打开 Home 查看音乐和通知。需要顶栏时，在“设置 → 顶栏与灵动岛”打开“显示顶栏”，重启后会保留选择。
 
 ## v2.10 新功能
 
@@ -30,7 +34,7 @@ CareyDesk 贡献者于 2026-12-27 基于 [Smooth 54532c4](https://github.com/fur
 
 ## 安装、更新与还原
 
-核对 `SHA256SUMS.txt` 后运行 `CareyDesk_v2.10_Setup.exe`。安装器和所有程序均使用当前用户权限（`asInvoker`）。首次安装可取消勾选实用工具箱。再次运行安装器可选“升级 / 修复”或“一键卸载并还原”。卸载会退出本安装目录的程序，还原任务栏和看图器关联，移除自启、快捷方式和安装文件。个人配置与待办默认保留，可勾选清除。
+核对 `SHA256SUMS.txt` 后运行 `CareyDesk_v2.11_Setup.exe`。安装器和所有程序均使用当前用户权限（`asInvoker`）。首次安装可取消勾选实用工具箱。再次运行安装器可选“升级 / 修复”或“一键卸载并还原”。卸载会退出本安装目录的程序，还原任务栏和看图器关联，移除自启、快捷方式和安装文件。个人配置与待办默认保留，可勾选清除。
 
 安装工具箱后，CareyDesk 和 CareyFiles 默认用 CareyPhoto 打开图片，不弹出默认应用设置。Windows 已保护的默认选择保持不变。关闭“设置 → 实用工具 → 默认使用秒开看图器”即可还原 CareyDesk 改过的关联。升级保留 `config.toml` 中的 `photo_viewer_default = false`。
 
@@ -61,7 +65,7 @@ $env:WINDRES = (Get-Command windres.exe).Source
 $env:AR = (Get-Command ar.exe).Source
 ```
 
-Cargo 版本为 `2.1.0`，公开显示为 `2.10`。发布标签请使用 `v2.1.0`。新版也接受 `v2.10`，旧版 v2.00 会将该短标签读作 `2.10.0`，无法通过主程序的版本校验。安装包的 `--verify-payload` 只核验内置文件并输出 SHA-256，不执行安装。v1.01 的内置更新只下载主程序，首次升级请用安装包补齐工具箱。发布时上传 `CareyDesk_v2.10_Setup.exe`、`CareyDesk.exe` 和 `CareyDesk-tools.zip`。可附上 `SHA256SUMS.txt` 供手动核对。对外分发时请提供同一提交的完整对应源码和构建脚本。
+Cargo 版本为 `2.1.1`，公开显示为 `2.11`。发布标签请使用 `v2.1.1`。新版也接受 `v2.11`，旧版会将该短标签读作 `2.11.0`，无法通过主程序的版本校验。安装包的 `--verify-payload` 只核验内置文件并输出 SHA-256，不执行安装。v1.01 的内置更新只下载主程序，首次升级请用安装包补齐工具箱。发布时上传 `CareyDesk_v2.11_Setup.exe`、`CareyDesk.exe` 和 `CareyDesk-tools.zip`。可附上 `SHA256SUMS.txt` 供手动核对。对外分发时请提供同一提交的完整对应源码和构建脚本。
 
 ## Credits and licence
 

@@ -849,11 +849,30 @@ mod tests {
     }
 
     #[test]
+    fn default_dock_owns_notifications_codes_timers_and_agent_questions() {
+        let mut st = crate::render::demo(true, None, None);
+        st.events.clear();
+        let until = Instant::now() + Duration::from_secs(60);
+        st.agents = Some(vec![Agent { id: "t3".into(), title: "Test".into(), project: String::new(), run: String::new(), phase: Phase::Question }]);
+        st.timer = Some(Timer { total: 60, ends: until, paused: None, focus: false });
+        st.toast = Some(Toast { note: st.notes[0].clone(), until, to: To::Sender });
+        assert!(!st.cfg.alerts_in_top_island());
+        assert_eq!(st.pill(), Pill::Toast);
+        st.toast = None;
+        assert_eq!(st.pill(), Pill::Code);
+        st.code = None;
+        assert_eq!(st.pill(), Pill::Timer);
+        st.timer = None;
+        assert_eq!(st.pill(), Pill::Agents);
+    }
+
+    #[test]
     fn screenshot_drop_target_survives_alert_routing() {
         let mut st = crate::render::demo(true, None, None);
         let until = Instant::now() + Duration::from_secs(60);
         st.timer = Some(Timer { total: 60, ends: until, paused: None, focus: false });
         st.toast = Some(Toast { note: st.notes[0].clone(), until, to: To::Sender });
+        st.cfg.top_bar.enabled = true;
         for enabled in [false, true] {
             st.cfg.top_bar.island_enabled = enabled;
             assert_eq!(st.pill(), if enabled { Pill::Idle } else { Pill::Toast });

@@ -320,7 +320,9 @@ mod tests {
     use std::time::Duration;
 
     fn state() -> State {
-        State::new(Default::default(), SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None })
+        let mut st = State::new(Default::default(), SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        st.cfg.top_bar.enabled = true;
+        st
     }
 
     #[test]

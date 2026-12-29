@@ -16,9 +16,12 @@ impl Version {
     /// Public tags accept two or three numeric components, with an optional v prefix.
     pub fn parse(s: &str) -> Option<Version> {
         let s = s.trim();
-        // Only the published short alias is compact. Keep 2.10.0 distinct.
+        // Only display aliases are compact. Keep three-part versions distinct.
         if matches!(s, "v2.10" | "2.10") {
             return Some(Version(2, 1, 0));
+        }
+        if matches!(s, "v2.11" | "2.11") {
+            return Some(Version(2, 1, 1));
         }
         let mut n = s.strip_prefix('v').unwrap_or(s).split('.').map(|p| p.parse::<u32>().ok().filter(|_| p.bytes().all(|b| b.is_ascii_digit())));
         let v = Version(n.next()??, n.next()??, n.next().unwrap_or(Some(0))?);
@@ -218,6 +221,16 @@ mod tests {
             assert_eq!(Version::parse("2.10"), Some(release.version));
             assert!(release.version < Version::parse("2.1.1").unwrap());
         }
+    }
+    #[test]
+    fn upgrade_from_2_10_recognizes_the_patch_release() {
+        for tag in ["v2.11", "v2.1.1"] {
+            let release = answer(|v| v["tag_name"] = tag.into()).unwrap();
+            assert_eq!(release.version, Version(2, 1, 1));
+            assert!(release.version > Version::parse("2.1.0").unwrap());
+            assert_eq!(Version::parse("2.11"), Some(release.version));
+        }
+        assert_eq!(Version::parse("2.11.0"), Some(Version(2, 11, 0)));
     }
     #[test]
     fn optional_tools_are_verified_like_the_executable() {

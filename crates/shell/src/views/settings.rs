@@ -215,7 +215,7 @@ fn rows(l: &mut List, p: Page) {
                 };
             }
             l.section("顶栏");
-            option!("显示顶栏", enabled);
+            l.toggle("显示顶栏", "默认关闭", t.enabled, |c| c.top_bar.enabled ^= true);
             option!("在所有显示器上显示", all_screens);
             option!("预留屏幕顶部空间", reserve_space);
             option!("全屏时自动隐藏", hide_in_fullscreen);

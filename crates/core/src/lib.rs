@@ -27,4 +27,4 @@ pub use serde_json::{from_str as parse_json, Deserializer as JsonDeserializer, V
 
 /// The one place the product name lives.
 pub const APP: &str = "CareyDesk";
-pub const DISPLAY_VERSION: &str = "1.01";
+pub const DISPLAY_VERSION: &str = "2.00";

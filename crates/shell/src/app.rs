@@ -139,6 +139,8 @@ pub struct Services {
 pub struct Run {
     /// Beside the Windows taskbar: no keys taken, nothing hidden.
     pub trial: bool,
+    /// Start quietly after setup or an automatic update.
+    pub background: bool,
     /// Never take the keyboard; for automatic checks.
     pub hands_off: bool,
     /// Only on these screens: the first is bit 0. None of them means whatever the settings say.
@@ -232,10 +234,41 @@ pub fn file(name: &str) -> PathBuf {
     util::data_dir().join(name)
 }
 
+// Match CareyFiles when upgrading from a roaming profile. Future saves stay local.
+pub fn load_config() -> Config {
+    let local = file("config.toml");
+    let roaming = std::env::var_os("APPDATA").map(PathBuf::from).map(|dir| dir.join(smooth_core::APP).join("config.toml"));
+    load_profile(&local, roaming.as_deref().filter(|_| std::env::var_os("SMOOTH_HOME").is_none()))
+}
+
+fn load_profile(local: &std::path::Path, roaming: Option<&std::path::Path>) -> Config {
+    Config::load(roaming.filter(|path| !local.exists() && path.is_file()).unwrap_or(local))
+}
+
+#[test]
+fn setup_and_startup_respect_photo_opt_out() {
+    let root = std::env::temp_dir().join(format!("careydesk-profile-test-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let local = root.join("local.toml");
+    let roaming = root.join("roaming.toml");
+    let enabled = || load_profile(&local, Some(&roaming)).tools.photo_viewer_default;
+    assert!(enabled());
+    let off = "[tools]\nphoto_viewer_default = false\n";
+    std::fs::write(&roaming, off).unwrap();
+    assert!(!enabled());
+    assert!(load_profile(&local, None).tools.photo_viewer_default);
+    std::fs::write(&local, "[tools]").unwrap();
+    assert!(enabled());
+    std::fs::write(&local, off).unwrap();
+    assert!(!enabled());
+    assert_eq!(std::fs::read_to_string(&local).unwrap(), off);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 impl App {
     pub fn new(run: Run) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
-        let cfg = Config::load(&file("config.toml"));
+        let cfg = load_config();
         let look = util::system_look();
         win::register()?;
         let host = win::host()?;
@@ -350,7 +383,7 @@ impl App {
             a.at(t, now);
         }
         a.arrived();
-        if !a.st.cfg.general.welcomed && !run.hands_off {
+        if !a.st.cfg.general.welcomed && !run.hands_off && !run.background {
             a.open(What::Welcome(0), None, None);
         }
         Ok(a)
@@ -2044,6 +2077,9 @@ impl App {
         // By then the old copy has seen that this one is well.
         self.after(Tick::Clean, 40_000);
         let own = smooth_core::DISPLAY_VERSION;
+        if self.run.background {
+            return;
+        }
         match news {
             Some(News::Updated) => self.say_update(&tr("Smooth is now {}").replace("{}", own), tr("Click to see what is new")),
             Some(News::Failed(v)) => self.say_update(&tr("Smooth {} did not start").replace("{}", &v), &tr("So this is {} again").replace("{}", own)),

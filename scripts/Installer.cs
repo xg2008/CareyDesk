@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
@@ -14,11 +15,11 @@ using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle("CareyDesk v1.01 Fusion Test Setup")]
+[assembly: AssemblyTitle("CareyDesk v2.00 Setup")]
 [assembly: AssemblyProduct("CareyDesk")]
-[assembly: AssemblyVersion("1.0.1.0")]
-[assembly: AssemblyFileVersion("1.0.1.0")]
-[assembly: AssemblyInformationalVersion("1.01")]
+[assembly: AssemblyVersion("2.0.0.0")]
+[assembly: AssemblyFileVersion("2.0.0.0")]
+[assembly: AssemblyInformationalVersion("2.00")]
 [assembly: AssemblyCopyright("Based on Smooth by Szymon / fursonek, GPL-3.0-only")]
 
 namespace CareyDeskInstaller
@@ -26,20 +27,229 @@ namespace CareyDeskInstaller
     public class Program
     {
         [STAThread]
-        public static void Main(string[] args)
+        public static int Main(string[] args)
         {
-            var app = new Application();
-            app.Run(new InstallerWindow());
+            bool silent = args.Length == 1 && (args[0].Equals("/silent", StringComparison.OrdinalIgnoreCase) ||
+                                              args[0].Equals("--silent", StringComparison.OrdinalIgnoreCase));
+            if (args.Length != 0 && !silent) return 2;
+            using (var gate = new Mutex(false, @"Local\CareyDesk.Setup"))
+            {
+                try { if (!gate.WaitOne(0)) return 3; }
+                catch (AbandonedMutexException) { }
+                try
+                {
+                    var setup = new Setup();
+                    if (silent)
+                    {
+                        setup.Install(delegate { });
+                        return 0;
+                    }
+                    return new Application().Run(new InstallerWindow(setup));
+                }
+                catch (Exception e)
+                {
+                    if (!silent) MessageBox.Show(e.Message, "CareyDesk", MessageBoxButton.OK, MessageBoxImage.Error);
+                    return 1;
+                }
+                finally { gate.ReleaseMutex(); }
+            }
         }
     }
 
-    public class InstallerWindow : Window
+    internal sealed class Setup
     {
-        private const string AppName = "CareyDesk";
-        private const string AppVersion = "1.01";
-        private const string EditionTag = "融合测试版";
+        internal const string AppName = "CareyDesk";
+        internal const string AppVersion = "2.00";
         private const string Publisher = "CareyDesk contributors";
+        private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\CareyDesk";
+        private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private static readonly string DesktopLink = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "CareyDesk.lnk");
+        internal string Target;
+        internal bool Existing, Desktop, AutoStart, Tools;
+        private readonly bool DesktopWasPresent;
+        internal bool Launch = true;
+        private string Exe { get { return Path.Combine(Target, "CareyDesk.exe"); } }
 
+        internal Setup()
+        {
+            using (var key = Registry.CurrentUser.OpenSubKey(UninstallKey))
+            using (var run = Registry.CurrentUser.OpenSubKey(RunKey))
+            {
+                string registered = key == null ? null : key.GetValue("InstallLocation") as string;
+                Target = String.IsNullOrWhiteSpace(registered)
+                    ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", AppName)
+                    : Path.GetFullPath(registered);
+                Existing = File.Exists(Exe) || (!String.IsNullOrWhiteSpace(registered) &&
+                    String.Equals(Path.GetFileName(Target), AppName, StringComparison.OrdinalIgnoreCase));
+                DesktopWasPresent = Existing && File.Exists(DesktopLink);
+                Desktop = !Existing || DesktopWasPresent;
+                AutoStart = !Existing || (run != null && run.GetValue(AppName) != null);
+                Tools = key == null || (key.GetValue("InstallTools") as string) != "0";
+            }
+        }
+
+        private static void RunHelper(string exe, string arguments)
+        {
+            var info = new ProcessStartInfo(exe, arguments) {
+                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetTempPath()
+            };
+            using (var proc = Process.Start(info))
+            {
+                if (!proc.WaitForExit(60000) || proc.ExitCode != 0)
+                    throw new IOException("CareyDesk 未能完成操作，请检查安装目录或退出正在运行的程序后重试。");
+            }
+        }
+
+        private void CheckTarget()
+        {
+            if (!Path.IsPathRooted(Target) || String.IsNullOrEmpty(Path.GetFileName(Target)))
+                throw new IOException("请选择专用的 CareyDesk 文件夹。");
+            Target = Path.GetFullPath(Target);
+            if (Existing && File.Exists(Exe) && FileVersionInfo.GetVersionInfo(Exe).ProductName != AppName)
+                throw new IOException("无法确认已安装的 CareyDesk。");
+            if (!Existing && !String.Equals(Path.GetFileName(Target), AppName, StringComparison.OrdinalIgnoreCase))
+                Target = Path.Combine(Target, AppName);
+            if (!Existing && Directory.Exists(Target) && Directory.GetFileSystemEntries(Target).Length != 0)
+                throw new IOException("首次安装请选择空文件夹。");
+            foreach (string dir in new[] { Target, Path.Combine(Target, "tools") })
+                if (Directory.Exists(dir) && (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("安装目录不能为目录链接。");
+        }
+
+        // Extract before closing anything. Keep the old files until every replacement succeeds.
+        private void Deploy(bool mainOnly, Action<int,string> progress)
+        {
+            CheckTarget();
+            Directory.CreateDirectory(Target);
+            string stage = Path.Combine(Target, ".setup-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(stage);
+            var backups = new Stack<KeyValuePair<string,string>>();
+            bool keepBackup = false;
+            try
+            {
+                progress(10, "正在解压安装文件");
+                using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("CareyDeskPayload.zip"))
+                using (var zip = new ZipArchive(stream, ZipArchiveMode.Read))
+                    zip.ExtractToDirectory(stage);
+                string helper = Path.Combine(stage, "CareyDesk.exe");
+                if (Existing && File.Exists(Exe))
+                {
+                    progress(35, "正在退出已安装的 CareyDesk 和实用工具");
+                    RunHelper(helper, "--prepare-upgrade \"" + Target + "\"");
+                    // The taskbar watchdog may outlive the shell by a few seconds.
+                    for (int i = 0; i < 100; i++)
+                    {
+                        try { using (File.Open(Exe, FileMode.Open, FileAccess.Write, FileShare.None)) { } break; }
+                        catch (IOException) { if (i == 99) throw; }
+                        catch (UnauthorizedAccessException) { if (i == 99) throw; }
+                        Thread.Sleep(100);
+                    }
+                }
+                progress(55, "正在写入程序文件");
+                foreach (string src in Directory.GetFiles(stage, "*", SearchOption.AllDirectories))
+                {
+                    if (mainOnly && src != helper) continue;
+                    string relative = src.Substring(stage.Length + 1);
+                    if (!Tools && relative.StartsWith(@"tools\", StringComparison.OrdinalIgnoreCase)) continue;
+                    string dest = Path.Combine(Target, relative);
+                    Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                    string backup = null;
+                    if (File.Exists(dest))
+                    {
+                        backup = Path.Combine(stage, Guid.NewGuid().ToString("N"));
+                        File.Replace(src, dest, backup);
+                    }
+                    else File.Move(src, dest);
+                    backups.Push(new KeyValuePair<string,string>(dest, backup));
+                }
+            }
+            catch
+            {
+                foreach (var pair in backups)
+                {
+                    try
+                    {
+                        if (pair.Value == null) File.Delete(pair.Key);
+                        else File.Replace(pair.Value, pair.Key, null);
+                    }
+                    catch { keepBackup = true; }
+                }
+                if (keepBackup) throw new IOException("部分文件未能还原，备份保存在 " + stage);
+                throw;
+            }
+            finally { if (!keepBackup) Directory.Delete(stage, true); }
+        }
+
+        internal void Uninstall(bool clean, Action<int,string> progress)
+        {
+            CheckTarget();
+            if (!Existing) throw new IOException("未找到已安装的 CareyDesk。");
+            // v1 only accepted --uninstall. Put the new, path-checked uninstaller in its place.
+            if (!File.Exists(Exe) || FileVersionInfo.GetVersionInfo(Exe).FileMajorPart < 2) Deploy(true, progress);
+            progress(70, "正在还原任务栏、看图器和快捷方式");
+            RunHelper(Exe, clean ? "--uninstall-clean" : "--uninstall-now");
+            for (int i = 0; i < 125 && File.Exists(Exe); i++) Thread.Sleep(250);
+            if (File.Exists(Exe)) throw new IOException("安装文件仍在使用中，请退出 CareyDesk 后重试。");
+        }
+
+        internal void Install(Action<int,string> progress)
+        {
+            Deploy(false, progress);
+            Existing = true;
+            progress(76, "正在配置开始菜单与开机自启");
+            string icon = Path.Combine(Target, "careydesk.ico");
+            string menu = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppName);
+            Directory.CreateDirectory(menu);
+            CreateShortcut(Path.Combine(menu, "CareyDesk.lnk"), Exe, "", Target, icon, AppName);
+            CreateShortcut(Path.Combine(menu, "恢复 Windows 原生任务栏.lnk"), Exe, "--restore", Target, icon, "恢复 Windows 原生任务栏");
+            CreateShortcut(Path.Combine(menu, "卸载 CareyDesk.lnk"), Exe, "--uninstall", Target, icon, "卸载 CareyDesk");
+            if (Desktop) CreateShortcut(DesktopLink, Exe, "", Target, icon, AppName);
+            else if (DesktopWasPresent) File.Delete(DesktopLink);
+            using (var run = Registry.CurrentUser.CreateSubKey(RunKey))
+            {
+                if (AutoStart) run.SetValue(AppName, "\"" + Exe + "\"");
+                else run.DeleteValue(AppName, false);
+            }
+            using (var key = Registry.CurrentUser.CreateSubKey(UninstallKey))
+            {
+                key.SetValue("DisplayName", AppName);
+                key.SetValue("DisplayVersion", AppVersion);
+                key.SetValue("Publisher", Publisher);
+                key.SetValue("InstallLocation", Target);
+                key.SetValue("InstallTools", Tools ? "1" : "0");
+                key.SetValue("DisplayIcon", icon);
+                key.SetValue("UninstallString", "\"" + Exe + "\" --uninstall");
+                key.SetValue("NoModify", 1, RegistryValueKind.DWord);
+                key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+            }
+            progress(92, "正在应用看图器偏好");
+            if (Tools) RunHelper(Exe, "--sync-photo");
+            if (Launch) Process.Start(new ProcessStartInfo(Exe, "--background") { WorkingDirectory = Target, UseShellExecute = false });
+        }
+
+        private static void CreateShortcut(string lnkPath, string targetPath, string args, string workDir, string iconPath, string desc)
+        {
+            var shellType = Type.GetTypeFromProgID("WScript.Shell");
+            dynamic shell = Activator.CreateInstance(shellType);
+            dynamic shortcut = shell.CreateShortcut(lnkPath);
+            shortcut.TargetPath = targetPath;
+            shortcut.Arguments = args;
+            shortcut.WorkingDirectory = workDir;
+            shortcut.IconLocation = iconPath + ",0";
+            shortcut.Description = desc;
+            shortcut.Save();
+        }
+
+    }
+
+    internal sealed class InstallerWindow : Window
+    {
+        private const string AppName = Setup.AppName;
+        private const string AppVersion = Setup.AppVersion;
+        private const string EditionTag = "当前用户安装";
+        private readonly Setup _setup;
+        private ToggleButton _tglTools;
+        private CheckBox _clean;
         private TextBox _txtPath;
         private ToggleButton _tglDesktopShortcut;
         private ToggleButton _tglAutoStart;
@@ -51,8 +261,6 @@ namespace CareyDeskInstaller
         private Border _btnMain;
         private TextBlock _txtBtnMain;
         private bool _installing = false;
-        private bool _installed = false;
-        private string _installedExePath = "";
 
         // Apple / CareyClash light frosted aesthetic palette
         private static readonly Color ColBg = Color.FromRgb(242, 245, 251);
@@ -63,11 +271,12 @@ namespace CareyDeskInstaller
         private static readonly Color ColEmerald = Color.FromRgb(16, 185, 129);
         private static readonly Color ColDivider = Color.FromRgb(235, 238, 245);
 
-        public InstallerWindow()
+        public InstallerWindow(Setup setup)
         {
+            _setup = setup;
+            Closing += delegate(object sender, System.ComponentModel.CancelEventArgs e) { e.Cancel = _installing; };
             Title = "CareyDesk v" + AppVersion + " 安装程序";
-            Width = 468;
-            MinHeight = 610;
+            Width = 504;
             SizeToContent = SizeToContent.Height;
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -82,7 +291,8 @@ namespace CareyDeskInstaller
         private void BuildUi()
         {
             var outer = new Grid { Margin = new Thickness(14) };
-            Content = outer;
+            Content = new Viewbox { Child = outer, StretchDirection = StretchDirection.DownOnly, MaxHeight = SystemParameters.WorkArea.Height };
+            outer.Width = Width;
 
             var shell = new Border
             {
@@ -286,14 +496,10 @@ namespace CareyDeskInstaller
             pathRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             pathStack.Children.Add(pathRow);
 
-            string defaultDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Programs",
-                AppName
-            );
             _txtPath = new TextBox
             {
-                Text = defaultDir,
+                Text = _setup.Target,
+                IsReadOnly = _setup.Existing,
                 Height = 32,
                 FontSize = 12,
                 Padding = new Thickness(8, 5, 8, 5),
@@ -324,12 +530,13 @@ namespace CareyDeskInstaller
                     if (fbd.ShowDialog() == System.Windows.Forms.DialogResult.OK)
                     {
                         string sel = fbd.SelectedPath;
-                        if (!sel.EndsWith(AppName, StringComparison.OrdinalIgnoreCase))
+                        if (!String.Equals(Path.GetFileName(sel), AppName, StringComparison.OrdinalIgnoreCase))
                             sel = Path.Combine(sel, AppName);
                         _txtPath.Text = sel;
                     }
                 }
             };
+            if (_setup.Existing) btnBrowse.Visibility = Visibility.Collapsed;
             Grid.SetColumn(btnBrowse, 2);
             pathRow.Children.Add(btnBrowse);
             mainStack.Children.Add(pathCard);
@@ -341,10 +548,13 @@ namespace CareyDeskInstaller
             optCard.Child = optStack;
 
             Style tglStyle = CreateIosToggleStyle();
-            _tglDesktopShortcut = new ToggleButton { Style = tglStyle, IsChecked = true, VerticalAlignment = VerticalAlignment.Center };
-            _tglAutoStart = new ToggleButton { Style = tglStyle, IsChecked = true, VerticalAlignment = VerticalAlignment.Center };
+            _tglDesktopShortcut = new ToggleButton { Style = tglStyle, IsChecked = _setup.Desktop, VerticalAlignment = VerticalAlignment.Center };
+            _tglAutoStart = new ToggleButton { Style = tglStyle, IsChecked = _setup.AutoStart, VerticalAlignment = VerticalAlignment.Center };
             _tglLaunchAfter = new ToggleButton { Style = tglStyle, IsChecked = true, VerticalAlignment = VerticalAlignment.Center };
 
+            _tglTools = new ToggleButton { Style = tglStyle, IsChecked = _setup.Tools, VerticalAlignment = VerticalAlignment.Center };
+            _tglTools.IsEnabled = !(_setup.Existing && Directory.Exists(Path.Combine(_setup.Target, "tools")) && _setup.Tools);
+            optStack.Children.Add(CreateOptionRow("安装实用工具箱\n文件管理器 / 任务管理器 / 秒开看图器 / 磁盘分析与清理", _tglTools, true));
             optStack.Children.Add(CreateOptionRow("创建桌面快捷方式（CareyDesk）", _tglDesktopShortcut, true));
             optStack.Children.Add(CreateOptionRow("开机自动启动 CareyDesk 毛玻璃桌面栏", _tglAutoStart, true));
             optStack.Children.Add(CreateOptionRow("安装完成后自动启动（退出即恢复原生任务栏）", _tglLaunchAfter, false));
@@ -354,7 +564,7 @@ namespace CareyDeskInstaller
             var progHdr = new Grid { Margin = new Thickness(2, 0, 2, 6) };
             _txtStatus = new TextBlock
             {
-                Text = "准备就绪，点击下方按钮一键安装",
+                Text = _setup.Existing ? "已检测到 CareyDesk，升级将保留个人配置" : "准备就绪，点击下方按钮一键安装",
                 FontSize = 11.5,
                 Foreground = new SolidColorBrush(ColSub),
                 VerticalAlignment = VerticalAlignment.Center,
@@ -392,7 +602,7 @@ namespace CareyDeskInstaller
             // Primary Action Button
             _txtBtnMain = new TextBlock
             {
-                Text = "一键安装 CareyDesk v" + AppVersion,
+                Text = _setup.Existing ? "升级 / 修复" : "一键安装 CareyDesk v" + AppVersion,
                 FontSize = 14,
                 FontWeight = FontWeights.Bold,
                 Foreground = Brushes.White,
@@ -407,180 +617,58 @@ namespace CareyDeskInstaller
                 Effect = new DropShadowEffect { Color = ColBlue, BlurRadius = 16, ShadowDepth = 3, Opacity = 0.28 },
                 Child = _txtBtnMain
             };
-            _btnMain.MouseLeftButtonUp += delegate { OnPrimaryButtonClicked(); };
+            _btnMain.MouseLeftButtonUp += delegate { Begin(false); };
             mainStack.Children.Add(_btnMain);
+            if (_setup.Existing)
+            {
+                var remove = new Button
+                {
+                    Content = "一键卸载并还原", FontSize = 14, Height = 40,
+                    Foreground = Brushes.Firebrick, Background = Brushes.White,
+                    Margin = new Thickness(0, 10, 0, 10)
+                };
+                remove.Click += delegate { Begin(true); };
+                mainStack.Children.Add(remove);
+                _clean = new CheckBox { Content = "同时清除个人配置与待办", IsChecked = false, HorizontalAlignment = HorizontalAlignment.Center };
+                mainStack.Children.Add(_clean);
+            }
         }
 
-        private void OnPrimaryButtonClicked()
+        private void Begin(bool uninstall)
         {
             if (_installing) return;
-            if (_installed)
-            {
-                LaunchInstalled();
-                Close();
-                return;
-            }
-
-            string targetDir = (_txtPath.Text ?? "").Trim();
-            if (string.IsNullOrEmpty(targetDir))
-            {
-                MessageBox.Show("请选择有效的安装目录。", "CareyDesk 安装程序", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-
-            bool makeDesktop = _tglDesktopShortcut.IsChecked == true;
-            bool enableStartup = _tglAutoStart.IsChecked == true;
-            bool autoLaunch = _tglLaunchAfter.IsChecked == true;
-
+            bool clean = uninstall && _clean.IsChecked == true;
+            if (uninstall && MessageBox.Show(clean ? "确认卸载并清除个人配置、待办和剪贴板记录？" : "确认卸载并还原系统设置？个人数据将保留。",
+                    "CareyDesk", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            if (!_setup.Existing) _setup.Target = _txtPath.Text.Trim();
+            _setup.Desktop = _tglDesktopShortcut.IsChecked == true;
+            _setup.AutoStart = _tglAutoStart.IsChecked == true;
+            _setup.Launch = _tglLaunchAfter.IsChecked == true;
+            _setup.Tools = _tglTools.IsChecked == true;
             _installing = true;
-            _txtBtnMain.Text = "正在安装...";
-            _btnMain.Opacity = 0.78;
-            _txtPath.IsEnabled = false;
-
+            IsEnabled = false;
+            _txtBtnMain.Text = uninstall ? "正在卸载" : "正在安装";
             ThreadPool.QueueUserWorkItem(delegate
             {
                 try
                 {
-                    SetProgress(15, "正在平滑停止旧版 CareyDesk 进程...");
-                    // Ask only the installed CareyDesk to exit. Its data lives outside this folder.
-                    string installed = Path.GetFullPath(Path.Combine(targetDir, "CareyDesk.exe"));
-                    foreach (var proc in Process.GetProcessesByName(AppName))
-                    {
-                        using (proc)
-                        {
-                            string image;
-                            try { image = proc.MainModule.FileName; }
-                            catch (InvalidOperationException) { continue; }
-                            catch (System.ComponentModel.Win32Exception) { continue; }
-                            if (!string.Equals(image, installed, StringComparison.OrdinalIgnoreCase)) continue;
-                            var quit = new ProcessStartInfo(installed, "--quit") { UseShellExecute = false, CreateNoWindow = true };
-                            using (var request = Process.Start(quit))
-                            {
-                                if (!request.WaitForExit(12000) || !proc.WaitForExit(3000))
-                                    throw new IOException("请退出正在运行的 CareyDesk 后重试。");
-                            }
-                            break;
-                        }
-                    }
-
-                    SetProgress(42, "正在写入原生 Rust CareyDesk 核心程序...");
-                    Directory.CreateDirectory(targetDir);
-
-                    var asm = Assembly.GetExecutingAssembly();
-                    using (var stream = asm.GetManifestResourceStream("CareyDeskPayload.zip"))
-                    {
-                        if (stream == null) throw new InvalidOperationException("安装包内缺少 CareyDeskPayload.zip 资源。");
-                        using (var archive = new ZipArchive(stream, ZipArchiveMode.Read))
-                        {
-                            foreach (var entry in archive.Entries)
-                            {
-                                var destPath = Path.Combine(targetDir, entry.FullName.Replace('/', '\\'));
-                                if (string.IsNullOrEmpty(entry.Name))
-                                {
-                                    Directory.CreateDirectory(destPath);
-                                }
-                                else
-                                {
-                                    var parent = Path.GetDirectoryName(destPath);
-                                    if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
-                                    entry.ExtractToFile(destPath, true);
-                                }
-                            }
-                        }
-                    }
-
-                    string exePath = Path.Combine(targetDir, "CareyDesk.exe");
-                    string iconPath = Path.Combine(targetDir, "careydesk.ico");
-                    if (!File.Exists(iconPath)) iconPath = exePath;
-
-                    SetProgress(76, "正在配置开始菜单、快捷方式与开机自启...");
-                    var startMenuDir = Path.Combine(
-                        Environment.GetFolderPath(Environment.SpecialFolder.Programs),
-                        AppName
-                    );
-                    Directory.CreateDirectory(startMenuDir);
-                    CreateShortcut(Path.Combine(startMenuDir, "CareyDesk.lnk"), exePath, "", targetDir, iconPath, "CareyDesk 原生毛玻璃桌面壳");
-                    CreateShortcut(Path.Combine(startMenuDir, "恢复 Windows 原生任务栏.lnk"), exePath, "--restore", targetDir, iconPath, "立即恢复 Windows 原生任务栏");
-                    CreateShortcut(Path.Combine(startMenuDir, "卸载 CareyDesk.lnk"), exePath, "--uninstall", targetDir, iconPath, "卸载 CareyDesk");
-
-                    if (makeDesktop)
-                    {
-                        var desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-                        CreateShortcut(Path.Combine(desktopDir, "CareyDesk.lnk"), exePath, "", targetDir, iconPath, "CareyDesk 原生毛玻璃桌面壳");
-                    }
-
-                    using (var runKey = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
-                    {
-                        if (runKey != null)
-                        {
-                            if (enableStartup) runKey.SetValue(AppName, "\"" + exePath + "\"");
-                            else runKey.DeleteValue(AppName, false);
-                        }
-                    }
-
-                    using (var unKey = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + AppName))
-                    {
-                        if (unKey != null)
-                        {
-                            unKey.SetValue("DisplayName", AppName + " v" + AppVersion);
-                            unKey.SetValue("DisplayVersion", AppVersion);
-                            unKey.SetValue("Publisher", Publisher);
-                            unKey.SetValue("InstallLocation", targetDir);
-                            unKey.SetValue("DisplayIcon", iconPath);
-                            unKey.SetValue("UninstallString", "\"" + exePath + "\" --uninstall");
-                            unKey.SetValue("NoModify", 1, RegistryValueKind.DWord);
-                            unKey.SetValue("NoRepair", 1, RegistryValueKind.DWord);
-                        }
-                    }
-
-                    _installedExePath = exePath;
-                    _installed = true;
-                    _installing = false;
-                    SetProgress(100, "安装完成！CareyDesk v" + AppVersion + " 已准备就绪");
-
-                    Dispatcher.Invoke(new Action(delegate
-                    {
-                        _btnMain.Background = new SolidColorBrush(ColEmerald);
-                        _btnMain.Effect = new DropShadowEffect { Color = ColEmerald, BlurRadius = 16, ShadowDepth = 3, Opacity = 0.28 };
-                        _btnMain.Opacity = 1.0;
-                        _txtBtnMain.Text = autoLaunch ? "已完成（正在启动 CareyDesk）" : "立即启动 CareyDesk";
-                        if (autoLaunch)
-                        {
-                            LaunchInstalled();
-                            _txtBtnMain.Text = "完成并关闭";
-                        }
-                    }));
+                    if (uninstall) _setup.Uninstall(clean, SetProgress);
+                    else _setup.Install(SetProgress);
+                    SetProgress(100, uninstall ? "已卸载并还原" : "安装完成");
+                    Dispatcher.Invoke(new Action(delegate { _installing = false; Close(); }));
                 }
                 catch (Exception ex)
                 {
-                    _installing = false;
                     Dispatcher.Invoke(new Action(delegate
                     {
-                        _btnMain.Opacity = 1.0;
-                        _txtPath.IsEnabled = true;
-                        _txtBtnMain.Text = "重试安装";
-                        _txtStatus.Text = "安装出错：" + ex.Message;
-                        MessageBox.Show("安装过程中遇到错误：\n" + ex.Message, "CareyDesk 安装失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                        _installing = false;
+                        IsEnabled = true;
+                        _txtBtnMain.Text = _setup.Existing ? "升级 / 修复" : "重试安装";
+                        SetProgress(0, "操作未完成");
+                        MessageBox.Show(ex.Message, "CareyDesk", MessageBoxButton.OK, MessageBoxImage.Error);
                     }));
                 }
             });
-        }
-
-        private void LaunchInstalled()
-        {
-            try
-            {
-                if (File.Exists(_installedExePath))
-                {
-                    Process.Start(new ProcessStartInfo
-                    {
-                        FileName = _installedExePath,
-                        WorkingDirectory = Path.GetDirectoryName(_installedExePath),
-                        UseShellExecute = true
-                    });
-                }
-            }
-            catch { }
         }
 
         private void SetProgress(int pct, string msg)
@@ -631,19 +719,6 @@ namespace CareyDeskInstaller
             }
             catch { }
             return null;
-        }
-
-        private static void CreateShortcut(string lnkPath, string targetPath, string args, string workDir, string iconPath, string desc)
-        {
-            var shellType = Type.GetTypeFromProgID("WScript.Shell");
-            dynamic shell = Activator.CreateInstance(shellType);
-            dynamic shortcut = shell.CreateShortcut(lnkPath);
-            shortcut.TargetPath = targetPath;
-            if (!string.IsNullOrEmpty(args)) shortcut.Arguments = args;
-            shortcut.WorkingDirectory = workDir;
-            shortcut.IconLocation = iconPath + ",0";
-            shortcut.Description = desc;
-            shortcut.Save();
         }
 
         private static Border CreateCard()

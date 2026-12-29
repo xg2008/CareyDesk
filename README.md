@@ -1,14 +1,13 @@
-# CareyDesk 融合测试版（程序版本 v1.01）
+# CareyDesk v2.00
 
-**特别感谢 [Smooth](https://github.com/fursonek/smooth) 作者 Szymon（[fursonek](https://github.com/fursonek)）和所有贡献者。** CareyDesk 基于 Smooth 的 Rust 桌面外壳开发，沿用 [GNU GPL v3.0](LICENSE)（GPL-3.0-only）。这是独立维护的衍生版本。
+CareyDesk 是 Windows 11 x64 上的桌面栏和应用启动器。它基于 [Smooth](https://github.com/fursonek/smooth) 独立开发，退出后会恢复 Windows 原生任务栏。
 
-CareyDesk 是 Windows 11 x64 的悬浮毛玻璃桌面栏和应用启动器。本地测试包来自 `feat/v2-fusion`，沿用 v1.01 的版本号和安装路径。公开的 v1.01 标签对应旧版。请用随本次构建提供的源码包和 SHA-256 核对文件。
+## v2.00 新功能
 
-## 2026-12-28 融合版改动
-
-- 默认开启顶栏与灵动岛。音乐和动态提示移到顶部，底栏保留截图拖放。关闭顶栏或灵动岛后，底栏状态和提示恢复，主面板按原有偏好显示音乐。
-- 在“播放器与歌词”中可调整歌词源顺序和时间偏移，导入汽水音乐分享链接或粘贴 LRC。播放器支持黑胶、封面和全屏双语歌词。在线匹配会向歌词服务发送曲名、艺人等信息，可关闭“启用同步歌词”。
-- 在“桌面小组件”中可启用时钟、天气、性能环、音乐、日历、待办和倒计时。右键可调整尺寸或锁定位置。外观设置新增玻璃预设。
+- 顶部菜单栏可搭配灵动岛或刘海。音乐和动态提示移到顶部后，底栏与 Home 自动隐藏重复内容。关闭相应功能后，原有显示偏好恢复。外观可选深浅液态玻璃和高斯模糊预设。
+- 播放器支持旋转黑胶和全屏双语歌词。在“播放器与歌词”中可以调整多源同步歌词的顺序与时间偏移，导入汽水音乐分享链接或粘贴 LRC。在线匹配会向歌词服务发送曲名和艺人信息，可关闭“启用同步歌词”。
+- 桌面可常驻 7 种小组件，包括时钟、天气、性能环、音乐、日历、待办和倒计时。右键可调整尺寸或锁定位置。
+- 安装包默认包含改编自 [HuhDept/WinRust](https://github.com/HuhDept/WinRust) 的 4 件纯 Rust 实用工具。文件管理器、任务管理器和秒开看图器各有一个程序，磁盘分析与清理包含树图和只读扫描两个程序。扫描只列出占用空间的文件，不会自动删除。
 
 ## 相对 Smooth 的改动
 
@@ -23,9 +22,15 @@ CareyDesk 贡献者于 2026-12-27 基于 [Smooth 54532c4](https://github.com/fur
 - 调整悬浮窗口的布局，减少 Wallpaper Engine 将桌面栏误判为全屏应用而暂停壁纸的情况。
 - 与支持联动的 CareyClash 实时毛玻璃窗口共享图标位置，窗口底边与栏顶保持 10 px 间距。
 
-## 安装与退出
+## 安装、更新与还原
 
-核对本次构建的 SHA-256 后再运行 `CareyDesk_v1.01_Setup.exe`。默认按当前用户安装，会替换同路径下的旧程序并保留已有配置。退出 CareyDesk 会恢复系统任务栏。若程序意外中断，可在开始菜单选择“恢复 Windows 原生任务栏”。
+核对 `SHA256SUMS.txt` 后运行 `CareyDesk_v2.00_Setup.exe`。安装器和所有程序均使用当前用户权限（`asInvoker`）。首次安装可取消勾选实用工具箱。再次运行安装器可选“升级 / 修复”或“一键卸载并还原”。卸载会退出本安装目录的程序，还原任务栏和看图器关联，移除自启、快捷方式和安装文件。个人配置与待办默认保留，可勾选清除。
+
+安装工具箱后，CareyDesk 和 CareyFiles 默认用 CareyPhoto 打开图片，不弹出默认应用设置。Windows 已保护的默认选择保持不变。关闭“设置 → 实用工具 → 默认使用秒开看图器”即可还原 CareyDesk 改过的关联。升级保留 `config.toml` 中的 `photo_viewer_default = false`。
+
+在设置中开启更新检查后，CareyDesk 可从本项目的 GitHub Release 获取主程序与工具包，核对大小和 SHA-256，整包更新并在启动失败时回退。首次安装未选工具箱的用户可重新运行安装器补装。静默安装或升级可用 `/silent` 或 `--silent`，退出码 0 表示成功，1 表示失败，2 表示参数无效，3 表示已有安装器在运行。
+
+程序意外中断时，可在开始菜单选择“恢复 Windows 原生任务栏”。
 
 问候语优先使用设置里的称呼。应用会在本机读取窗口、近期文件和项目目录等信息。工作台与媒体入口依赖另行运行的本机 CareyDock，文件夹登记接口仅监听本机回环端口 47890。CareyClash 和 CareyDock 均不随安装包分发。剪贴板历史可在隐私设置中关闭。
 
@@ -34,13 +39,14 @@ CareyDesk 贡献者于 2026-12-27 基于 [Smooth 54532c4](https://github.com/fur
 在 Windows x64 上安装 Rust 1.90 或更高版本、匹配的 Windows 链接器与资源编译工具，以及 .NET Framework 4.x 的 C# 编译器和 WPF。使用 PowerShell 在仓库根目录执行以下命令。
 
 ```powershell
+cargo build --manifest-path companion/Cargo.toml --workspace --release --locked --target-dir companion/target
 cargo check --workspace --locked
 cargo test --workspace --locked
 cargo build --workspace --release --locked
-.\scripts\build_installer.ps1 -NoDesktopCopy
+.\scripts\build_installer.ps1 -NoDesktopCopy -ToolsDir .\companion\target\release
 ```
 
-安装包输出到 `release`。若使用本版构建所用的 Rust GNU 工具链和 LLVM-MinGW，可在以上命令前设置以下环境变量，让 Rust 使用自带的链接库。
+发布文件输出到 `release`。主程序默认从 `target\release` 或 `$env:CARGO_TARGET_DIR\release` 读取。打包脚本优先查找 `%LOCALAPPDATA%\CareyDesk\tools-target\release`，也可用 `-ToolsDir .\companion\target\release` 指定本次伴生构建目录。若使用本版构建所用的 Rust GNU 工具链和 LLVM-MinGW，可在以上命令前设置以下环境变量，让 Rust 使用自带的链接库。
 
 ```powershell
 $env:RUSTFLAGS = '-C link-self-contained=yes -C linker=rust-lld -C linker-flavor=ld.lld'
@@ -48,10 +54,12 @@ $env:WINDRES = (Get-Command windres.exe).Source
 $env:AR = (Get-Command ar.exe).Source
 ```
 
-Cargo 内部包版本为 `1.0.1`，显示版本为 `1.01`。安装器脚本校验程序资源版本和安装界面版本。安装包包含本说明及 [GPL 全文](LICENSE)。对外分发时请随包提供同一提交的完整对应源码和构建脚本。
+Cargo 版本为 `2.0.0`，公开显示为 `2.00`。新版识别 `v2.00` 和 `v2.0.0` 两种标签。建议发布时使用 `v2.0.0`，方便只识别三段版本号的老客户端发现更新。v1.01 的内置更新只下载主程序，首次升级请用安装包补齐工具箱。发布时上传 `CareyDesk_v2.00_Setup.exe`、`CareyDesk.exe` 和 `CareyDesk-tools.zip`。可附上 `SHA256SUMS.txt` 供手动核对。对外分发时请提供同一提交的完整对应源码和构建脚本。
 
 ## Credits and licence
 
-CareyDesk is a modified version of [Smooth](https://github.com/fursonek/smooth) by Szymon (fursonek) and contributors. Changes by CareyDesk contributors through 2026-12-28. The program is distributed under GNU GPL version 3 only, without warranty. The accompanying source archive for this local fusion build includes the build scripts and installer source.
+Thanks to Szymon (fursonek) and the [Smooth](https://github.com/fursonek/smooth) contributors. CareyDesk is a modified version of Smooth, distributed under [GNU GPL-3.0-only](LICENSE), without warranty. Changes by CareyDesk contributors through 2026-12-29.
+
+Thanks to Lemxy and the [HuhDept/WinRust](https://github.com/HuhDept/WinRust) contributors for the companion utilities, licensed under MIT OR Apache-2.0. See the [attribution](companion/THIRD_PARTY_NOTICES.md), [MIT licence](companion/LICENSE-MIT) and [Apache licence](companion/LICENSE-APACHE). Installed copies of these three files are in `tools/`.
 
 The original dual MIT or Apache-2.0 licences for [motion](crates/motion), [shapes](crates/shapes) and [compose](crates/compose) are preserved in their respective directories. Weather data by [Open-Meteo](https://open-meteo.com) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Windows is a Microsoft trademark. This project is independent of Microsoft.

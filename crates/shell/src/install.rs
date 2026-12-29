@@ -76,7 +76,7 @@ pub fn install() -> Done {
         stop(&to)?;
         std::fs::create_dir_all(home()).map_err(wrong)?;
         std::fs::copy(&from, &to).map_err(wrong)?;
-        for name in tools::COMPANIONS {
+        for name in tools::COMPANIONS.iter().chain(tools::NOTICES) {
             if let Some(tool) = tools::tool_path(name) {
                 let dest = home().join("tools");
                 std::fs::create_dir_all(&dest).map_err(wrong)?;
@@ -149,7 +149,7 @@ fn remove_payload(dir: &Path) -> std::io::Result<std::process::Child> {
             continue;
         }
         if tools::COMPANIONS.iter().any(|tool| path.join(tool).is_file()) {
-            for file in tools::COMPANIONS.iter().copied().chain(["LICENSE-APACHE", "LICENSE-MIT", "THIRD_PARTY_NOTICES.md"]) {
+            for file in tools::COMPANIONS.iter().chain(tools::NOTICES) {
                 if let Err(e) = std::fs::remove_file(path.join(file)) {
                     if e.kind() != std::io::ErrorKind::NotFound {
                         return Err(e);
@@ -239,6 +239,37 @@ fn remove_shortcuts() {
     }
 }
 
+// Setup runs this from the staged payload, so old installations need no new switches.
+pub fn prepare_upgrade(dir: &Path) -> Done {
+    let installed = dir.join("CareyDesk.exe");
+    if !dir.is_absolute() || !installed.is_file() || installed.canonicalize().map_err(wrong)? != installation().join("CareyDesk.exe").canonicalize().map_err(wrong)? {
+        return Err(wrong("安装路径不匹配。"));
+    }
+    stop_installed(dir)
+}
+
+pub fn tools_enabled() -> bool {
+    !installed_copy(&installation()) || util::reg_text(HKEY_CURRENT_USER, REMOVE, "InstallTools").as_deref() != Some("0")
+}
+
+pub fn sync_photo() -> Done {
+    if !installed_copy(&installation()) {
+        return Err(wrong("安装路径不匹配。"));
+    }
+    let cfg = crate::app::load_config();
+    tools::sync_photo_viewer_default(cfg.tools.photo_viewer_default).map_err(wrong)
+}
+
+fn stop_installed(dir: &Path) -> Done {
+    if let Some(pid) = crate::win::call_for(Call::Quit, Some(&dir.join("CareyDesk.exe"))) {
+        if !crate::guard::ended(pid, Duration::from_secs(15)) {
+            return Err(wrong("CareyDesk 仍在运行。"));
+        }
+    }
+    tools::stop_companion_tools(dir);
+    Ok(())
+}
+
 pub fn uninstall(ask: bool, clean: bool) -> Done {
     let dir = installation();
     if !installed_copy(&dir) {
@@ -250,12 +281,7 @@ pub fn uninstall(ask: bool, clean: bool) -> Done {
             return Ok(());
         }
     }
-    if let Some(pid) = crate::win::call_for(Call::Quit, Some(&exe())) {
-        if !crate::guard::ended(pid, Duration::from_secs(15)) {
-            return Err(wrong("CareyDesk 仍在运行。"));
-        }
-    }
-    tools::stop_companion_tools(&dir);
+    stop_installed(&dir)?;
     taskbar::restore();
     crate::careydesk::set_system_ime_bar_hidden(false);
     tools::restore_photo_viewer_default().map_err(wrong)?;

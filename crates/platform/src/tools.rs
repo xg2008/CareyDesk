@@ -8,6 +8,7 @@ use windows::Win32::System::{Diagnostics::ToolHelp::*, Registry::*, Threading::*
 use windows::Win32::UI::{Shell::*, WindowsAndMessaging::*};
 
 pub const PHOTO_EXTS: &[&str] = &["jpg", "jpeg", "jfif", "png", "bmp", "gif", "tif", "tiff", "webp", "heic", "avif"];
+pub const NOTICES: &[&str] = &["LICENSE-APACHE", "LICENSE-MIT", "THIRD_PARTY_NOTICES.md"];
 pub const COMPANIONS: &[&str] = &["CareyFiles.exe", "CareyPhoto.exe", "CareyTaskMgr.exe", "CareyDisk.exe", "CareyClean.exe"];
 
 pub fn is_image_path(path: &Path) -> bool {
@@ -236,7 +237,8 @@ pub fn restore_photo_viewer_default() -> Result<(), String> {
 }
 
 fn companion(dir: &Path, path: &Path) -> bool {
-    path.starts_with(dir) && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| COMPANIONS.iter().any(|f| f.eq_ignore_ascii_case(n)))
+    let parent = path.parent();
+    (parent == Some(dir) || parent == Some(dir.join("tools").as_path())) && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| COMPANIONS.iter().any(|f| f.eq_ignore_ascii_case(n)))
 }
 
 pub fn stop_companion_tools(install_dir: &Path) {
@@ -291,6 +293,7 @@ mod tests {
         let dir = Path::new(r"D:\App");
         assert!(companion(dir, Path::new(r"D:\App\tools\careyphoto.EXE")));
         assert!(!companion(dir, Path::new(r"D:\App2\CareyFiles.exe")));
+        assert!(!companion(dir, Path::new(r"D:\App\other\CareyFiles.exe")));
         assert!(!companion(dir, Path::new(r"D:\App\CareyClash.exe")));
     }
 

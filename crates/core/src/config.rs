@@ -353,6 +353,10 @@ pub struct Config {
     pub lyrics: LyricsCfg,
     #[serde(default)]
     pub widgets: WidgetsCfg,
+    #[serde(default)]
+    pub fences: FencesCfg,
+    #[serde(default)]
+    pub converter: ConverterCfg,
     pub home: Home,
     pub weather: WeatherCfg,
     pub search: SearchCfg,
@@ -538,12 +542,129 @@ pub struct WeatherCfg {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct DesktopFenceZone {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub folder_path: Option<String>,
+    #[serde(default)]
+    pub x: f32,
+    #[serde(default)]
+    pub y: f32,
+    #[serde(default = "zone_width")]
+    pub width: f32,
+    #[serde(default = "zone_height")]
+    pub height: f32,
+    #[serde(default)]
+    pub collapsed: bool,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default = "zone_icon_size")]
+    pub icon_size: u16,
+    /// Suggestions only. Loading a zone never moves files.
+    #[serde(default)]
+    pub rules: Vec<String>,
+}
+
+fn zone_width() -> f32 {
+    320.0
+}
+fn zone_height() -> f32 {
+    240.0
+}
+fn zone_icon_size() -> u16 {
+    32
+}
+
+impl Default for DesktopFenceZone {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            title: String::new(),
+            folder_path: None,
+            x: 0.0,
+            y: 0.0,
+            width: zone_width(),
+            height: zone_height(),
+            collapsed: false,
+            locked: false,
+            icon_size: zone_icon_size(),
+            rules: vec![],
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FencesCfg {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub zones: Vec<DesktopFenceZone>,
+    #[serde(default)]
+    pub double_click_desktop_hide: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OutputMode {
+    #[default]
+    SameDirectory,
+    Directory(String),
+}
+
+impl OutputMode {
+    pub fn output_dir(&self) -> Option<&Path> {
+        match self {
+            Self::SameDirectory => None,
+            Self::Directory(dir) => Some(Path::new(dir)),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConverterCfg {
+    #[serde(default = "enabled")]
+    pub ring_enabled: bool,
+    #[serde(default)]
+    pub output_mode: OutputMode,
+}
+
+impl Default for ConverterCfg {
+    fn default() -> Self {
+        Self { ring_enabled: true, output_mode: OutputMode::default() }
+    }
+}
+
+fn double_ctrl_ms() -> u32 {
+    350
+}
+
+fn doc_search_roots() -> Vec<String> {
+    [dirs::desktop_dir(), dirs::document_dir()].into_iter().flatten().map(|path| path.to_string_lossy().into_owned()).collect()
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SearchCfg {
     pub engine: Engine,
     pub files: bool,
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    #[serde(default = "enabled")]
+    pub double_ctrl_enabled: bool,
+    #[serde(default = "double_ctrl_ms")]
+    pub double_ctrl_ms: u32,
+    #[serde(default = "enabled")]
+    pub pinyin_search_enabled: bool,
+    #[serde(default = "enabled")]
+    pub doc_content_search_enabled: bool,
+    #[serde(default = "doc_search_roots")]
+    pub doc_search_roots: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -661,7 +782,17 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self {
+            engine: Engine::Google,
+            files: true,
+            recent: true,
+            all_apps: true,
+            double_ctrl_enabled: true,
+            double_ctrl_ms: double_ctrl_ms(),
+            pinyin_search_enabled: true,
+            doc_content_search_enabled: true,
+            doc_search_roots: doc_search_roots(),
+        }
     }
 }
 impl Default for Alerts {
@@ -709,6 +840,9 @@ impl Config {
 
     /// One bad value must not throw away the whole file, so each section is read on its own.
     pub fn parse(text: &str) -> Config {
+        if let Some(config) = Self::from_json(text) {
+            return config;
+        }
         let Ok(t) = text.parse::<toml::Table>() else { return Config::default() };
         fn section<T: for<'a> Deserialize<'a> + Default + Serialize>(t: &toml::Table, k: &str) -> T {
             let Some(v) = t.get(k) else { return T::default() };
@@ -734,6 +868,8 @@ impl Config {
             top_bar: section(&t, "top_bar"),
             lyrics: section(&t, "lyrics"),
             widgets: section(&t, "widgets"),
+            fences: section(&t, "fences"),
+            converter: section(&t, "converter"),
             home: section(&t, "home"),
             weather: section(&t, "weather"),
             search: section(&t, "search"),
@@ -819,8 +955,20 @@ impl Config {
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
+    fn from_json(text: &str) -> Option<Self> {
+        if !text.trim_start().starts_with('{') {
+            return None;
+        }
+        let mut config: Self = serde_json::from_str(text).ok()?;
+        config.repair();
+        Some(config)
+    }
+
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
+        if let Some(config) = Self::from_json(&t) {
+            return config;
+        }
         if t.parse::<toml::Table>().is_err() {
             // A slip made by hand would otherwise be lost for good with the next change.
             let _ = std::fs::copy(path, path.with_extension("broken.toml"));
@@ -836,6 +984,49 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_search_settings_keep_their_values_and_get_suite_defaults() {
+        let legacy = r#"{"search":{"files":false,"recent":false,"all_apps":false},"tools":{"photo_viewer_default":false}}"#;
+        let cfg: Config = serde_json::from_str(legacy).unwrap();
+        assert_eq!(Config::parse(legacy), cfg);
+        let dir = crate::test_dir("legacy-config");
+        let path = dir.join("config.json");
+        std::fs::write(&path, legacy).unwrap();
+        assert_eq!(Config::load(&path), cfg);
+        assert!(!path.with_extension("broken.toml").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(Config::parse("[search]\nfiles=false\nrecent=false\nall_apps=false\n[tools]\nphoto_viewer_default=false"), cfg);
+        assert!(!cfg.search.files && !cfg.search.recent && !cfg.search.all_apps && !cfg.tools.photo_viewer_default);
+        assert!(cfg.search.double_ctrl_enabled && cfg.search.pinyin_search_enabled && cfg.search.doc_content_search_enabled);
+        assert_eq!(cfg.search.double_ctrl_ms, 350);
+        assert_eq!(cfg.search.doc_search_roots, doc_search_roots());
+        assert!(!cfg.fences.enabled && !cfg.fences.double_click_desktop_hide && cfg.fences.zones.is_empty());
+        assert!(cfg.converter.ring_enabled && cfg.converter.output_mode.output_dir().is_none());
+        let partial: Config = serde_json::from_str(r#"{"fences":{"zones":[{}]},"converter":{}}"#).unwrap();
+        assert_eq!(partial.fences.zones, [DesktopFenceZone::default()]);
+        assert_eq!(partial.converter, cfg.converter);
+    }
+
+    #[test]
+    fn suite_settings_round_trip_in_json_and_toml() {
+        let cfg = Config::parse(
+            r#"{
+            "fences":{"enabled":true,"double_click_desktop_hide":true,"zones":[
+                {"id":"a","title":"文档","folder_path":"docs","x":-15,"y":22,"width":400,"height":300,
+                 "locked":true,"collapsed":true,"icon_size":48,"rules":["*.pdf","年会"]},{"id":"b"}]},
+            "search":{"double_ctrl_enabled":false,"double_ctrl_ms":420,"pinyin_search_enabled":false,
+                      "doc_content_search_enabled":false,"doc_search_roots":[]},
+            "converter":{"ring_enabled":false,"output_mode":{"directory":"out"}}
+        }"#,
+        );
+        assert_eq!(cfg.fences.zones[0].rules, ["*.pdf", "年会"]);
+        assert!(cfg.fences.zones[1].folder_path.is_none());
+        assert!(cfg.search.doc_search_roots.is_empty());
+        assert_eq!(cfg.converter.output_mode.output_dir(), Some(Path::new("out")));
+        assert_eq!(Config::parse(&serde_json::to_string(&cfg).unwrap()), cfg);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&cfg).unwrap()), cfg);
+    }
+
     #[test]
     fn photo_viewer_preference_survives_a_settings_save() {
         let defaults = Config::parse("").tools;

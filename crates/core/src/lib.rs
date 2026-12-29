@@ -3,13 +3,16 @@ pub mod agents;
 pub mod calc;
 pub mod codes;
 pub mod config;
+pub mod converter;
 pub mod date;
+pub mod doc_search;
 pub mod edit;
 pub mod feeds;
 pub mod i18n;
 pub mod ics;
 pub mod layout;
 pub mod lyrics;
+pub mod pinyin;
 pub mod quickadd;
 pub mod release;
 pub mod removal;
@@ -28,3 +31,10 @@ pub use serde_json::{from_str as parse_json, Deserializer as JsonDeserializer, V
 /// The one place the product name lives.
 pub const APP: &str = "CareyDesk";
 pub const DISPLAY_VERSION: &str = "2.00";
+
+#[cfg(test)]
+pub(crate) fn test_dir(label: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("careydesk-{label}-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&dir).unwrap();
+    dir
+}

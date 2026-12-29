@@ -130,9 +130,11 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         ],
         Menu::ExplorerRecent => {
             let mut v = vec![
-                i(g::WINDOW, "打开文件资源管理器", Act::Url("explorer.exe".into())),
+                i(g::FOLDER, tr("Open CareyFiles"), Act::Files),
+                i(g::WINDOW, tr("Open Windows Explorer"), Act::Url("explorer.exe".into())),
                 bad(g::STOP, "完全退出", Act::EndTask(smooth_core::tasks::EXPLORER.into())),
                 None,
+                i(QUESTION, tr("Recent folders"), Act::None),
             ];
             let recent = crate::careydesk::recent_folders();
             for (name, path) in recent {

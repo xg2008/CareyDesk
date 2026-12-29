@@ -32,6 +32,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Ai => (g::BOLT, tr("AI limits")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
+        Page::Tools => (g::SPEED, tr("Utilities")),
         Page::About => (g::INFO, tr("About")),
     }
 }
@@ -691,6 +692,34 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
+        Page::Tools => {
+            let t = &cfg.tools;
+            let status = |exe| if smooth_platform::tools::tool_path(exe).is_some() { tr("Installed") } else { tr("Not found") };
+            l.section(tr("Image viewer"));
+            l.toggle(tr("Use the instant photo viewer by default"), &format!("CareyPhoto  ·  {}", status("CareyPhoto.exe")), t.photo_viewer_default, |c| c.tools.photo_viewer_default ^= true);
+            l.note(tr("CareyDesk opens pictures directly. Windows keeps your existing choices. Turning this off restores associations changed by CareyDesk."));
+            l.button(tr("System associations"), "", tr("Set in Windows Default apps"), Act::Url("ms-settings:defaultapps".into()));
+            l.section(tr("Files and performance"));
+            let rows: [(&str, &str, bool, fn(&mut Config), Act); 3] = [
+                (tr("File manager"), "CareyFiles.exe", t.use_carey_files, |c| c.tools.use_carey_files ^= true, Act::Files),
+                (tr("Task Manager"), "CareyTaskMgr.exe", t.enable_task_manager, |c| c.tools.enable_task_manager ^= true, Act::TaskManager),
+                (tr("Disk usage"), "CareyDisk.exe", t.enable_disk_tools, |c| c.tools.enable_disk_tools ^= true, Act::DiskAnalyzer),
+            ];
+            for (label, exe, on, toggle, open) in rows {
+                let sub = format!("{}  ·  {}", exe.trim_end_matches(".exe"), status(exe));
+                if let Some(mut r) = l.card(label, &sub, 174.0) {
+                    let button = r.cut_right(116.0).center(94.0, 32.0);
+                    l.ui.toggle(r, 4.0, ROW_RADIUS, on, label, Act::Set(Rc::new(toggle)));
+                    l.ui.button(button, None, tr("Open now"), Kind::Normal, open).detail = label.into();
+                }
+            }
+            let sub = format!("CareyClean  ·  {}", status("CareyClean.exe"));
+            if t.enable_disk_tools {
+                l.button(tr("Read-only disk scan"), &sub, tr("Open now"), Act::DiskCleaner);
+            } else {
+                let _ = l.row(tr("Read-only disk scan"), &sub, 0.0);
+            }
+        }
         Page::About => {
             l.section(smooth_core::APP);
             let u = &st.update;
@@ -709,6 +738,13 @@ fn rows(l: &mut List, p: Page) {
             l.button("Smooth", "Szymon / fursonek · GPL-3.0", "GitHub", Act::Url("https://github.com/fursonek/smooth".into()));
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
+            if let Some(mut row) = l.row(tr("Remove CareyDesk"), tr("Personal data is kept by default"), 230.0) {
+                let r = row.cut_right(220.0).center(220.0, 34.0);
+                let label = tr("Uninstall and restore");
+                l.ui.p.fill(r, 7.0, l.ui.c.bad.alpha(0.14));
+                l.ui.center(label, r, 13.0, 600, l.ui.c.bad);
+                l.ui.spot(r, label, 7.0, Act::Open(What::ConfirmUninstall));
+            }
         }
     }
 }
@@ -753,4 +789,50 @@ fn accent(l: &mut List) {
 fn short_url(u: &str) -> String {
     let host = u.split("//").nth(1).unwrap_or(u).split('/').next().unwrap_or(u);
     format!("{host}/…")
+}
+
+pub fn confirm_uninstall(ui: &mut Ui) {
+    let c = ui.c;
+    let mut a = ui.p.area().inset(26.0, 22.0);
+    let mut head = a.cut_top(38.0);
+    ui.p.icon(g::DELETE, head.cut_left(34.0), 20.0, c.bad);
+    ui.text(tr("Uninstall and restore"), head, 20.0, 600, c.text);
+    a.cut_top(10.0);
+    for line in [
+        tr("Quit CareyDesk and its companion tools."),
+        tr("Restore the Windows taskbar and photo associations."),
+        tr("Remove startup entries, shortcuts and the installation folder."),
+    ] {
+        let mut row = a.cut_top(30.0);
+        ui.p.circle(row.x + 8.0, row.cy(), 2.2, c.dim);
+        row.cut_left(22.0);
+        ui.text(line, row, 13.5, 400, c.text);
+    }
+    a.cut_top(13.0);
+    let row = a.cut_top(46.0);
+    ui.card(row);
+    let mut inside = row.inset(14.0, 0.0);
+    let check = inside.cut_left(18.0).center(18.0, 18.0);
+    let on = ui.st.uninstall_data;
+    if on {
+        ui.p.fill(check, 4.0, c.accent);
+        ui.p.icon(g::CHECK, check, 12.0, c.on_accent);
+    } else {
+        ui.p.stroke(check, 4.0, 1.5, c.dim);
+    }
+    inside.cut_left(12.0);
+    let label = tr("Also delete personal settings, to-dos and clipboard history");
+    ui.text(label, inside, 13.0, 500, c.text);
+    ui.spot(row, label, 8.0, Act::ToggleUninstallData).role = Role::Toggle(on);
+    let mut foot = a.cut_bottom(38.0);
+    ui.button(foot.cut_left(142.0), None, tr("Cancel"), Kind::Normal, Act::Close);
+    foot.cut_left(12.0);
+    if ui.st.update.busy() {
+        ui.center(tr("Fetching the new version"), foot, 13.0, 500, c.dim);
+    } else {
+        let label = tr("Confirm uninstall and restore");
+        ui.p.fill(foot, 7.0, c.bad.alpha(0.17));
+        ui.center(label, foot, 13.5, 600, c.bad);
+        ui.spot(foot, label, 7.0, Act::ConfirmRemoval);
+    }
 }

@@ -18,6 +18,7 @@ pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
 pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = (ctx.h - 76.0).max(320.0);
+    let shortcuts = if st.cfg.tools.enable_task_manager || st.cfg.tools.enable_disk_tools { 42.0 } else { 0.0 };
     match w {
         What::Weather => (400.0, 376.0f32.min(max)),
         What::Windows(id) => {
@@ -28,9 +29,9 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(available))
         }
         What::Widget(i) => match i {
-            Island::Memory | Island::Cpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0).min(max)),
+            Island::Memory | Island::Cpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0 + shortcuts).min(max)),
             Island::Network => (340.0, (PAD * 2.0 + 30.0 + 150.0 + 66.0).min(max)),
-            Island::Disk => (330.0, (PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0).min(max)),
+            Island::Disk => (330.0, (PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0 + shortcuts).min(max)),
             // Allow AI Usage card to grow up to full screen height above bar so all accounts fit on ONE page!
             Island::Ai => (420.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) + 8.0 }).min(max)),
             Island::Github => (400.0, 260.0f32.min(max)),
@@ -82,6 +83,17 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Widget(i) => *i,
         _ => return,
     };
+    if matches!(i, Island::Cpu | Island::Memory | Island::Disk) {
+        let mut links = vec![];
+        if st.cfg.tools.enable_task_manager { links.push((g::SPEED, tr("Task Manager"), Act::TaskManager)); }
+        if st.cfg.tools.enable_disk_tools { links.push((g::DISK, tr("Disk usage"), Act::DiskAnalyzer)); }
+        if !links.is_empty() {
+            let foot = a.cut_bottom(42.0).cut_bottom(34.0);
+            for (r, (icon, label, act)) in foot.columns(links.len(), 8.0).into_iter().zip(links) {
+                ui.button(r, Some(icon), label, Kind::Normal, act);
+            }
+        }
+    }
     match i {
         Island::Memory => {
             let s = &st.stats;
@@ -129,6 +141,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             title(ui, &mut a, tr("Disks"), "");
             a.cut_top(4.0);
             for d in &st.stats.disks {
+                if a.h < 112.0 { break; }
                 let r = a.cut_top(72.0).inset(0.0, 4.0);
                 ui.card(r);
                 let mut q = r.inset(14.0, 11.0);
@@ -330,6 +343,7 @@ fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
     ui.text(if memory { tr("Takes the most memory") } else { tr("Works the hardest") }, a.cut_top(28.0), 12.5, 600, c.dim);
     a.cut_top(6.0);
     for p in st.top.iter().take(TOP) {
+        if a.h < 38.0 { break; }
         let mut r = a.cut_top(38.0);
         ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(26.0).center(24.0, 24.0));
         r.cut_left(10.0);

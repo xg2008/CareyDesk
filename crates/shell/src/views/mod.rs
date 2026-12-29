@@ -57,6 +57,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::TopBar => "菜单栏".into(),
         What::TopIsland(_) => "灵动岛".into(),
         What::TopMenu => "CareyDesk".into(),
+        What::ConfirmUninstall => tr("Uninstall and restore").into(),
         What::IslandMedia => "正在播放".into(),
         What::Player { .. } => "黑胶播放器".into(),
         What::Home => tr("Home").into(),
@@ -88,7 +89,7 @@ pub fn topics(w: &What) -> u32 {
         What::IslandMedia => MEDIA | ICONS | VIEW | LYRICS,
         What::Player { .. } => MEDIA | SOUND | VIEW | LYRICS | PLAYER_FRAME,
         What::Settings(Page::Player) => VIEW | EDIT | MEDIA | UPDATE,
-        What::TopMenu => VIEW | UPDATE,
+        What::TopMenu | What::ConfirmUninstall => VIEW | UPDATE,
         What::Island(I::Pill) => PILL | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
         What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY | LIMITS | VIEW,
         What::Island(I::DeskHome) => VIEW | APPS,
@@ -186,7 +187,8 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
             let r = topbar::island_rect(st, ctx.w);
             (r.w, r.h)
         }
-        What::TopMenu => (232.0, 232.0),
+        What::TopMenu => (274.0, 268.0 + 36.0 * (st.cfg.tools.enable_task_manager as u8 + st.cfg.tools.enable_disk_tools as u8) as f32),
+        What::ConfirmUninstall => (506.0, 312.0),
         What::IslandMedia => (446.0, 252.0),
         What::Player { fullscreen: true } => (ctx.w, ctx.h),
         What::Player { fullscreen: false } => (860.0_f32.min(ctx.w - 24.0), 540.0_f32.min(ctx.h - 24.0)),
@@ -237,6 +239,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::TopBar => topbar::draw(ui),
         What::TopIsland(_) => topbar::island(ui),
         What::TopMenu => topbar::menu(ui),
+        What::ConfirmUninstall => settings::confirm_uninstall(ui),
         What::IslandMedia => topbar::media(ui),
         What::Player { fullscreen } => player::draw(ui, *fullscreen),
         What::Island(i) => bar::draw(ui, *i),

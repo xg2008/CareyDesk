@@ -128,14 +128,21 @@ fn weather(ui: &mut Ui, mut a: Rect, s: f32) {
     ui.text(&deg(w.temp), a, 60.0 * s, 550, c.text);
 }
 
-fn performance(ui: &Ui, mut a: Rect, s: f32) {
+fn performance(ui: &mut Ui, mut a: Rect, s: f32) {
     let (stats, c) = (&ui.st.stats, ui.c);
     let mem = stats.mem_used as f32 / stats.mem_total.max(1) as f32;
     let busy = stats.disks.iter().map(|d| d.busy).fold(0.0, f32::max);
     ui.text("实时负载", a.cut_top(30.0 * s), 17.0 * s, 600, c.text);
     let width = a.w / 3.0;
-    for (label, v, color) in [("CPU", stats.cpu, c.accent), ("内存", mem, rgb(0x55cba0)), ("磁盘", busy, rgb(0xf5aa63))] {
+    use smooth_core::i18n::tr;
+    let tools = &ui.st.cfg.tools;
+    let tasks = || tools.enable_task_manager.then(|| (tr("Task Manager (CareyTaskMgr)"), Act::TaskManager));
+    let disk = tools.enable_disk_tools.then(|| (tr("Disk usage (CareyDisk)"), Act::DiskAnalyzer));
+    for (label, v, color, action) in [("CPU", stats.cpu, c.accent, tasks()), ("内存", mem, rgb(0x55cba0), tasks()), ("磁盘", busy, rgb(0xf5aa63), disk)] {
         let mut col = a.cut_left(width);
+        if let Some((title, act)) = action {
+            ui.spot(col, title, 8.0, act);
+        }
         ui.center(label, col.cut_bottom(32.0 * s), 15.0 * s, 450, c.dim);
         ui.p.ring(col.cx(), col.cy(), width * 0.39, 6.0 * s, v, color, c.track);
         ui.center(&format!("{:.0}%", 100.0 * v), col, 16.0 * s, 600, c.text);

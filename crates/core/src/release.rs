@@ -13,10 +13,11 @@ pub const LARGEST: u64 = 64 << 20;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version(pub u32, pub u32, pub u32);
 impl Version {
-    /// `0.2.0`, also with a `v` in front. A beta has more after that and is not for everybody, so it is none.
+    /// Public tags accept two or three numeric components, with an optional v prefix.
     pub fn parse(s: &str) -> Option<Version> {
-        let mut n = s.trim().trim_start_matches('v').split('.').map(|p| p.parse::<u32>().ok().filter(|_| p.bytes().all(|b| b.is_ascii_digit())));
-        let v = Version(n.next()??, n.next()??, n.next()??);
+        let s = s.trim();
+        let mut n = s.strip_prefix('v').unwrap_or(s).split('.').map(|p| p.parse::<u32>().ok().filter(|_| p.bytes().all(|b| b.is_ascii_digit())));
+        let v = Version(n.next()??, n.next()??, n.next().unwrap_or(Some(0))?);
         n.next().is_none().then_some(v)
     }
     /// The one that is running.
@@ -38,7 +39,17 @@ pub enum Note {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct Asset {
+    pub name: String,
+    pub url: String,
+    pub api: String,
+    pub size: u64,
+    pub sum: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Release {
+    pub tools: Option<Asset>,
     pub version: Version,
     pub notes: Vec<Note>,
     /// Where the program can be fetched, and the same for somebody who has signed in.
@@ -57,22 +68,29 @@ pub fn read(json: &str) -> Option<Release> {
     if ["draft", "prerelease"].iter().any(|k| v.get(k).and_then(Value::as_bool).unwrap_or(false)) {
         return None;
     }
-    let file = v.get("assets")?.as_array()?.iter().find(|a| text(a, "name") == FILE)?;
-    let digest = text(file, "digest").to_lowercase();
-    let r = Release {
-        version: Version::parse(&text(&v, "tag_name"))?,
-        notes: notes(&text(&v, "body")),
-        url: text(file, "browser_download_url"),
-        api: text(file, "url"),
-        size: file.get("size")?.as_u64()?,
-        sum: digest.strip_prefix("sha256:")?.into(),
-        page: text(&v, "html_url"),
+    let files = v.get("assets")?.as_array()?;
+    let asset = |file: &Value| {
+        let asset = Asset {
+            name: text(file, "name"),
+            url: text(file, "browser_download_url"),
+            api: text(file, "url"),
+            size: file.get("size")?.as_u64()?,
+            sum: text(file, "digest").to_ascii_lowercase().strip_prefix("sha256:")?.into(),
+        };
+        let ours = asset.url.starts_with(&format!("https://github.com/{REPO}/releases/download/")) && asset.api.starts_with(&format!("https://api.github.com/repos/{REPO}/releases/assets/"));
+        let whole = asset.sum.len() == 64 && asset.sum.bytes().all(|b| b.is_ascii_hexdigit()) && (1..=LARGEST).contains(&asset.size);
+        (ours && whole).then_some(asset)
     };
-    let ours = r.url.starts_with(&format!("https://github.com/{REPO}/releases/download/"))
-        && r.api.starts_with(&format!("https://api.github.com/repos/{REPO}/releases/assets/"))
-        && r.page.starts_with(&format!("https://github.com/{REPO}/releases/"));
-    let whole = r.sum.len() == 64 && r.sum.bytes().all(|b| b.is_ascii_hexdigit()) && (1..=LARGEST).contains(&r.size);
-    (ours && whole).then_some(r)
+    let file = asset(files.iter().find(|a| a["name"] == FILE)?)?;
+    let tools = match files.iter().find(|a| a["name"] == "CareyDesk-tools.zip") {
+        Some(a) => Some(asset(a)?),
+        None => None,
+    };
+    let page = text(&v, "html_url");
+    if !page.starts_with(&format!("https://github.com/{REPO}/releases/")) {
+        return None;
+    }
+    Some(Release { version: Version::parse(&text(&v, "tag_name"))?, notes: notes(&text(&v, "body")), url: file.url, api: file.api, size: file.size, sum: file.sum, page, tools })
 }
 
 /// The Markdown of a release as plain lines.
@@ -178,10 +196,41 @@ mod tests {
         let v = |s| Version::parse(s);
         assert_eq!(v("v0.2.10"), Some(Version(0, 2, 10)));
         assert!(v("0.2.10") > v("0.2.9") && v("1.0.0") > v("0.99.99"));
-        for bad in ["", "v", "1.2", "1.2.3.4", "0.3.0-beta", "1.+2.3", "1.2.99999999999"] {
+        for (tag, expected) in [("v1.01", Version(1, 1, 0)), ("v2.00", Version(2, 0, 0)), ("v2.1", Version(2, 1, 0)), ("1.0.1", Version(1, 0, 1))] {
+            assert_eq!(v(tag), Some(expected));
+        }
+        assert!(v("v2.10") > v("2.9.99") && v("2.00") == v("v2.0.0") && v("v2.1") < v("2.1.1"));
+        for bad in ["", "v", "1", "1.", ".1", "1.2.", "1.2-rc", "v2.0-beta", "vv1.0", "1.2.3.4", "0.3.0-beta", "1.+2.3", "1.2.99999999999"] {
             assert_eq!(v(bad), None, "{bad}");
         }
         assert_eq!(Version::own().to_string(), env!("CARGO_PKG_VERSION"));
+    }
+    #[test]
+    fn optional_tools_are_verified_like_the_executable() {
+        assert!(answer(|_| {}).unwrap().tools.is_none());
+        let with = |v: &mut Value| {
+            let mut tool = v["assets"][0].clone();
+            tool["name"] = "CareyDesk-tools.zip".into();
+            tool["browser_download_url"] = format!("https://github.com/{REPO}/releases/download/v2.1/CareyDesk-tools.zip").into();
+            v["assets"].as_array_mut().unwrap().push(tool);
+        };
+        let tool = answer(with).unwrap().tools.unwrap();
+        assert_eq!(tool.name, "CareyDesk-tools.zip");
+        assert_eq!(tool.size, 3_000_000);
+        assert!(tool.sum.starts_with("ba7816bf"));
+        for (k, val) in [
+            ("size", Value::from(0)),
+            ("size", (LARGEST + 1).into()),
+            ("digest", "sha256:no".into()),
+            ("url", "https://api.github.com/repos/other/repo/releases/assets/1".into()),
+            ("browser_download_url", "https://example.org/tools.zip".into()),
+        ] {
+            assert!(answer(|v| {
+                with(v);
+                v["assets"][1][k] = val.clone();
+            })
+            .is_none());
+        }
     }
     #[test]
     fn a_release() {

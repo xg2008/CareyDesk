@@ -123,6 +123,9 @@ impl Desktop {
         }
         true
     }
+    pub fn restore(&mut self) {
+        if matches!(self.mode, Mode::Away { .. }) { self.toggle(0, false); }
+    }
     pub fn toggle(&mut self, front: isize, full: bool) {
         if let Mode::Away { .. } = self.mode {
             let Mode::Away { front, windows, .. } = std::mem::take(&mut self.mode) else { unreachable!() };

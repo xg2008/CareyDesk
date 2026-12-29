@@ -268,6 +268,7 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     a.cut_bottom(8.0);
 
     if let Some(p) = i.face() {
+        ui.spot(a, tr("Open"), 12.0, Act::Url(p.into()));
         // The small one stands in until the large one is there.
         let large = st.icon(&format!("{BIG}{p}"));
         match large.or_else(|| st.icon(&format!("preview:{p}"))) {
@@ -360,7 +361,7 @@ pub fn shot(ui: &mut Ui) {
         let r = a.center(w * k, h * k);
         ui.p.image(&b, r, if r.h > a.h - 2.0 && r.w > a.w - 2.0 { 18.0 } else { 6.0 }, 1.0);
     }
-    let s = ui.spot(a, &format!("{}: {}", tr("Screenshot"), tr("Draw on it")), 18.0, Act::Edit(p.into()));
+    let s = ui.spot(a, &format!("{}: {}", tr("Screenshot"), tr("Open")), 18.0, Act::Url(p.into()));
     s.alt = Act::Open(What::Menu(Menu::Stash(i.id)));
     s.take = Some(i.id);
     // Light over it would only dull the picture.

@@ -26,6 +26,7 @@ pub enum What {
     TopBar,
     TopIsland(smooth_core::config::IslandStyle),
     TopMenu,
+    ConfirmUninstall,
     IslandMedia,
     Player {
         fullscreen: bool,
@@ -97,10 +98,11 @@ pub enum Page {
     Ai,
     Feeds,
     Privacy,
+    Tools,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 15] = [
+    pub const ALL: [Page; 16] = [
         Page::General,
         Page::Look,
         Page::Bar,
@@ -114,6 +116,7 @@ impl Page {
         Page::Keys,
         Page::Ai,
         Page::Feeds,
+        Page::Tools,
         Page::Privacy,
         Page::About,
     ];
@@ -190,6 +193,12 @@ pub enum Act {
     Unpin(String),
     StartPin(String, bool),
     Uninstall(String),
+    ToggleUninstallData,
+    ConfirmRemoval,
+    Files,
+    TaskManager,
+    DiskAnalyzer,
+    DiskCleaner,
     HideApp(String),
     ChooseIcon(String),
     ResetIcon(String),
@@ -358,7 +367,12 @@ pub enum Stage {
 impl Update {
     /// A version newer than this one.
     pub fn newer(&self) -> Option<&Release> {
-        self.release.as_ref().filter(|r| r.version > Version::own())
+        self.release.as_ref().filter(|r| {
+            // Our public tag may differ from Cargo's version (1.01 vs 1.0.1).
+            // A genuine three-part release such as v1.1.0 is still an upgrade.
+            let tag = r.url.rsplit('/').nth(1).unwrap_or_default().trim_start_matches('v');
+            r.version > Version::own() && tag != smooth_core::DISPLAY_VERSION
+        })
     }
     pub fn busy(&self) -> bool {
         matches!(self.stage, Stage::Fetching(_) | Stage::Ready)
@@ -398,6 +412,7 @@ pub enum Pill {
 
 pub struct State {
     pub cfg: Config,
+    pub uninstall_data: bool,
     pub look: os::util::SystemLook,
     pub pal: Palette,
     /// Taken from the wallpaper.
@@ -507,6 +522,7 @@ impl State {
         State {
             pal: Palette::with_preset(true, accent, cfg.look.tint, cfg.look.preset),
             cfg,
+            uninstall_data: false,
             look,
             accent,
             now,

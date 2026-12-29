@@ -358,11 +358,18 @@ pub fn there() -> bool {
 }
 /// Send a request to the instance that is already running.
 pub fn call(c: Call) -> Option<u32> {
+    call_for(c, None)
+}
+pub fn call_for(c: Call, expected: Option<&std::path::Path>) -> Option<u32> {
     unsafe {
         let h = FindWindowW(HOST, &home()).ok()?;
         let _ = AllowSetForegroundWindow(ASFW_ANY);
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
+        if let Some(file) = expected {
+            let path = smooth_platform::util::process_path(pid)?;
+            if std::path::Path::new(&path).canonicalize().ok()? != file.canonicalize().ok()? { return None; }
+        }
         PostMessageW(Some(h), call_message(), WPARAM(c as usize), LPARAM(0)).ok().map(|_| pid)
     }
 }

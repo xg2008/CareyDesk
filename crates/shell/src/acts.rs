@@ -11,7 +11,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tools, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 
 /// Where an action was started.
@@ -27,7 +27,9 @@ pub struct At {
 impl App {
     pub fn act(&mut self, a: Act, at: At) {
         let (front, full, down) = self.st.desktop.take_focus(self.st.active);
-        if !matches!(a, Act::ReturnDesktop | Act::ToggleShowDesktop) && self.st.desktop.reset() {
+        // Keep the minimized-window snapshot available until removal is confirmed.
+        if !matches!(a, Act::ReturnDesktop | Act::ToggleShowDesktop | Act::Toggle(What::TopMenu)
+            | Act::Open(What::Settings(_) | What::ConfirmUninstall) | Act::ToggleUninstallData | Act::ConfirmRemoval | Act::Quit) && self.st.desktop.reset() {
             self.dirty |= topic::VIEW;
         }
         // A menu is gone once something was chosen from it.
@@ -362,16 +364,49 @@ impl App {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
             }
+            Act::ToggleUninstallData => {
+                self.st.uninstall_data ^= true;
+                self.dirty |= topic::VIEW;
+            }
+            Act::ConfirmRemoval => {
+                if self.panel() == Some(&What::ConfirmUninstall) && !self.st.update.busy() {
+                    match crate::install::start_uninstall(self.st.uninstall_data) {
+                        Ok(()) => self.quit(),
+                        Err(e) => self.say(&e.to_string(), ""),
+                    }
+                }
+            }
+            Act::Files | Act::TaskManager | Act::DiskAnalyzer | Act::DiskCleaner => {
+                self.expect();
+                self.close(false);
+                let launch: fn() -> bool = match a {
+                    Act::Files => || tools::launch_files(None),
+                    Act::TaskManager => tools::launch_task_manager,
+                    Act::DiskAnalyzer => || tools::launch_disk_analyzer(None),
+                    _ => || tools::launch_disk_cleaner(None),
+                };
+                util::thread("companion", move || { launch(); });
+            }
             Act::Url(u) => {
                 self.expect();
                 self.close(false);
+                let prefs = self.st.cfg.tools.clone();
                 let shot = u.starts_with("ms-screenclip:");
                 util::thread("open", move || {
                     if shot {
                         // Our own panel should not be in the picture.
                         std::thread::sleep(Duration::from_millis(350));
                     }
-                    util::open(&u);
+                    let path = std::path::Path::new(&u);
+                    if u == "taskmgr.exe" && prefs.enable_task_manager {
+                        tools::launch_task_manager();
+                    } else if path.is_absolute() && prefs.use_carey_files && path.is_dir() {
+                        tools::launch_files(Some(path));
+                    } else if path.is_absolute() && prefs.photo_viewer_default && tools::is_image_path(path) && path.is_file() {
+                        tools::launch_photo_viewer(path);
+                    } else {
+                        util::open(&u);
+                    }
                 });
             }
             Act::Workbench(u) => {
@@ -713,6 +748,12 @@ impl App {
             crate::careydesk::find_careyclash_app_id(&self.st), down, front);
     }
     fn app(&mut self, id: &str, monitor: isize, front: isize) {
+        if id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) && self.st.cfg.tools.use_carey_files && tools::tool_path("CareyFiles.exe").is_some() {
+            self.expect();
+            self.close(false);
+            util::thread("files", || { tools::launch_files(None); });
+            return;
+        }
         let mut handles = self.windows_of(id, monitor);
         handles.retain(|&h| wins::exists(h));
         if self.toggle_windows(&handles, front, Some(id)) { return; }

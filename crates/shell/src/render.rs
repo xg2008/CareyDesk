@@ -59,7 +59,7 @@ pub fn run(args: &[String]) -> Result<()> {
             };
             return layers(&gfx, staged, icons, &dir, &names, scale);
         }
-        if !has("pl") && matches!(name, "home" | "bar" | "settings-topbar" | "settings-widgets" | "settings-player" | "settings-look") {
+        if !has("pl") && matches!(name, "home" | "bar" | "settings-topbar" | "settings-widgets" | "settings-player" | "settings-look" | "settings-tools" | "confirm-uninstall" | "about" | "top-menu") {
             smooth_core::i18n::set_lang(smooth_core::config::Lang::Zh, false);
         }
         if name == "desktop-widgets" {
@@ -191,6 +191,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "about" => What::Settings(Page::About),
+        "settings-tools" => What::Settings(Page::Tools),
+        "confirm-uninstall" => What::ConfirmUninstall,
+        "top-menu" => What::TopMenu,
         "newer" => {
             st.update = new_version(true);
             What::Home
@@ -438,7 +441,7 @@ fn new_version(newer: bool) -> Update {
         item("Notifications show the picture of whoever wrote."),
     ];
     let version = if newer { Version(own.0, own.1 + 1, 0) } else { own };
-    let release = Release { version, notes, url: String::new(), api: String::new(), size: 1, sum: String::new(), page: String::new() };
+    let release = Release { tools: None, version, notes, url: String::new(), api: String::new(), size: 1, sum: String::new(), page: String::new() };
     Update { release: Some(release), stage: Stage::Rest, looked: Some(Date::new(2026, 5, 14).at(16 * 60)) }
 }
 
@@ -532,7 +535,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
         None => (1920.0, 130.0),
         Some(What::TopBar) => (ctx.w, 88.0),
         Some(What::Player { fullscreen: true }) => (ctx.w, ctx.h),
-        Some(x @ What::Settings(Page::Look | Page::TopBar | Page::Player | Page::Widgets)) => {
+        Some(x @ What::Settings(Page::Look | Page::TopBar | Page::Player | Page::Widgets | Page::Tools | Page::About)) => {
             // Include all rows in the exported picture without changing the live viewport.
             let (width, height) = views::size(st, sh, ctx, x);
             let mut extra = 0.0;
@@ -795,13 +798,18 @@ mod tests {
         let gfx = Gfx::new()?;
         let mut st = demo(true, None, None);
         let ctx = Ctx { apps: 0, monitor: 1, w: 1280.0, h: 720.0 };
-        for name in ["player-vinyl", "player-cover", "player-full", "settings-topbar", "settings-player", "settings-widgets", "settings-look"] {
+        for name in ["player-vinyl", "player-cover", "player-full", "settings-topbar", "settings-player", "settings-widgets", "settings-look", "settings-tools", "confirm-uninstall", "about"] {
             let page = pick(&mut st, name).unwrap().remove(0);
             let (w, h) = views::size(&st, &gfx.shared, ctx, &page);
             gfx.offscreen(w as u32, h as u32, 1.0, |p| {
                 let out = view(p, &st, ctx, &page, p.area());
                 assert!(out.spots.iter().all(|s| s.r.x >= 0.0 && s.r.y >= 0.0 && s.r.right() <= w + 0.01 && s.r.bottom() <= h + 0.01), "{name}");
-                if matches!(page, What::Player { .. }) {
+                if matches!(page, What::ConfirmUninstall) {
+                    assert!(!st.uninstall_data);
+                    assert!(out.spots.iter().any(|s| matches!(s.act, Act::ToggleUninstallData)));
+                    assert!(out.spots.iter().any(|s| matches!(s.act, Act::ConfirmRemoval)));
+                    assert!(out.spots.iter().any(|s| matches!(s.act, Act::Close)));
+                } else if matches!(page, What::Player { .. }) {
                     for slide in [Slide::Seek, Slide::Volume] {
                         assert!(out.spots.iter().any(|s| matches!(&s.act,Act::Slide(v) if *v==slide)));
                     }
@@ -818,6 +826,11 @@ mod tests {
                         match page {
                             What::Settings(Page::Player) => assert!(buttons.iter().any(|s| matches!(s.act, Act::Submit(Field::QishuiShare)))),
                             What::Settings(Page::Widgets) => assert!(buttons.iter().any(|s| matches!(s.act, Act::Submit(Field::CountdownDate)))),
+                            What::Settings(Page::Tools) => {
+                                assert_eq!(buttons.iter().filter(|s| matches!(s.act, Act::Set(_))).count(), 4);
+                                assert!(buttons.iter().any(|s| matches!(&s.act, Act::Url(url) if url == "ms-settings:defaultapps")));
+                            }
+                            What::Settings(Page::About) => assert!(buttons.iter().any(|s| matches!(s.act, Act::Open(What::ConfirmUninstall)))),
                             What::Settings(Page::Look) => {
                                 let mut cfg = st.cfg.clone();
                                 for (i, preset) in smooth_core::config::GlassPreset::ALL.iter().enumerate() {

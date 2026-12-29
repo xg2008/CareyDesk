@@ -14,7 +14,7 @@
 
 ## 看图与主题
 
-将 CareyPhoto.exe 和 CareyFiles.exe 放在同一目录。在 `%APPDATA%\CareyDesk\config.toml` 编辑已有分节或添加缺失分节。
+将 CareyPhoto.exe 和 CareyFiles.exe 放在同一目录。在 `%LOCALAPPDATA%\CareyDesk\config.toml` 编辑已有分节或添加缺失分节。
 
 ```toml
 [tools]
@@ -24,7 +24,7 @@ photo_viewer_default = true
 theme = "auto"
 ```
 
-每次打开图片时读取开关，缺省为 true。关掉开关、缺少同目录程序或无法创建进程时使用 Windows 默认关联。支持 jpg、jpeg、jfif、png、bmp、gif、tif、tiff、webp、heic 和 avif，忽略大小写。主题支持 dark、light 和跟随 Windows 的 auto。CareyClean 使用当前终端配色。
+便携模式优先使用 SMOOTH_HOME 指定的配置目录。常规模式下若本地配置不存在，则兼容旧版漫游配置。每次打开图片时读取开关，缺省为 true。关掉开关、缺少同目录程序或无法创建进程时使用 Windows 默认关联。支持 jpg、jpeg、jfif、png、bmp、gif、tif、tiff、webp、heic 和 avif，忽略大小写。主题支持 dark、light 和跟随 Windows 的 auto。CareyClean 使用当前终端配色。
 
 ## Windows GNU 构建
 

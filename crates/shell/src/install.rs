@@ -4,7 +4,7 @@ use crate::win::{call, Call};
 use smooth_core::i18n::tr;
 use smooth_core::store::write_atomic;
 use smooth_core::APP;
-use smooth_platform::{apps, taskbar, util};
+use smooth_platform::{apps, taskbar, tools, util};
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -76,6 +76,13 @@ pub fn install() -> Done {
         stop(&to)?;
         std::fs::create_dir_all(home()).map_err(wrong)?;
         std::fs::copy(&from, &to).map_err(wrong)?;
+        for name in tools::COMPANIONS {
+            if let Some(tool) = tools::tool_path(name) {
+                let dest = home().join("tools");
+                std::fs::create_dir_all(&dest).map_err(wrong)?;
+                std::fs::copy(tool, dest.join(name)).map_err(wrong)?;
+            }
+        }
     }
     let path = to.to_string_lossy();
     apps::write_link(&shortcut(), &path, "", tr("A shell for Windows 11"))?;
@@ -105,7 +112,7 @@ pub fn install() -> Done {
 
 /// After an update: *Installed apps* in Windows should show the version that is there now.
 pub fn refresh() {
-    let to = home().join("CareyDesk.exe");
+    let to = installation().join("CareyDesk.exe");
     if exe() != to || util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_none() {
         return;
     }
@@ -114,39 +121,185 @@ pub fn refresh() {
     let _ = util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, "EstimatedSize", size);
 }
 
-/// Undo all of it. Settings and lists are deleted only when the user says so.
-pub fn uninstall() -> Done {
-    let ask = |text: &str, kind| unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(APP), kind | MB_SETFOREGROUND) };
-    if ask(tr("Remove Smooth from this computer?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
-        return Ok(());
+fn installation() -> PathBuf {
+    util::reg_text(HKEY_CURRENT_USER, REMOVE, "InstallLocation").map(PathBuf::from).filter(|p| p.is_absolute() && p.parent().is_some()).unwrap_or_else(home)
+}
+
+pub fn start_uninstall(clean: bool) -> Done {
+    if !installed_copy(&installation()) {
+        return Err(wrong("请从已安装的 CareyDesk 中卸载。"));
     }
-    let to = home().join("CareyDesk.exe");
-    call(Call::Quit);
-    std::thread::sleep(Duration::from_millis(1500));
+    Command::new(exe()).arg(if clean { "--uninstall-clean" } else { "--uninstall-now" }).current_dir(std::env::temp_dir()).creation_flags(CREATE_NO_WINDOW.0).spawn().map_err(wrong)?;
+    Ok(())
+}
+
+fn installed_copy(dir: &Path) -> bool {
+    dir.is_absolute() && dir.parent().is_some() && exe().canonicalize().is_ok_and(|me| dir.join("CareyDesk.exe").canonicalize().is_ok_and(|file| file == me))
+}
+
+// The setup program allows a shared custom directory. Only remove our payload
+// there. Never recursively delete a directory selected from the registry.
+fn remove_payload(dir: &Path) -> std::io::Result<std::process::Child> {
+    for name in ["tools", "tools.new", "tools.old"] {
+        let path = dir.join(name);
+        if path.symlink_metadata().is_ok_and(|m| {
+            use std::os::windows::fs::MetadataExt;
+            m.file_attributes() & windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+        }) {
+            continue;
+        }
+        if tools::COMPANIONS.iter().any(|tool| path.join(tool).is_file()) {
+            for file in tools::COMPANIONS.iter().copied().chain(["LICENSE-APACHE", "LICENSE-MIT", "THIRD_PARTY_NOTICES.md"]) {
+                if let Err(e) = std::fs::remove_file(path.join(file)) {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        return Err(e);
+                    }
+                }
+            }
+        }
+        let _ = std::fs::remove_dir(path);
+    }
+    for name in tools::COMPANIONS {
+        let _ = std::fs::remove_file(dir.join(name));
+    }
+    for name in ["careydesk.ico", "careydock_crown.ico", "workbench_w.ico", "mediadock_m.ico"] {
+        let _ = std::fs::remove_file(dir.join(name));
+    }
+    if dir == home() || dir.file_name().is_some_and(|s| s.eq_ignore_ascii_case("CareyDesk")) {
+        for name in ["LICENSE", "README.md"] {
+            let _ = std::fs::remove_file(dir.join(name));
+        }
+    }
+    // Use literal paths, never interpolate user-controlled paths in commands.
+    // The shell, taskbar guard and updater can all hold executable handles.
+    let script = r#"
+$dir = $env:CAREY_REMOVE_DIR
+for ($i = 0; $i -lt 120; $i++) {
+    Start-Sleep -Milliseconds 250
+    try {
+        foreach ($name in 'CareyDesk.new.exe','CareyDesk.old.exe','CareyDesk.exe') {
+            [IO.File]::Delete([IO.Path]::Combine($dir, $name))
+        }
+        break
+    } catch {}
+}
+try { [IO.Directory]::Delete($dir, $false) } catch {}
+"#;
+    let root = std::env::var_os("SystemRoot").ok_or(std::io::ErrorKind::NotFound)?;
+    Command::new(PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"))
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env("CAREY_REMOVE_DIR", dir)
+        .current_dir(std::env::temp_dir())
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .spawn()
+}
+
+fn clear_profile(dir: &Path) {
+    // The same parent can also hold build outputs and unrelated user files.
+    for file in [
+        "config.toml",
+        "config.broken.toml",
+        "todos.json",
+        "events.json",
+        "stash.json",
+        "screen.json",
+        "timer.json",
+        "update.json",
+        "claude.json",
+        "claude-line.txt",
+        "crash.txt",
+        "ai-folders.json",
+        "clash-anchor.json",
+    ] {
+        let _ = std::fs::remove_file(dir.join(file));
+    }
+    for name in ["stash", "calendars", "lyrics_cache"] {
+        let _ = std::fs::remove_dir_all(dir.join(name));
+    }
+    let _ = std::fs::remove_dir(dir);
+}
+
+fn remove_shortcuts() {
+    use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Programs, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+    let _ = std::fs::remove_file(shortcut());
+    for id in [FOLDERID_Desktop, FOLDERID_Programs] {
+        let Ok(p) = (unsafe { SHGetKnownFolderPath(&id, KF_FLAG_DEFAULT, None) }) else { continue };
+        let base = PathBuf::from(util::take(p));
+        if !base.is_absolute() {
+            continue;
+        }
+        let _ = std::fs::remove_file(base.join("CareyDesk.lnk"));
+        if id == FOLDERID_Programs {
+            let group = base.join("CareyDesk");
+            for name in ["CareyDesk.lnk", "恢复 Windows 原生任务栏.lnk", "卸载 CareyDesk.lnk"] {
+                let _ = std::fs::remove_file(group.join(name));
+            }
+            let _ = std::fs::remove_dir(group);
+        }
+    }
+}
+
+pub fn uninstall(ask: bool, clean: bool) -> Done {
+    let dir = installation();
+    if !installed_copy(&dir) {
+        return Err(wrong("请从已安装的 CareyDesk 中卸载。"));
+    }
+    if ask {
+        let message = w!("确认卸载 CareyDesk 吗？\n\n将退出主程序和伴生工具，恢复 Windows 原生任务栏及看图器关联，移除自启、快捷方式和安装文件。\n\n保留个人配置、待办与剪贴板数据。");
+        if unsafe { MessageBoxW(None, message, w!("卸载 CareyDesk"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND) } != IDYES {
+            return Ok(());
+        }
+    }
+    if let Some(pid) = crate::win::call_for(Call::Quit, Some(&exe())) {
+        if !crate::guard::ended(pid, Duration::from_secs(15)) {
+            return Err(wrong("CareyDesk 仍在运行。"));
+        }
+    }
+    tools::stop_companion_tools(&dir);
     taskbar::restore();
+    crate::careydesk::set_system_ime_bar_hidden(false);
+    tools::restore_photo_viewer_default().map_err(wrong)?;
     let _ = claude_undo();
     set_autostart(false)?;
-    let _ = std::fs::remove_file(shortcut());
-    if exe() == to {
-        crate::update::clean();
+    remove_shortcuts();
+    if clean && std::env::var_os("SMOOTH_HOME").is_none() {
+        for var in ["LOCALAPPDATA", "APPDATA"] {
+            let data = folder(var, APP);
+            if data.is_absolute() {
+                clear_profile(&data);
+            }
+        }
     }
+    remove_payload(&dir).map_err(wrong)?;
     util::reg_delete_tree(HKEY_CURRENT_USER, REMOVE);
-    // A folder chosen by a variable may hold more than our files.
-    let ours = std::env::var_os("SMOOTH_HOME").is_none() && util::data_dir().exists();
-    if ours && ask(tr("Delete your settings, notes and lists too?"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES {
-        let _ = std::fs::remove_dir_all(util::data_dir());
-    }
-    ask(tr("Smooth has been removed."), MB_OK | MB_ICONINFORMATION);
-    if exe() == to {
-        // A running program cannot delete itself, so a command does it a moment later:
-        // this one file, and its folder if nothing else is in it.
-        let line = format!("/C ping -n 4 127.0.0.1 >nul & del /q \"{}\" & rmdir \"{}\"", to.display(), home().display());
-        Command::new("cmd.exe").raw_arg(line).current_dir(std::env::temp_dir()).creation_flags(CREATE_NO_WINDOW.0).spawn().map_err(wrong)?;
-    } else {
-        let _ = std::fs::remove_file(&to);
-        let _ = std::fs::remove_dir(home());
-    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_is_limited_to_the_test_payload_and_selected_data() {
+        let root = std::env::temp_dir().join(format!("CareyDesk removal [{}]", std::process::id()));
+        let install = root.join("Programs").join("CareyDesk");
+        let profile = root.join("data");
+        std::fs::create_dir_all(install.join("tools")).unwrap();
+        std::fs::create_dir_all(profile.join("stash")).unwrap();
+        for path in
+            [install.join("CareyDesk.exe"), install.join("tools/CareyPhoto.exe"), profile.join("todos.json"), profile.join("stash/picture.png"), profile.join("config.toml"), profile.join("unrelated")]
+        {
+            std::fs::write(path, b"test").unwrap();
+        }
+        assert!(!installed_copy(&install));
+        assert!(remove_payload(&install).unwrap().wait().unwrap().success());
+        assert!(!install.exists());
+        assert!(profile.join("todos.json").exists() && profile.join("stash/picture.png").exists());
+        clear_profile(&profile);
+        assert_eq!(std::fs::read_dir(&profile).unwrap().count(), 1);
+        assert!(profile.join("unrelated").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
 
 pub fn failed(e: &Error) {
@@ -154,7 +307,7 @@ pub fn failed(e: &Error) {
         return eprintln!("{e}");
     }
     unsafe {
-        MessageBoxW(None, &HSTRING::from(e.message()), w!("Smooth"), MB_OK | MB_ICONERROR);
+        MessageBoxW(None, &HSTRING::from(e.message()), w!("CareyDesk"), MB_OK | MB_ICONERROR);
     }
 }
 

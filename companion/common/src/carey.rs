@@ -1,11 +1,17 @@
-//! Read-only access to the desktop's roaming settings. No system file associations.
+//! Read-only access to the desktop's settings. No system file associations.
 use std::path::{Path, PathBuf};
 
 pub const PV_EXTS: [&str; 11] = ["jpg", "jpeg", "jfif", "png", "bmp", "gif", "tif", "tiff", "webp", "heic", "avif"];
 
 fn config() -> Option<toml::Table> {
-    let root = std::env::var_os("APPDATA").filter(|s| !s.is_empty())?;
-    let file = PathBuf::from(root).join("CareyDesk").join("config.toml");
+    let file = if let Some(root) = std::env::var_os("SMOOTH_HOME") {
+        PathBuf::from(root).join("config.toml")
+    } else {
+        ["LOCALAPPDATA", "APPDATA"].iter()
+            .filter_map(|key| std::env::var_os(key).filter(|s| !s.is_empty()))
+            .map(|root| PathBuf::from(root).join("CareyDesk").join("config.toml"))
+            .find(|p| p.is_file())?
+    };
     std::fs::read_to_string(file).ok()?.parse().ok()
 }
 

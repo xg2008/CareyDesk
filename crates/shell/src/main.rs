@@ -37,7 +37,9 @@ const HELP: &str = "CareyDesk [option]
   --quit        end the running copy
   --restore     bring the Windows taskbar back
   --install     copy to your programs, with a shortcut
-  --uninstall   remove that copy
+  --uninstall   confirm removal of that copy
+  --uninstall-now   remove and keep personal data
+  --uninstall-clean remove including personal data
   --version";
 
 /// How long to wait for Explorer where there is nothing else to do.
@@ -79,7 +81,13 @@ fn main() {
             }
         }
         "--install" => end(install::install()),
-        "--uninstall" => end(install::uninstall()),
+        "--uninstall" => end(install::uninstall(true, false)),
+        "--uninstall-now" | "--uninstall-clean" => {
+            if let Err(e) = install::uninstall(false, first == "--uninstall-clean") {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
         "--claude-statusline" => install::claude_line(),
         "--version" => println!("{} {}", smooth_core::APP, smooth_core::DISPLAY_VERSION),
         "--help" | "-h" | "/?" => println!("{HELP}"),

@@ -225,6 +225,7 @@ pub struct App {
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
     quit: bool,
+    photo_sync: Option<std::thread::JoinHandle<()>>,
 }
 
 pub fn file(name: &str) -> PathBuf {
@@ -242,6 +243,10 @@ impl App {
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
+        let enabled = st.cfg.tools.photo_viewer_default;
+        let photo_sync = (!run.trial && std::env::var_os("SMOOTH_TEST").is_none()).then(|| std::thread::spawn(move || {
+            let _ = os::tools::sync_photo_viewer_default(enabled);
+        }));
         st.user = util::user_name();
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
@@ -317,6 +322,7 @@ impl App {
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
             quit: false,
+            photo_sync,
         };
         a.tidy();
         a.look();
@@ -1740,6 +1746,7 @@ impl App {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
             }
+            What::ConfirmUninstall => self.st.uninstall_data = false,
             What::Settings(page) => {
                 let c = &self.st.cfg;
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
@@ -2117,7 +2124,15 @@ impl App {
             return;
         }
         self.unsaved.config = true;
-        self.after(Tick::Save, 400);
+        if was.tools.photo_viewer_default != now.tools.photo_viewer_default {
+            self.save();
+            if let Some(sync) = self.photo_sync.take() { let _ = sync.join(); }
+            if std::env::var_os("SMOOTH_TEST").is_none() {
+                let _ = os::tools::sync_photo_viewer_default(now.tools.photo_viewer_default);
+            }
+        } else {
+            self.after(Tick::Save, 400);
+        }
         if was.look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);
@@ -2225,6 +2240,8 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        if let Some(sync) = self.photo_sync.take() { let _ = sync.join(); }
+        self.st.desktop.restore();
         self.screen_time();
         self.save();
         if !self.run.trial {

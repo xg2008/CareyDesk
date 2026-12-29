@@ -1,5 +1,6 @@
 param(
-    [switch]$NoDesktopCopy
+    [switch]$NoDesktopCopy,
+    [string]$ToolsDir
 )
 
 $ErrorActionPreference = "Stop"
@@ -15,6 +16,21 @@ $SetupName = "CareyDesk_v$($Version)_Setup.exe"
 $TargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $RustDir 'target' }
 $NativeExe = Join-Path $TargetDir 'release\CareyDesk.exe'
 if ((Get-Item -LiteralPath $NativeExe).VersionInfo.ProductVersion -ne $Version) { throw 'Build CareyDesk --release first (version mismatch)' }
+# Both the installer and the updater consume the same flat set of companions.
+if (!$ToolsDir) {
+    $ToolsDir = @(
+        (Join-Path $TargetDir 'release\tools'),
+        (Join-Path $RustDir 'companion\target\release'),
+        (Join-Path $env:LOCALAPPDATA 'CareyDesk\tools-target\release')
+    ) | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'CareyPhoto.exe') } | Select-Object -First 1
+}
+if (!$ToolsDir) { throw 'Build companion --release first or pass -ToolsDir.' }
+$ToolFiles = foreach ($name in 'CareyFiles','CareyPhoto','CareyTaskMgr','CareyDisk','CareyClean') {
+    (Get-Item -LiteralPath (Join-Path $ToolsDir "$name.exe")).FullName
+}
+foreach ($notice in 'LICENSE-APACHE','LICENSE-MIT','THIRD_PARTY_NOTICES.md') {
+    $ToolFiles += Join-Path $RustDir "companion\$notice"
+}
 $ReleaseDir = Join-Path $RootDir 'release'
 New-Item -ItemType Directory -Path $ReleaseDir -Force | Out-Null
 $iconFile = Join-Path $RootDir 'assets\careydesk.ico'
@@ -29,6 +45,9 @@ try {
     }
     foreach ($file in $files) {
         [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file, [IO.Path]::GetFileName($file))
+    }
+    foreach ($file in $ToolFiles) {
+        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file, "tools/" + [IO.Path]::GetFileName($file))
     }
 } finally {
     $zip.Dispose()

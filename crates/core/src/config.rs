@@ -344,7 +344,8 @@ impl Island {
 pub struct Config {
     pub general: General,
     pub look: Look,
-    pub tools: Tools,
+    #[serde(default)]
+    pub tools: ToolsCfg,
     pub bar: Bar,
     #[serde(default)]
     pub top_bar: TopBarCfg,
@@ -363,13 +364,16 @@ pub struct Config {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Tools {
+pub struct ToolsCfg {
+    pub use_carey_files: bool,
+    pub enable_task_manager: bool,
+    pub enable_disk_tools: bool,
     pub photo_viewer_default: bool,
 }
 
-impl Default for Tools {
+impl Default for ToolsCfg {
     fn default() -> Self {
-        Self { photo_viewer_default: true }
+        Self { use_carey_files: true, photo_viewer_default: true, enable_task_manager: true, enable_disk_tools: true }
     }
 }
 
@@ -834,7 +838,12 @@ mod tests {
     use super::*;
     #[test]
     fn photo_viewer_preference_survives_a_settings_save() {
-        assert!(Config::parse("").tools.photo_viewer_default);
+        let defaults = Config::parse("").tools;
+        assert!(defaults.use_carey_files && defaults.photo_viewer_default && defaults.enable_task_manager && defaults.enable_disk_tools);
+        assert_eq!(Config::parse("[tools]\nphoto_viewer_default = false").tools, ToolsCfg { photo_viewer_default: false, ..defaults });
+        let off = Config::parse("[tools]\nuse_carey_files=false\nenable_task_manager=false\nenable_disk_tools=false");
+        assert!(!off.tools.use_carey_files && !off.tools.enable_task_manager && !off.tools.enable_disk_tools && off.tools.photo_viewer_default);
+        assert_eq!(Config::parse(&toml::to_string(&off).unwrap()).tools, off.tools);
         let cfg = Config::parse("[tools]\nphoto_viewer_default = false");
         assert!(!cfg.tools.photo_viewer_default);
         assert!(!Config::parse(&toml::to_string_pretty(&cfg).unwrap()).tools.photo_viewer_default);

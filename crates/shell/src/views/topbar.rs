@@ -3,6 +3,7 @@ use super::{bar, home, welcome};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::color::rgb;
+use smooth_core::i18n::tr;
 use smooth_core::config::{Island, IslandStyle};
 use smooth_core::date::{countdown, minutes};
 use smooth_core::{rect, Rect};
@@ -265,14 +266,20 @@ pub fn menu(ui: &mut Ui) {
                 cfg.top_bar.island_style = if cfg.top_bar.island_style == IslandStyle::Notch { IslandStyle::Floating } else { IslandStyle::Notch };
             })),
         ),
+        (g::SPEED, tr("Task Manager (CareyTaskMgr)"), Act::TaskManager),
+        (g::DISK, tr("Disk usage (CareyDisk)"), Act::DiskAnalyzer),
         (g::DOWNLOAD, "检查更新", Act::LookForUpdate),
         (g::APPS, "恢复 Windows 任务栏", Act::Set(Rc::new(|cfg| cfg.general.replace_taskbar = false))),
         (g::POWER, "完全退出", Act::Quit),
+        (g::DELETE, tr("Uninstall and restore"), Act::Open(What::ConfirmUninstall)),
     ] {
+        if matches!(act, Act::TaskManager) && !ui.st.cfg.tools.enable_task_manager
+            || matches!(act, Act::DiskAnalyzer) && !ui.st.cfg.tools.enable_disk_tools { continue; }
+        let danger = matches!(act, Act::Open(What::ConfirmUninstall));
         let r = a.cut_top(36.0);
         let mut row = r.inset(6.0, 0.0);
-        ui.p.icon(icon, row.cut_left(30.0), 15.0, ui.c.dim);
-        ui.text(label, row, 13.0, 500, ui.c.text);
+        ui.p.icon(icon, row.cut_left(30.0), 15.0, if danger { ui.c.bad } else { ui.c.dim });
+        ui.text(label, row, 13.0, 500, if danger { ui.c.bad } else { ui.c.text });
         ui.spot(r, label, 7.0, act);
     }
 }

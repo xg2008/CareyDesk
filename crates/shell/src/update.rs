@@ -8,6 +8,7 @@ use smooth_core::release::{self, Memory, Release, LARGEST, REPO};
 use smooth_core::store;
 use smooth_platform::util::{sha256, thread};
 use smooth_platform::web;
+use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -69,33 +70,143 @@ pub fn look(link: &Link) {
 pub fn fetch(link: &Link, r: Release, trial: bool) {
     let link = link.clone();
     thread("update", move || {
-        let done = bytes(&link, &r).and_then(|b| replace(&exe(), &b, &r, trial));
+        let total = r.size + r.tools.as_ref().map_or(0, |t| t.size);
+        let done = bytes(&link, &r.url, &r.api, r.size, &r.sum, 0, total).and_then(|b| {
+            let tools = r.tools.as_ref().map(|t| bytes(&link, &t.url, &t.api, t.size, &t.sum, r.size, total)).transpose()?;
+            replace(&exe(), &b, &r, trial, tools.as_deref())
+        });
         link.send(Msg::Updated(done));
     });
 }
-fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
-    let mut told = 0;
+fn bytes(link: &Link, url: &str, api: &str, size: u64, sum: &str, offset: u64, total: u64) -> Result<Vec<u8>, String> {
+    let mut told = offset * 100 / total.max(1);
     let part = |n: usize| {
-        let p = (n as u64 * 100 / r.size.max(1)).min(100);
+        let p = ((offset + n as u64) * 100 / total.max(1)).min(100);
         if p >= told + 2 {
             told = p;
             link.send(Msg::Fetched(p as f32 / 100.0));
         }
     };
-    let b = match web::fetch(&r.url, LARGEST as usize, part) {
+    let b = match web::fetch(url, size.min(LARGEST) as usize, part) {
         Err(e) if web::missing(&e) => {
-            let path = r.api.strip_prefix("https://api.github.com/").unwrap_or(&r.api);
+            let path = api.strip_prefix("https://api.github.com/").unwrap_or(api);
             gh(&["-H", "Accept: application/octet-stream", path]).ok_or(e.message())?
         }
         b => b.map_err(|e| e.message())?,
     };
-    if b.len() as u64 != r.size || sha256(&b) != r.sum {
-        return Err(tr("What arrived is not what was published").into());
-    }
+    verify(&b, size, sum)?;
     Ok(b)
 }
 
-fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), String> {
+fn verify(b: &[u8], size: u64, sum: &str) -> Result<(), String> {
+    if b.len() as u64 != size || sum.len() != 64 || sha256(b) != sum {
+        return Err(tr("What arrived is not what was published").into());
+    }
+    Ok(())
+}
+
+// Extract flat files only, optionally wrapped in tools/. Never interpret a zip
+// entry as a destination path or a link. Reject duplicate names and oversized bundles.
+const EXTRACT: &str = r#"
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip = [IO.Compression.ZipFile]::OpenRead($env:CAREY_ZIP)
+try {
+    $total = 0L
+    foreach ($e in $zip.Entries) {
+        $name = $e.FullName.Replace('\','/') -replace '^(\./)?(tools/)?',''
+        if (!$name) { continue }
+        if ($name -notmatch '^[a-z0-9_][a-z0-9_. -]*[a-z0-9_]$') { throw 'Invalid filename' }
+        $total += $e.Length
+        if ($total -gt 512MB) { throw 'Bundle too large' }
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($e,[IO.Path]::Combine($env:CAREY_STAGE,$name),$false)
+    }
+} finally { $zip.Dispose() }
+"#;
+
+fn stage_tools(dir: &Path, bytes: &[u8]) -> bool {
+    let stage = dir.join("tools.new");
+    if fs::create_dir(&stage).is_err() {
+        return false;
+    }
+    let zip = stage.join("bundle.zip");
+    let extract = || -> std::io::Result<bool> {
+        fs::write(&zip, bytes)?;
+        let root = std::env::var_os("SystemRoot").ok_or(std::io::ErrorKind::NotFound)?;
+        let status = Command::new(PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"))
+            .args(["-NoProfile", "-NonInteractive", "-Command", EXTRACT])
+            .env("CAREY_ZIP", &zip)
+            .env("CAREY_STAGE", &stage)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .status()?;
+        fs::remove_file(zip)?;
+        Ok(status.success() && smooth_platform::tools::COMPANIONS.iter().all(|name| stage.join(name).is_file()))
+    };
+    if extract().unwrap_or(false) {
+        return true;
+    }
+    let _ = fs::remove_dir_all(stage);
+    false
+}
+
+// The old executable owns this transaction until the new shell passes its watchdog.
+struct ToolSwap {
+    live: PathBuf,
+    previous: Option<PathBuf>,
+}
+impl ToolSwap {
+    fn activate(dir: &Path) -> Option<Self> {
+        let live = dir.join("tools");
+        let stage = dir.join("tools.new");
+        let old = dir.join("tools.old");
+        // A portable executable can be next to somebody else's tools directory.
+        // Only switch folders we can identify as companion installations.
+        if live.exists() && !smooth_platform::tools::COMPANIONS.iter().any(|name| live.join(name).is_file()) && !fs::read_dir(&live).is_ok_and(|mut entries| entries.next().is_none()) {
+            let _ = fs::remove_dir_all(stage);
+            return None;
+        }
+        let previous = live.exists().then_some(old);
+        if let Some(old) = &previous {
+            if fs::rename(&live, old).is_err() {
+                let _ = fs::remove_dir_all(stage);
+                return None;
+            }
+        }
+        if fs::rename(&stage, &live).is_err() {
+            if let Some(old) = previous {
+                let _ = fs::rename(old, live);
+            }
+            let _ = fs::remove_dir_all(stage);
+            return None;
+        }
+        Some(Self { live, previous })
+    }
+    fn finish(self, keep: bool) {
+        if keep {
+            if let Some(old) = self.previous {
+                let _ = fs::remove_dir_all(old);
+            }
+        } else {
+            let failed = self.live.with_file_name("tools.new");
+            if fs::rename(&self.live, &failed).is_ok() {
+                if let Some(old) = self.previous {
+                    let _ = fs::rename(old, self.live);
+                }
+                let _ = fs::remove_dir_all(failed);
+            }
+        }
+    }
+}
+
+fn version_matches(output: &str, expected: release::Version) -> bool {
+    let Some((app, tag)) = output.split_once(' ') else { return false };
+    app == smooth_core::APP && (release::Version::parse(tag) == Some(expected) || tag == format!("{}.{}{}", expected.0, expected.1, expected.2))
+}
+
+fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool, tools: Option<&[u8]>) -> Result<(), String> {
     let (new, old) = (new(exe), old(exe));
     let write = || {
         use std::io::Write;
@@ -105,7 +216,7 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
     };
     // A folder that belongs to administrators, for example.
     write().map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))?;
-    if says(&new).as_deref() != Some(&format!("{} {}", smooth_core::APP, r.version)) {
+    if !says(&new).is_some_and(|s| version_matches(&s, r.version)) {
         let _ = std::fs::remove_file(&new);
         return Err(tr("The new version does not start on this computer").into());
     }
@@ -113,9 +224,13 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
     // Windows lets a program that is running be renamed, but not overwritten.
     let swapped = std::fs::rename(exe, &old).and_then(|_| std::fs::rename(&new, exe).inspect_err(|_| drop(std::fs::rename(&old, exe))));
     swapped.map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))?;
+    let staged = tools.is_some_and(|b| exe.parent().is_some_and(|dir| stage_tools(dir, b)));
     let mut c = Command::new(&old);
-    c.args(["--handover", &std::process::id().to_string(), &r.version.to_string()]).args(trial.then_some("--try"));
+    c.args(["--handover", &std::process::id().to_string(), &r.version.to_string()]).args(staged.then_some("--tools-ready")).args(trial.then_some("--try"));
     c.creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn().map(drop).map_err(|e| {
+        if staged {
+            let _ = fs::remove_dir_all(exe.with_file_name("tools.new"));
+        }
         let _ = std::fs::rename(exe, &new);
         let _ = std::fs::rename(&old, exe);
         e.to_string()
@@ -165,6 +280,10 @@ pub fn hand_over(pid: u32, version: &str, args: &[String]) {
     if exe == me {
         return;
     }
+    let (swap, args) = match args.split_first() {
+        Some((flag, rest)) if flag == "--tools-ready" => (exe.parent().and_then(ToolSwap::activate), rest),
+        _ => (None, args),
+    };
     let start = || Command::new(&exe).args(args).creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn();
     let ok = start().is_ok_and(|mut p| match wait(&mut p, Duration::from_secs(20)) {
         // Somebody may have closed it already.
@@ -175,6 +294,9 @@ pub fn hand_over(pid: u32, version: &str, args: &[String]) {
             false
         }
     });
+    if let Some(swap) = swap {
+        swap.finish(ok);
+    }
     if ok {
         return;
     }
@@ -191,6 +313,55 @@ pub fn hand_over(pid: u32, version: &str, args: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn validates_both_tag_styles_and_asset_bytes() {
+        let v = release::Version(2, 1, 0);
+        assert!(version_matches("CareyDesk 2.1", v));
+        assert!(version_matches("CareyDesk 2.1.0", v));
+        assert!(version_matches("CareyDesk 1.01", release::Version(1, 0, 1)));
+        assert!(!version_matches("CareyDesk 2.1-beta", v));
+        assert!(!version_matches("Other 2.1", v));
+        let sum = sha256(b"abc");
+        assert!(verify(b"abc", 3, &sum).is_ok());
+        assert!(verify(b"abd", 3, &sum).is_err());
+        assert!(verify(b"abc", 2, &sum).is_err());
+    }
+
+    #[test]
+    fn zip_staging_and_watchdog_rollback() {
+        let dir = std::env::temp_dir().join(format!("CareyDesk tools {}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let live = dir.join("tools");
+        fs::create_dir(&live).unwrap();
+        fs::write(live.join("CareyFiles.exe"), b"original").unwrap();
+        assert!(!stage_tools(&dir, b"broken zip"));
+        assert!(!dir.join("tools.new").exists());
+        for name in smooth_platform::tools::COMPANIONS {
+            fs::write(dir.join(name), b"new").unwrap();
+        }
+        assert!(Command::new("tar.exe").current_dir(&dir).args(["-acf", "bundle.zip"]).args(smooth_platform::tools::COMPANIONS).status().unwrap().success());
+        let zip = fs::read(dir.join("bundle.zip")).unwrap();
+        let mut traversal = zip.clone();
+        for i in 0..traversal.len() - 14 {
+            if traversal[i..].starts_with(b"CareyPhoto.exe") {
+                traversal[i..i + 14].copy_from_slice(b"../outside.exe");
+            }
+        }
+        assert!(!stage_tools(&dir, &traversal));
+        assert!(!dir.join("outside.exe").exists() && !dir.join("tools.new").exists());
+        for keep in [false, true] {
+            assert!(stage_tools(&dir, &zip));
+            let swap = ToolSwap::activate(&dir).unwrap();
+            assert_eq!(fs::read(live.join("CareyPhoto.exe")).unwrap(), b"new");
+            swap.finish(keep);
+            let expected: &[u8] = if keep { b"new" } else { b"original" };
+            assert_eq!(fs::read(live.join("CareyFiles.exe")).unwrap(), expected);
+            assert_eq!(live.join("CareyPhoto.exe").exists(), keep);
+            assert!(!dir.join("tools.old").exists() && !dir.join("tools.new").exists());
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn names_of_the_files() {
         let exe = Path::new(r"C:\Some.folder\smooth.exe");
@@ -221,8 +392,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("smooth.exe");
         std::fs::write(&exe, "the old one").unwrap();
-        let r = Release { version: release::Version(9, 9, 9), notes: vec![], url: String::new(), api: String::new(), size: 0, sum: String::new(), page: String::new() };
-        assert!(replace(&exe, b"not a program", &r, false).is_err());
+        let r = Release { tools: None, version: release::Version(9, 9, 9), notes: vec![], url: String::new(), api: String::new(), size: 0, sum: String::new(), page: String::new() };
+        assert!(replace(&exe, b"not a program", &r, false, None).is_err());
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "the old one");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(dir).unwrap();

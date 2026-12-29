@@ -16,12 +16,7 @@ use windows::{
         Playback::{MediaPlaybackState, MediaPlayer, MediaPlayerSurface},
     },
     Storage::StorageFile,
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        System::{Power::*, WinRT::Composition::ICompositorDesktopInterop},
-        UI::WindowsAndMessaging::*,
-    },
+    Win32::{Foundation::*, Graphics::Gdi::*, System::WinRT::Composition::ICompositorDesktopInterop, UI::WindowsAndMessaging::*},
     UI::Composition::{CompositionStretch, CompositionSurfaceBrush, Desktop::DesktopWindowTarget},
 };
 use windows_numerics::Vector2;
@@ -193,6 +188,8 @@ struct Screen {
     _original: wallpaper::Picture,
     _target: DesktopWindowTarget,
     child: Child,
+    base: windows::UI::Composition::SpriteVisual,
+    rig: Option<crate::gaze::Rig>,
 }
 struct Movie {
     player: MediaPlayer,
@@ -206,6 +203,9 @@ impl Drop for Movie {
     }
 }
 struct Scene {
+    source: CompositionSurfaceBrush,
+    aspect: Option<f32>,
+    awake: bool,
     screens: Vec<Screen>,
     movie: Option<Movie>,
     _still: Option<Layer>,
@@ -213,10 +213,11 @@ struct Scene {
     opened: Instant,
 }
 impl Scene {
-    fn create(gfx: &Rc<Gfx>, monitors: &[util::Monitor], path: &Path) -> Result<Self> {
+    fn open(gfx: &Rc<Gfx>, path: &Path) -> Result<Self> {
         let c = &gfx.compositor;
         let mut movie = None;
         let mut still = None;
+        let mut aspect = None;
         let brush: CompositionSurfaceBrush;
         if path.extension().is_some_and(|e| e == "mp4") {
             // Windows.Media.Playback uses the system MF pipeline and gives DWM
@@ -234,6 +235,7 @@ impl Scene {
             movie = Some(Movie { player, _surface: surface, running: false });
         } else {
             let image = smooth_platform::image::load(&path.to_string_lossy(), 8192)?;
+            aspect = Some(image.w as f32 / image.h as f32);
             let layer = gfx.layer()?;
             let b = Bitmap::new(image.w, image.h, image.bgra);
             layer.paint(image.w as f32, image.h as f32, 1., |p| p.image(&b, p.area(), 0., 1.))?;
@@ -243,11 +245,15 @@ impl Scene {
         brush.SetStretch(CompositionStretch::UniformToFill)?;
         brush.SetHorizontalAlignmentRatio(0.5)?;
         brush.SetVerticalAlignmentRatio(0.5)?;
+        Ok(Self { source: brush, aspect, awake: false, screens: vec![], movie, _still: still, shown: false, opened: Instant::now() })
+    }
+    fn create(gfx: &Rc<Gfx>, monitors: &[util::Monitor], path: &Path) -> Result<Self> {
+        let mut scene = Self::open(gfx, path)?;
+        let c = &gfx.compositor;
         let host = worker()?;
         if monitors.is_empty() {
             return Err(Error::from(E_FAIL));
         }
-        let mut screens = Vec::new();
         for m in monitors {
             let original = wallpaper::current(m.x, m.y);
             let mut pos = POINT { x: m.x, y: m.y };
@@ -272,13 +278,19 @@ impl Scene {
             };
             let v = c.CreateSpriteVisual()?;
             v.SetSize(Vector2 { X: m.w as f32, Y: m.h as f32 })?;
-            v.SetBrush(&brush)?;
+            v.SetBrush(&scene.source)?;
             target.SetRoot(&v)?;
-            screens.push(Screen { _original: original, child, _target: target });
+            scene.screens.push(Screen { _original: original, child, _target: target, base: v, rig: None });
         }
-        Ok(Self { screens, movie, _still: still, shown: false, opened: Instant::now() })
+        Ok(scene)
     }
     fn update(&mut self, play: bool) -> Result<()> {
+        self.awake = play;
+        if !play {
+            for rig in self.screens.iter_mut().filter_map(|s| s.rig.as_mut()) {
+                rig.pause();
+            }
+        }
         if self.screens.iter().any(|s| unsafe { !IsWindow(Some(s.child.0)).as_bool() }) {
             return Err(Error::from(E_FAIL));
         }
@@ -305,6 +317,9 @@ impl Scene {
                 }
                 return Ok(());
             }
+            if self.aspect.is_none() && session.NaturalVideoHeight()? > 0 {
+                self.aspect = Some(session.NaturalVideoWidth()? as f32 / session.NaturalVideoHeight()? as f32);
+            }
         }
         if play && !self.shown {
             for s in &self.screens {
@@ -319,6 +334,8 @@ impl Scene {
 }
 #[derive(Default)]
 pub struct Engine {
+    gaze: bool,
+    rig_ready: bool,
     scene: Option<Scene>,
     files: Vec<(PathBuf, Option<SystemTime>)>,
     index: usize,
@@ -329,11 +346,30 @@ impl Engine {
     pub fn reset(&mut self) {
         *self = Self::default();
     }
-    pub fn tick(&mut self, gfx: &Rc<Gfx>, mode: Mode, theme: Theme, visible: bool) -> u64 {
+    pub fn tracking(&self) -> bool {
+        self.scene.as_ref().is_some_and(|s| s.shown && s.awake && s.screens.iter().any(|v| v.rig.is_some()))
+    }
+    pub fn frame(&mut self) -> bool {
+        if !self.tracking() {
+            return false;
+        }
+        let now = Instant::now();
+        let pointer = util::cursor();
+        let mut moving = false;
+        for (s, m) in self.scene.as_mut().unwrap().screens.iter_mut().zip(&self.monitors) {
+            if let Some(rig) = &mut s.rig {
+                moving |= rig.frame(m, pointer, now).unwrap_or(false);
+            }
+        }
+        moving
+    }
+    pub fn tick(&mut self, gfx: &Rc<Gfx>, mode: Mode, theme: Theme, visible: bool, gaze: bool) -> u64 {
+        let theme = slot(mode, theme);
+        let gaze = gaze && theme != Theme::MatteObsidian;
         let files: Vec<_> = if mode == Mode::Off {
             vec![]
         } else {
-            candidates(slot(mode, theme), &roots())
+            candidates(theme, &roots())
                 .into_iter()
                 .map(|p| {
                     let modified = p.metadata().and_then(|m| m.modified()).ok();
@@ -348,8 +384,16 @@ impl Engine {
             self.monitors = monitors;
             self.generation = gfx.generation();
         }
-        let mut status = SYSTEM_POWER_STATUS::default();
-        let saver = !self.files.is_empty() && unsafe { GetSystemPowerStatus(&mut status).is_ok() && status.SystemStatusFlag != 0 };
+        if self.gaze != gaze {
+            self.gaze = gaze;
+            self.rig_ready = false;
+            if let Some(scene) = &mut self.scene {
+                for screen in &mut scene.screens {
+                    screen.rig = None;
+                }
+            }
+        }
+        let saver = !self.files.is_empty() && crate::cursor_trail::saver();
         let (full, covered) = if visible && !saver && !self.monitors.is_empty() { blocked(&self.monitors) } else { (false, false) };
         match action(mode != Mode::Off, !self.files.is_empty(), visible, saver, full, covered) {
             Action::Restore => {
@@ -368,10 +412,21 @@ impl Engine {
         }
         while let Some((path, _)) = self.files.get(self.index) {
             if self.scene.is_none() {
+                self.rig_ready = false;
                 self.scene = Scene::create(gfx, &self.monitors, path).ok();
             }
             if let Some(scene) = &mut self.scene {
                 if scene.update(true).is_ok() {
+                    if scene.shown && !self.rig_ready {
+                        if let Some(aspect) = scene.aspect {
+                            self.rig_ready = true;
+                            if let Some(marks) = crate::gaze::Marks::load(theme, gaze, path) {
+                                for s in &mut scene.screens {
+                                    s.rig = crate::gaze::Rig::build(gfx, &s.base, &scene.source, marks, aspect).ok();
+                                }
+                            }
+                        }
+                    }
                     return if !scene.shown {
                         100
                     } else if scene.movie.is_some() {
@@ -394,6 +449,58 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn offscreen_gaze_surfaces() -> Result<()> {
+        use windows::Win32::System::WinRT::*;
+        unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED)?;
+        }
+        let _queue =
+            unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
+        let gfx = Gfx::new()?;
+        let mut monitor = util::monitors().remove(0);
+        (monitor.x, monitor.y, monitor.w, monitor.h) = (-3840, 0, 3840, 2160);
+        let mut paths = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("res/mediadock_m.png")];
+        for name in ["CAREY_GAZE_STILL", "CAREY_GAZE_MP4"] {
+            if let Some(path) = std::env::var_os(name) {
+                paths.push(path.into());
+            }
+        }
+        for path in paths {
+            let mut scene = Scene::open(&gfx, &path)?;
+            let start = Instant::now();
+            loop {
+                scene.update(true)?;
+                if scene.shown {
+                    break;
+                }
+                assert!(start.elapsed() < Duration::from_secs(10));
+                unsafe {
+                    let mut msg = MSG::default();
+                    while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                        DispatchMessageW(&msg);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            let base = gfx.compositor.CreateSpriteVisual()?;
+            base.SetSize(Vector2 { X: 3840., Y: 2160. })?;
+            base.SetBrush(&scene.source)?;
+            for m in [Theme::PorcelainWhite, Theme::TranslucentFrost] {
+                let marks = crate::gaze::Marks::load(m, true, &path).unwrap();
+                let mut rig = crate::gaze::Rig::build(&gfx, &base, &scene.source, marks, scene.aspect.unwrap())?;
+                assert!(rig.frame(&monitor, (0, 2160), Instant::now())?);
+                assert!(base.Offset()?.X < 0.);
+                rig.pause();
+                drop(rig);
+                assert_eq!(base.Children()?.Count()?, 0);
+                assert_eq!(base.Offset()?.X, 0.);
+            }
+            scene.update(false)?;
+            assert!(!scene.awake);
+        }
+        Ok(())
+    }
     #[test]
     fn priority_and_empty_fallback() {
         let root = std::env::temp_dir().join(format!("carey-slot-{}-{:?}", std::process::id(), SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos()));

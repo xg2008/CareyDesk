@@ -26,16 +26,42 @@ pub fn detach(pid: u32) {
     spawn("--watch", pid);
 }
 
+fn ready(pid: u32) -> HSTRING {
+    HSTRING::from(format!("Local\\CareyDesk-CursorGuard-{pid}"))
+}
+pub fn protected() -> bool {
+    unsafe { OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, false, &ready(std::process::id())).is_ok_and(|h| CloseHandle(h).is_ok()) }
+}
+
+#[test]
+fn cursor_guard_lifetime() {
+    unsafe {
+        assert!(!protected());
+        let watching = CreateEventW(None, true, true, &ready(std::process::id())).unwrap();
+        assert!(protected());
+        CloseHandle(watching).unwrap();
+        assert!(!protected());
+    }
+}
+
 /// The guard itself.
 pub fn watch(pid: u32) {
     let code = unsafe {
         let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            if !running() {
+                crate::cursors::restore();
+            }
             return taskbar::restore();
         };
+        // Publish readiness only after obtaining a durable handle to the parent.
+        let watching = CreateEventW(None, true, true, &ready(pid)).ok();
         // Holds almost nothing in memory while it waits.
         let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
         let started = util::now();
         WaitForSingleObject(p, INFINITE);
+        if let Some(h) = watching {
+            let _ = CloseHandle(h);
+        }
         let mut code = 0;
         let _ = GetExitCodeProcess(p, &mut code);
         let _ = CloseHandle(p);
@@ -43,6 +69,7 @@ pub fn watch(pid: u32) {
     };
     // The next copy may be there already. It looks after the taskbar itself.
     if !running() {
+        crate::cursors::restore();
         taskbar::restore();
     }
     let second = Duration::from_secs(1);

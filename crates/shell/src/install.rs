@@ -290,6 +290,9 @@ pub fn uninstall(ask: bool, clean: bool) -> Done {
         }
     }
     stop_installed(&dir)?;
+    if !crate::cursors::restore() {
+        return Err(wrong("系统光标暂未恢复，请重试卸载。"));
+    }
     taskbar::restore();
     crate::careydesk::set_system_ime_bar_hidden(false);
     tools::sync_shell_verbs(None, false)?;

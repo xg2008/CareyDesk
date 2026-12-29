@@ -449,6 +449,7 @@ fn rows(l: &mut List, p: Page) {
                     .map(|(s, v)| (s.to_owned(), v == wall, Act::Set(Rc::new(move |c| c.bar.wallpaper = v))));
                 l.ui.segments(row.inset(0., 4.), &items);
             }
+            l.toggle("白羊目光与下巴缓慢跟随鼠标（白金/半透版）", "", cfg.bar.gaze, |c| c.bar.gaze ^= true);
             if !l.dry {
                 let ready = crate::backdrop::resolve(slot).is_some();
                 let label = match slot {
@@ -467,6 +468,18 @@ fn rows(l: &mut List, p: Page) {
                 "从 Release 按需下载",
                 Act::Url(format!("https://github.com/{}/releases/latest", smooth_core::release::REPO)),
             );
+            l.section("配套金属光标");
+            let row = l.a.cut_top(44.);
+            if !l.dry {
+                let items = ["跟随材质", "固定黑金", "固定白金", "固定透明", "关闭"]
+                    .into_iter()
+                    .zip(CursorMode::ALL)
+                    .map(|(name, &v)| (name.to_owned(), cfg.bar.cursor == v, Act::Set(Rc::new(move |c| c.bar.cursor = v))))
+                    .collect::<Vec<_>>();
+                l.ui.segments(row.inset(0., 4.), &items);
+            }
+            l.toggle("光标拖动流光特效", "拖拽、快速移动或点击时出现，全屏或省电时暂停", cfg.bar.cursor_trail, |c| c.bar.cursor_trail ^= true);
+            l.pick("流光强度", "", picks!(cfg.bar.trail_strength,bar.trail_strength; "克制"=>TrailStrength::Subtle,"标准"=>TrailStrength::Standard));
             l.section("App 抽屉");
             l.pick("每行列数", "自动按屏幕分辨率调整", picks!(cfg.bar.drawer_columns,bar.drawer_columns; "自动"=>0,"7"=>7,"8"=>8,"9"=>9,"10"=>10,"11"=>11));
             if !cfg.bar.drawer_hidden.is_empty() {

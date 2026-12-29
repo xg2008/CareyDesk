@@ -18,6 +18,8 @@ macro_rules! choice {
 
 choice!(MaterialTheme { MatteObsidian, PorcelainWhite, TranslucentFrost });
 choice!(WallpaperMode { FollowMaterial, BlackGold, WhiteGold, Shadow, Off });
+choice!(CursorMode { FollowMaterial, BlackGold, WhiteGold, Frost, Off });
+choice!(TrailStrength { Standard, Subtle });
 choice!(IconStyle { Tactile3D, Jelly3D, Classic });
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -494,6 +496,10 @@ pub struct Bar {
     pub icon_style: IconStyle,
     pub material_mode: MaterialMode,
     pub wallpaper: WallpaperMode,
+    pub gaze: bool,
+    pub cursor: CursorMode,
+    pub cursor_trail: bool,
+    pub trail_strength: TrailStrength,
     pub prefer_frost: bool,
     pub group_apps: bool,
     pub drawer_groups: BTreeMap<String, String>,
@@ -903,6 +909,10 @@ impl Default for Bar {
             icon_style: IconStyle::default(),
             material_mode: MaterialMode::default(),
             wallpaper: WallpaperMode::default(),
+            gaze: true,
+            cursor: CursorMode::default(),
+            cursor_trail: true,
+            trail_strength: TrailStrength::default(),
             prefer_frost: false,
             group_apps: true,
             drawer_groups: Default::default(),
@@ -1145,6 +1155,17 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn old_profiles_get_cursor_defaults_and_keep_opt_outs() {
+        let mut bar: Bar = toml::from_str("follow_mouse = false").unwrap();
+        assert!(bar.gaze && bar.cursor_trail && bar.cursor == CursorMode::FollowMaterial);
+        bar.cursor = CursorMode::Off;
+        bar.gaze = false;
+        bar.cursor_trail = false;
+        bar.trail_strength = TrailStrength::Subtle;
+        let saved = toml::to_string(&bar).unwrap();
+        assert_eq!(toml::from_str::<Bar>(&saved).unwrap(), bar);
+    }
     #[test]
     fn removed_capture_setting_is_not_persisted_and_drawer_keeps_old_pins() {
         let config = Config::parse(r#"{"alerts":{"shots":true},"bar":{"start_pins":["notes"]}}"#);

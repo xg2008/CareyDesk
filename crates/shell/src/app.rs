@@ -36,6 +36,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    Cursors,
+    Trail,
+    Gaze,
     Backdrop,
     Layout,
     Shutdown,
@@ -152,6 +155,13 @@ pub struct Run {
 }
 
 pub struct App {
+    cursors: crate::cursors::Suite,
+    trail: crate::cursor_trail::Trail,
+    raw_mouse: bool,
+    pointer_screen: isize,
+    pointer_scale: f32,
+    effects: bool,
+    foreground_game: bool,
     backdrop: crate::backdrop::Engine,
     pub gfx: Rc<Gfx>,
     pub st: State,
@@ -359,6 +369,13 @@ impl App {
             game: false,
             visible: true,
             backdrop: Default::default(),
+            cursors: Default::default(),
+            trail: Default::default(),
+            raw_mouse: false,
+            pointer_screen: 0,
+            pointer_scale: 1.,
+            effects: false,
+            foreground_game: false,
             listening: false,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
@@ -624,12 +641,57 @@ impl App {
         }
     }
 
+    fn sync_pointer(&mut self) {
+        if self.run.trial || self.run.hands_off {
+            return;
+        }
+        let (x, y) = util::cursor();
+        let id = util::monitor_at(x, y);
+        if self.pointer_screen != id {
+            self.pointer_screen = id;
+            self.pointer_scale = util::monitors().into_iter().find(|m| m.id == id).map_or(1., |m| m.scale.clamp(1., 3.));
+        }
+        let theme = crate::cursors::theme(self.st.cfg.bar.cursor, self.st.material());
+        if self.cursors.sync(theme, self.pointer_scale) {
+            self.after(Tick::Cursors, 40);
+        }
+        let allowed = crate::cursor_trail::allowed(self.visible, !self.covered.is_empty() || wins::fullscreen(wins::foreground()).is_some(), self.foreground_game, crate::cursor_trail::saver());
+        self.effects = allowed && self.st.cfg.bar.cursor_trail;
+        if !self.effects {
+            self.trail = Default::default();
+            self.cancel(Tick::Trail);
+        }
+        let listen = allowed && (self.effects || self.backdrop.tracking() || theme.is_some() && unsafe { GetSystemMetrics(SM_CMONITORS) } > 1);
+        if listen != self.raw_mouse && crate::cursor_trail::listen(self.host, listen) {
+            self.raw_mouse = listen;
+        }
+    }
+
     fn tick(&mut self, t: Tick) {
         match t {
+            Tick::Cursors => self.sync_pointer(),
+            Tick::Trail => {
+                let next = Instant::now() + Duration::from_secs_f64(1. / 60.);
+                let theme = crate::cursors::theme(self.st.cfg.bar.cursor, self.st.material()).unwrap_or_else(|| self.st.material());
+                if self.effects && self.trail.frame(theme, self.pointer_scale, self.st.cfg.bar.trail_strength) {
+                    self.at(Tick::Trail, next);
+                }
+            }
+            Tick::Gaze => {
+                let next = Instant::now() + Duration::from_secs_f64(1. / 60.);
+                if self.visible && !self.game && self.covered.is_empty() && self.backdrop.frame() {
+                    self.at(Tick::Gaze, next);
+                }
+            }
             Tick::Backdrop => {
                 if !self.run.trial && !self.run.hands_off {
-                    let delay = self.backdrop.tick(&self.gfx, self.st.cfg.bar.wallpaper, self.st.material(), self.visible);
-                    if self.st.cfg.bar.wallpaper != smooth_core::config::WallpaperMode::Off {
+                    let active = self.visible && self.covered.is_empty() && !self.game;
+                    let delay = self.backdrop.tick(&self.gfx, self.st.cfg.bar.wallpaper, self.st.material(), active, self.st.cfg.bar.gaze);
+                    self.sync_pointer();
+                    if self.backdrop.tracking() {
+                        self.after(Tick::Gaze, 0);
+                    }
+                    if active && self.st.cfg.bar.wallpaper != smooth_core::config::WallpaperMode::Off {
                         self.after(Tick::Backdrop, delay);
                     }
                 }
@@ -709,6 +771,7 @@ impl App {
                     self.widgets.repair();
                 }
                 self.look_around();
+                self.sync_pointer();
                 self.after(Tick::Look, if self.st.cfg.bar.follow_mouse { 200 } else { 2000 });
             }
             Tick::Cover => taskbar::cover(),
@@ -803,7 +866,11 @@ impl App {
             Tick::Clean => crate::update::clean(),
             Tick::Save => self.save(),
             Tick::Restyle => self.restyle(),
-            Tick::Display => self.rebuild(),
+            Tick::Display => {
+                self.rebuild();
+                self.pointer_screen = 0;
+                self.after(Tick::Backdrop, 0);
+            }
             Tick::Trim => {
                 if self.shown.panel.is_none() {
                     self.thin_out();
@@ -819,6 +886,26 @@ impl App {
     // What the system says.
 
     fn event(&mut self, e: Ev) {
+        if let Ev::Pointer(click) = e {
+            if self.raw_mouse {
+                if self.effects {
+                    if click {
+                        self.trail.press();
+                    }
+                    self.after(Tick::Trail, 16);
+                }
+                if self.backdrop.tracking() {
+                    self.after(Tick::Gaze, 16);
+                }
+                if unsafe { GetSystemMetrics(SM_CMONITORS) } > 1 {
+                    let (x, y) = util::cursor();
+                    if self.pointer_screen != util::monitor_at(x, y) {
+                        self.after(Tick::Cursors, 0);
+                    }
+                }
+            }
+            return;
+        }
         if self.widget_input(&e) {
             return;
         }
@@ -944,6 +1031,7 @@ impl App {
         }
         if ACTIVATED.contains(&code) {
             self.activated();
+            self.after(Tick::Look, 0);
             for s in &self.screens {
                 // A tray app's own popup must be free to appear over Quick settings.
                 if !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
@@ -1677,11 +1765,11 @@ impl App {
                 covered.push(s.m.id);
             }
         }
-        let game = self.st.cfg.games.step_aside && !covered.is_empty() && {
-            let exe = self.st.wins.iter().find(|w| w.hwnd == front).map(|w| w.exe.to_lowercase()).unwrap_or_default();
-            let known = exe.contains("\\steamapps\\common\\") || self.st.cfg.games.exes.iter().any(|e| exe.ends_with(&e.to_lowercase())) || wins::listed_game(&exe);
-            wins::fullscreen(front).is_some() && known || wins::game_running()
-        };
+        let exe = self.st.wins.iter().find(|w| w.hwnd == front).map(|w| w.exe.to_lowercase()).unwrap_or_default();
+        let known = exe.contains("\\steamapps\\common\\") || self.st.cfg.games.exes.iter().any(|e| !e.is_empty() && exe.ends_with(&e.to_lowercase())) || wins::listed_game(&exe);
+        let exclusive = wins::game_running();
+        self.foreground_game = known || exclusive;
+        let game = self.st.cfg.games.step_aside && !covered.is_empty() && (wins::fullscreen(front).is_some() && known || exclusive);
         let was_game = self.game;
         if game != self.game {
             self.game = game;
@@ -1704,6 +1792,7 @@ impl App {
             }
         }
         if self.covered != covered || game != was_game {
+            self.after(Tick::Backdrop, 0);
             for s in &self.screens {
                 let hide = !crate::views::topbar::enabled(&self.st, s.m.id) || self.st.cfg.top_bar.hide_in_fullscreen;
                 s.vanish(self.st.cfg.bar.hide_in_fullscreen && game && covered.contains(&s.m.id) && hide);
@@ -2495,7 +2584,10 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.drawer_pins != now.bar.drawer_pins {
             crate::search::pins_changed(&mut self.st);
         }
-        if was.bar.wallpaper != now.bar.wallpaper || was.bar.material_mode != now.bar.material_mode || was.bar.prefer_frost != now.bar.prefer_frost {
+        if was.bar.cursor != now.bar.cursor || was.bar.cursor_trail != now.bar.cursor_trail {
+            self.after(Tick::Cursors, 0);
+        }
+        if was.bar.gaze != now.bar.gaze || was.bar.wallpaper != now.bar.wallpaper || was.bar.material_mode != now.bar.material_mode || was.bar.prefer_frost != now.bar.prefer_frost {
             self.after(Tick::Backdrop, 0);
         }
         if was.bar.icons != now.bar.icons
@@ -2540,6 +2632,11 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        if self.raw_mouse {
+            crate::cursor_trail::listen(self.host, false);
+        }
+        self.trail = Default::default();
+        self.cursors.stop();
         self.backdrop.reset();
         crate::dock::bind(self.host, None);
         crate::dock::bind_key(self.host, crate::dock::TOPMOST, None);

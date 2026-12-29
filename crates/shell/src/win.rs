@@ -23,6 +23,7 @@ pub enum Button {
 /// What happened, in the order it happened. The first number is the window, points are its pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ev {
+    Pointer(bool),
     Move(isize, i32, i32),
     Leave(isize),
     Press(isize, Button, i32, i32),
@@ -83,6 +84,10 @@ pub const STRIP: u32 = WM_APP + 2;
 
 pub fn push(e: Ev) {
     QUEUE.with_borrow_mut(|q| {
+        if let (Ev::Pointer(click), Some(Ev::Pointer(last))) = (&e, q.back_mut()) {
+            *last |= *click;
+            return;
+        }
         if let (Ev::Move(a, ..), Some(Ev::Move(b, ..))) = (&e, q.back()) {
             if a == b {
                 q.pop_back();
@@ -126,6 +131,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         let (x, y) = ((l.0 & 0xffff) as i16 as i32, (l.0 >> 16 & 0xffff) as i16 as i32);
         let [shell, explorer, call] = IDS.get();
         match m {
+            WM_INPUT => {
+                push(Ev::Pointer(crate::cursor_trail::click(l)));
+                return DefWindowProcW(h, m, w, l);
+            }
             WM_WINDOWPOSCHANGING => {
                 smooth_platform::desktop_host::enforce_bottom_on_pos_changing(l);
                 return DefWindowProcW(h, m, w, l);
@@ -198,6 +207,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     if s.PowerSetting == windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE {
                         SCREEN_ON.set(s.Data[0] != 0);
                         push(Ev::Visible(SCREEN_ON.get() && !LOCKED.get()));
+                    } else if s.PowerSetting == windows::Win32::System::SystemServices::GUID_POWER_SAVING_STATUS {
+                        push(Ev::Power);
                     }
                 }
                 _ => push(Ev::Power),
@@ -268,6 +279,7 @@ pub fn host() -> Result<isize> {
         let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, HOST, &home(), WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None)?;
         let _ = RegisterShellHookWindow(h);
         let _ = RegisterPowerSettingNotification(h.into(), &windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
+        let _ = RegisterPowerSettingNotification(h.into(), &windows::Win32::System::SystemServices::GUID_POWER_SAVING_STATUS, DEVICE_NOTIFY_WINDOW_HANDLE);
         let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
         // Another instance may run without our rights, or with more.
         let _ = ChangeWindowMessageFilterEx(h, call_message(), MSGFLT_ALLOW, None);

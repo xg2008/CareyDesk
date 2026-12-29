@@ -8,6 +8,8 @@ mod badges;
 mod careydesk;
 mod clips;
 mod convert;
+mod cursor_trail;
+mod cursors;
 mod desktop;
 mod desktop_widgets;
 mod dock;
@@ -16,6 +18,7 @@ mod drop;
 mod energy;
 mod exit_app;
 mod fences;
+mod gaze;
 mod guard;
 mod icons;
 mod input;
@@ -130,7 +133,10 @@ fn main() {
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
         taskbar::PLACE => taskbar::place(&args[1..]),
         "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),
-        "--restore" => taskbar::restore(),
+        "--restore" => {
+            cursors::restore();
+            taskbar::restore();
+        }
         "--quit" => {
             // Come back only when it is gone, so that whatever follows can start a new one.
             if let Some(pid) = win::call(win::Call::Quit) {

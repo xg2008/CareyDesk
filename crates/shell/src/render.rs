@@ -37,6 +37,9 @@ pub fn run(args: &[String]) -> Result<()> {
         let val = |f: &str| args.iter().find_map(|a| a.strip_prefix(f)?.strip_prefix('='));
         smooth_core::i18n::set_polish(has("pl"));
         let gfx = Gfx::new()?;
+        if args.first().is_some_and(|s| s == "cursors") {
+            return cursor_gallery(&gfx, args.get(1).map_or("out.png", String::as_str));
+        }
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         let name = args.first().map_or("bar", |s| s.as_str());
@@ -1414,6 +1417,17 @@ mod tests {
                                     assert_eq!(cfg.bar.wallpaper, *mode);
                                 }
                                 assert!(buttons.iter().any(|s| matches!(s.act, Act::Browse(crate::pick::Purpose::Wallpaper(_)))));
+                                use smooth_core::config::{CursorMode, TrailStrength};
+                                for (name, mode) in ["跟随材质", "固定黑金", "固定白金", "固定透明", "关闭"].into_iter().zip(CursorMode::ALL) {
+                                    let Act::Set(set) = &buttons.iter().rev().find(|s| s.label == name).unwrap().act else { panic!() };
+                                    set(&mut cfg);
+                                    assert_eq!(cfg.bar.cursor, *mode);
+                                }
+                                for name in ["光标拖动流光特效", "白羊目光与下巴缓慢跟随鼠标（白金/半透版）", "克制"] {
+                                    let Act::Set(set) = &buttons.iter().find(|s| s.label == name).unwrap().act else { panic!() };
+                                    set(&mut cfg);
+                                }
+                                assert!(!cfg.bar.gaze && !cfg.bar.cursor_trail && cfg.bar.trail_strength == TrailStrength::Subtle);
                             }
                             What::Settings(Page::Look) => {
                                 let mut cfg = st.cfg.clone();
@@ -1436,6 +1450,67 @@ mod tests {
         }
         Ok(())
     }
+}
+
+fn cursor_gallery(gfx: &Gfx, path: &str) -> Result<()> {
+    use crate::cursors::{raster, ROLES};
+    use smooth_compose::painter::Align;
+    use smooth_core::config::MaterialTheme::*;
+    let (w, h) = (1416, 824);
+    let bgra = gfx.offscreen(w, h, 1., |p| {
+        let text = |label: &str, x: f32, y: f32, width: f32, size: f32, weight: u16, color: Color, align: Align| {
+            p.text(label, rect(x, y, width, size * 1.65), Ui::style(size, weight, color, align));
+        };
+        p.fill(p.area(), 0., rgb(0x101319));
+        text("CareyDesk", 32., 18., 184., 32., 650, rgb(0xf3f5f8), Align::Left);
+        text("CNC  金属光标与拖动流光", 230., 23., 420., 25., 500, rgb(0xd2d9e1), Align::Left);
+        text("4×  DETAIL      /      32   48   64   96  PX      /      V2.3.0", 788., 31., 594., 15., 600, rgb(0xadbaca), Align::Right);
+        for (col, (m, title, sub, a, b, c, ink, accent)) in [
+            (MatteObsidian, "黑金", "拉丝熔金   /   荧光冷白锋边", 0x292e38, 0x0c1016, 0x202129, 0xfaf8f4, 0xf1c780),
+            (PorcelainWhite, "白金", "黑曜石钛   /   香槟金镶边", 0xfffefa, 0xe4e3de, 0xfffcf5, 0x202328, 0x845725),
+            (TranslucentFrost, "半透", "液态冷银   /   冰蓝荧光边", 0x6591ad, 0x254664, 0x496986, 0xf4fbff, 0xc7eeff),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let x = 24. + col as f32 * 460.;
+            let panel = rect(x, 92., 448., 708.);
+            p.gradient_rect(panel, 23., &[(0., rgb(a)), (0.54, rgb(b)), (1., rgb(c))], (x, 100.), (x + 365., 798.));
+            p.stroke(panel.inset(0.5, 0.5), 23., 1., Color::WHITE.alpha(0.19));
+            let mid = x + 224.;
+            text(title, x + 27., 110., 132., 30., 650, rgb(ink), Align::Left);
+            text(sub, x + 124., 120., 296., 16., 550, rgb(accent), Align::Right);
+            for radius in [143., 150.] {
+                p.arc(mid, 322., radius, 1., 0.02, 0.98, rgb(ink).alpha(0.095));
+            }
+            for i in 0..60 {
+                let (u, v) = (i as f32 * std::f32::consts::TAU / 60.).sin_cos();
+                let r = if i % 5 == 0 { 135. } else { 140. };
+                p.line((mid + u * r, 322. + v * r), (mid + u * 143., 322. + v * 143.), 1., rgb(ink).alpha(0.2));
+            }
+            let icon = |index: usize, size: usize, px: f32, py: f32| {
+                let mut pixels = raster(m, ROLES[index], size, 0.08).rgba;
+                for q in pixels.chunks_exact_mut(4) {
+                    q.swap(0, 2);
+                    for k in 0..3 {
+                        q[k] = (q[k] as u16 * q[3] as u16 / 255) as u8;
+                    }
+                }
+                let n = size as f32;
+                p.image(&Bitmap::new(size as u32, size as u32, pixels), rect(px, py, n, n), 0., 1.);
+            };
+            icon(0, 256, mid - 104., 192.);
+            for i in 0..10 {
+                icon(i + 1, 46, x + 41. + (i % 5) as f32 * 80., 490. + (i / 5) as f32 * 60.);
+            }
+            p.line((x + 28., 618.), (x + 420., 618.), 1., rgb(ink).alpha(0.18));
+            text("拖动与点击", x + 28., 635., 180., 15., 550, rgb(ink), Align::Left);
+            let trail = Bitmap::new(432, 184, crate::cursor_trail::preview(m));
+            p.image(&trail, rect(x + 8., 605., 432., 184.), 0., 1.);
+            icon(0, 64, x + 365., 670.);
+        }
+    })?;
+    os::image::save_png(std::path::Path::new(path), &Pixels { w, h, bgra })
 }
 
 fn tactile_gallery(gfx: &Gfx, st: &mut State, name: &str, path: &str) -> Result<()> {

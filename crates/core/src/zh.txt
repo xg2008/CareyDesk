@@ -574,6 +574,7 @@ Installed = 已安装
 Not found = 未找到
 Open now = 立即打开
 Disk usage = 磁盘空间分析
+Disk maintenance = 磁盘维护
 Read-only disk scan = 磁盘只读扫描
 Open CareyFiles = 打开 CareyFiles 文件管理器
 Open Windows Explorer = 打开 Windows 原生资源管理器

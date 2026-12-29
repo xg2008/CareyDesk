@@ -384,14 +384,15 @@ impl App {
                     }
                 }
             }
-            Act::Files | Act::TaskManager | Act::DiskAnalyzer | Act::DiskCleaner => {
+            Act::Files | Act::TaskManager | Act::DiskAnalyzer | Act::DiskCleaner | Act::PhotoViewer => {
                 self.expect();
                 self.close(false);
                 let launch: fn() -> bool = match a {
                     Act::Files => || tools::launch_files(None),
                     Act::TaskManager => tools::launch_task_manager,
                     Act::DiskAnalyzer => || tools::launch_disk_analyzer(None),
-                    _ => || tools::launch_disk_cleaner(None),
+                    Act::PhotoViewer => tools::open_photo_viewer,
+                    _ => tools::launch_disk_cleaner,
                 };
                 util::thread("companion", move || { launch(); });
             }
@@ -756,12 +757,6 @@ impl App {
             crate::careydesk::find_careyclash_app_id(&self.st), down, front);
     }
     fn app(&mut self, id: &str, monitor: isize, front: isize) {
-        if id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) && self.st.cfg.tools.use_carey_files && tools::tool_path("CareyFiles.exe").is_some() {
-            self.expect();
-            self.close(false);
-            util::thread("files", || { tools::launch_files(None); });
-            return;
-        }
         let mut handles = self.windows_of(id, monitor);
         handles.retain(|&h| wins::exists(h));
         if self.toggle_windows(&handles, front, Some(id)) { return; }

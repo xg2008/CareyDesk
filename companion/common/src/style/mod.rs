@@ -198,9 +198,13 @@ pub fn reload() {
     }
 }
 
+static SHELL_ACCENT: AtomicU32 = AtomicU32::new(u32::MAX);
+
 fn reload_manual_style() {
     crate::reload_lang(); // the same broadcast also announces a language switch
-    let light = crate::carey::light_theme().unwrap_or_else(windows_looks::windows_is_light);
+    let (light, accent) = crate::carey::appearance();
+    SHELL_ACCENT.store(accent.unwrap_or(u32::MAX), Relaxed);
+    let light = light.unwrap_or_else(windows_looks::windows_is_light);
     store(if light { Style::Win11Light } else { Style::Win11Dark });
 }
 

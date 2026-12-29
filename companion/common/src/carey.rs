@@ -41,9 +41,7 @@ pub fn open_photo(path: &Path) -> bool {
         .is_some_and(|viewer| std::process::Command::new(viewer).arg(path).spawn().is_ok())
 }
 
-pub(crate) fn accent() -> Option<u32> {
-    let c = config()?;
-    let text = c.get("look")?.get("accent")?.as_str()?;
+fn accent(text: &str) -> Option<u32> {
     if text == "windows" {
         let mut color = 0;
         let mut opaque = 0;
@@ -56,18 +54,33 @@ pub(crate) fn accent() -> Option<u32> {
     (hex.len() == 6).then_some(rgb.swap_bytes() >> 8)
 }
 
-pub(crate) fn light_theme() -> Option<bool> {
-    let config = config()?;
-    match config.get("look")?.get("theme")?.as_str()? {
-        "dark" => Some(false),
-        "light" => Some(true),
+fn look(table: Option<&toml::Table>) -> (Option<bool>, Option<u32>) {
+    let value = |key: &str| table?.get("look")?.get(key)?.as_str();
+    let light = match value("theme") {
+        Some("dark") => Some(false),
+        Some("light") => Some(true),
         _ => None,
-    }
+    };
+    (light, value("accent").and_then(accent))
+}
+
+pub(crate) fn appearance() -> (Option<bool>, Option<u32>) {
+    look(config().as_ref())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shell_look_uses_colorref_order_and_preserves_auto() {
+        for (theme, expected) in [("auto", None), ("dark", Some(false)), ("light", Some(true))] {
+            let config = format!("[look]\ntheme='{theme}'\naccent='#123456'").parse().unwrap();
+            assert_eq!(look(Some(&config)), (expected, Some(0x563412)));
+        }
+        assert_eq!(look(None), (None, None));
+        assert_eq!(accent(""), None);
+    }
 
     #[test]
     fn image_extensions_are_case_insensitive_and_exact() {

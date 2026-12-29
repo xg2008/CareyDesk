@@ -1104,6 +1104,10 @@ fn compute_all_island_items(st: &State, monitor: isize) -> HashMap<Island, Vec<D
     let mut seen: HashSet<String> = HashSet::new();
     let mut map: HashMap<Island, Vec<DockItem>> = HashMap::new();
 
+    // The idle pill already toggles Explorer when the Files companion is off.
+    if explorer_in_pill(st) {
+        seen.insert(smooth_core::tasks::EXPLORER.into());
+    }
     // Always hide bare Electron wrapper shortcuts
     for a in &st.apps {
         if is_electron_wrapper(&a.name, &a.target) {
@@ -1158,10 +1162,17 @@ fn compute_all_island_items(st: &State, monitor: isize) -> HashMap<Island, Vec<D
     map
 }
 
+fn explorer_in_pill(st: &State) -> bool {
+    !(st.cfg.tools.use_carey_files && st.files_available)
+        && st.cfg.bar.order.contains(&Island::Pill)
+        && matches!(st.pill(), crate::state::Pill::Idle)
+}
+
 fn state_sig(st: &State, monitor: isize) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     monitor.hash(&mut h);
+    explorer_in_pill(st).hash(&mut h);
     st.apps.len().hash(&mut h);
     if let Some(first) = st.apps.first() {
         first.id.hash(&mut h);
@@ -1719,6 +1730,18 @@ mod chat_tests {
             hwnd, title: String::new(), aumid: id.into(), exe: exe.into(), pid: 1, minimized: false, monitor: st.monitor,
         });
         st.tasks.push(Task { id: id.into(), windows: vec![hwnd], pinned: false });
+    }
+
+    #[test]
+    fn explorer_only_needs_a_second_slot_when_the_pill_has_another_action() {
+        let mut st = state();
+        running(&mut st, smooth_core::tasks::EXPLORER, "explorer.exe");
+        st.files_available = false;
+        assert!(effective_category_apps(&st, Island::Apps).is_empty());
+        st.files_available = true;
+        assert_eq!(effective_category_apps(&st, Island::Apps), [smooth_core::tasks::EXPLORER]);
+        st.cfg.tools.use_carey_files = false;
+        assert!(effective_category_apps(&st, Island::Apps).is_empty());
     }
 
     #[test]

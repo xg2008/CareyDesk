@@ -1,13 +1,19 @@
-# CareyDesk v2.00
+# CareyDesk v2.10
 
 CareyDesk 是 Windows 11 x64 上的桌面栏和应用启动器。它基于 [Smooth](https://github.com/fursonek/smooth) 独立开发，退出后会恢复 Windows 原生任务栏。
 
-## v2.00 新功能
+## v2.10 新功能
+
+- 桌面毛玻璃收纳分区可以卷起、锁定或绑定目录。虚拟分区只收纳快捷方式，绑定目录后拖入文件会复制到该目录。
+- 双击 Ctrl 可用拼音查找应用，在指定目录搜索 Office 文档和 PDF 内容。把图片拖到转换环可离线转换格式，也可将多张图片合成 PDF。
+- 文件管理器支持原地省空间解压和图片转换。任务管理器可查询文件占用，按网卡和 GPU 查看负载。磁盘维护窗口提供重复文件检查、软件卸载和启动项管理，操作前请核对所选项目。
+
+## v2.00 功能
 
 - 顶部菜单栏可搭配灵动岛或刘海。音乐和动态提示移到顶部后，底栏与 Home 自动隐藏重复内容。关闭相应功能后，原有显示偏好恢复。外观可选深浅液态玻璃和高斯模糊预设。
 - 播放器支持旋转黑胶和全屏双语歌词。在“播放器与歌词”中可以调整多源同步歌词的顺序与时间偏移，导入汽水音乐分享链接或粘贴 LRC。在线匹配会向歌词服务发送曲名和艺人信息，可关闭“启用同步歌词”。
 - 桌面可常驻 7 种小组件，包括时钟、天气、性能环、音乐、日历、待办和倒计时。右键可调整尺寸或锁定位置。
-- 安装包默认包含改编自 [HuhDept/WinRust](https://github.com/HuhDept/WinRust) 的 4 件纯 Rust 实用工具。文件管理器、任务管理器和秒开看图器各有一个程序，磁盘分析与清理包含树图和只读扫描两个程序。扫描只列出占用空间的文件，不会自动删除。
+- 安装包默认包含改编自 [HuhDept/WinRust](https://github.com/HuhDept/WinRust) 的 5 件纯 Rust 实用工具，分别用于文件管理、任务管理、看图、磁盘分析和维护。扫描只列出占用空间的文件，不会自动删除。
 
 ## 相对 Smooth 的改动
 
@@ -24,7 +30,7 @@ CareyDesk 贡献者于 2026-12-27 基于 [Smooth 54532c4](https://github.com/fur
 
 ## 安装、更新与还原
 
-核对 `SHA256SUMS.txt` 后运行 `CareyDesk_v2.00_Setup.exe`。安装器和所有程序均使用当前用户权限（`asInvoker`）。首次安装可取消勾选实用工具箱。再次运行安装器可选“升级 / 修复”或“一键卸载并还原”。卸载会退出本安装目录的程序，还原任务栏和看图器关联，移除自启、快捷方式和安装文件。个人配置与待办默认保留，可勾选清除。
+核对 `SHA256SUMS.txt` 后运行 `CareyDesk_v2.10_Setup.exe`。安装器和所有程序均使用当前用户权限（`asInvoker`）。首次安装可取消勾选实用工具箱。再次运行安装器可选“升级 / 修复”或“一键卸载并还原”。卸载会退出本安装目录的程序，还原任务栏和看图器关联，移除自启、快捷方式和安装文件。个人配置与待办默认保留，可勾选清除。
 
 安装工具箱后，CareyDesk 和 CareyFiles 默认用 CareyPhoto 打开图片，不弹出默认应用设置。Windows 已保护的默认选择保持不变。关闭“设置 → 实用工具 → 默认使用秒开看图器”即可还原 CareyDesk 改过的关联。升级保留 `config.toml` 中的 `photo_viewer_default = false`。
 
@@ -36,9 +42,10 @@ CareyDesk 贡献者于 2026-12-27 基于 [Smooth 54532c4](https://github.com/fur
 
 ## 从源码构建
 
-在 Windows x64 上安装 Rust 1.90 或更高版本、匹配的 Windows 链接器与资源编译工具，以及 .NET Framework 4.x 的 C# 编译器和 WPF。使用 PowerShell 在仓库根目录执行以下命令。
+在 Windows x64 上安装 Rust 1.90 或更高版本、匹配的 Windows 链接器与资源编译工具。安装器由 crates/setup 使用 Rust 和 Win32 构建。使用 PowerShell 在仓库根目录执行以下命令。
 
 ```powershell
+cargo test --manifest-path companion/Cargo.toml --workspace --locked --target-dir companion/target
 cargo build --manifest-path companion/Cargo.toml --workspace --release --locked --target-dir companion/target
 cargo check --workspace --locked
 cargo test --workspace --locked
@@ -46,7 +53,7 @@ cargo build --workspace --release --locked
 .\scripts\build_installer.ps1 -NoDesktopCopy -ToolsDir .\companion\target\release
 ```
 
-发布文件输出到 `release`。主程序默认从 `target\release` 或 `$env:CARGO_TARGET_DIR\release` 读取。打包脚本优先查找 `%LOCALAPPDATA%\CareyDesk\tools-target\release`，也可用 `-ToolsDir .\companion\target\release` 指定本次伴生构建目录。若使用本版构建所用的 Rust GNU 工具链和 LLVM-MinGW，可在以上命令前设置以下环境变量，让 Rust 使用自带的链接库。
+发布文件输出到 `release`。主程序默认从 `target\release` 或 `$env:CARGO_TARGET_DIR\release` 读取。打包脚本优先查找 `companion\target\release`，也可用 `-ToolsDir .\companion\target\release` 指定本次伴生构建目录。若使用本版构建所用的 Rust GNU 工具链和 LLVM-MinGW，可在以上命令前设置以下环境变量，让 Rust 使用自带的链接库。
 
 ```powershell
 $env:RUSTFLAGS = '-C link-self-contained=yes -C linker=rust-lld -C linker-flavor=ld.lld'
@@ -54,7 +61,7 @@ $env:WINDRES = (Get-Command windres.exe).Source
 $env:AR = (Get-Command ar.exe).Source
 ```
 
-Cargo 版本为 `2.0.0`，公开显示为 `2.00`。新版识别 `v2.00` 和 `v2.0.0` 两种标签。建议发布时使用 `v2.0.0`，方便只识别三段版本号的老客户端发现更新。v1.01 的内置更新只下载主程序，首次升级请用安装包补齐工具箱。发布时上传 `CareyDesk_v2.00_Setup.exe`、`CareyDesk.exe` 和 `CareyDesk-tools.zip`。可附上 `SHA256SUMS.txt` 供手动核对。对外分发时请提供同一提交的完整对应源码和构建脚本。
+Cargo 版本为 `2.1.0`，公开显示为 `2.10`。发布标签请使用 `v2.1.0`。新版也接受 `v2.10`，旧版 v2.00 会将该短标签读作 `2.10.0`，无法通过主程序的版本校验。安装包的 `--verify-payload` 只核验内置文件并输出 SHA-256，不执行安装。v1.01 的内置更新只下载主程序，首次升级请用安装包补齐工具箱。发布时上传 `CareyDesk_v2.10_Setup.exe`、`CareyDesk.exe` 和 `CareyDesk-tools.zip`。可附上 `SHA256SUMS.txt` 供手动核对。对外分发时请提供同一提交的完整对应源码和构建脚本。
 
 ## Credits and licence
 

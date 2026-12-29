@@ -60,7 +60,7 @@ pub fn run(args: &[String]) -> Result<()> {
             return layers(&gfx, staged, icons, &dir, &names, scale);
         }
         if !has("pl")
-            && matches!(
+            && (has("zh") || matches!(
                 name,
                 "search-pinyin-doc"
                     | "settings-search"
@@ -76,7 +76,7 @@ pub fn run(args: &[String]) -> Result<()> {
                     | "confirm-uninstall"
                     | "about"
                     | "top-menu"
-            )
+            ))
         {
             smooth_core::i18n::set_lang(smooth_core::config::Lang::Zh, false);
         }
@@ -606,7 +606,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
         None => (1920.0, 130.0),
         Some(What::TopBar) => (ctx.w, 88.0),
         Some(What::Player { fullscreen: true }) => (ctx.w, ctx.h),
-        Some(x @ What::Settings(Page::Look | Page::TopBar | Page::Player | Page::Widgets | Page::Tools | Page::Search | Page::About)) => {
+        Some(x @ What::Settings(_)) => {
             // Include all rows in the exported picture without changing the live viewport.
             let (width, height) = views::size(st, sh, ctx, x);
             let mut extra = 0.0;
@@ -869,6 +869,19 @@ mod tests {
         let gfx = Gfx::new()?;
         let mut st = demo(true, None, None);
         let ctx = Ctx { apps: 0, monitor: 1, w: 1280.0, h: 720.0 };
+        st.files_available = true;
+        st.photo_available = true;
+        for name in ["top-menu", "widget-disk", "widget-cpu", "widget-memory"] {
+            let page = pick(&mut st, name).unwrap().remove(0);
+            let (w, h) = views::size(&st, &gfx.shared, ctx, &page);
+            gfx.offscreen(w as u32, h as u32, 1.0, |p| {
+                let out = view(p, &st, ctx, &page, p.area());
+                for act in [Act::TaskManager, Act::DiskAnalyzer, Act::DiskCleaner] {
+                    let expected = !matches!(act, Act::DiskCleaner) || name == "widget-disk";
+                    assert_eq!(out.spots.iter().filter(|s| std::mem::discriminant(&s.act) == std::mem::discriminant(&act)).count(), usize::from(expected), "{name}");
+                }
+            })?;
+        }
         for name in [
             "player-vinyl",
             "player-cover",
@@ -911,6 +924,9 @@ mod tests {
                             What::Settings(Page::Widgets) => assert!(buttons.iter().any(|s| matches!(s.act, Act::Submit(Field::CountdownDate)))),
                             What::Settings(Page::Tools) => {
                                 assert_eq!(buttons.iter().filter(|s| matches!(s.act, Act::Set(_))).count(), 5);
+                                for action in [Act::Files, Act::TaskManager, Act::DiskAnalyzer, Act::DiskCleaner, Act::PhotoViewer] {
+                                    assert_eq!(buttons.iter().filter(|s| std::mem::discriminant(&s.act) == std::mem::discriminant(&action)).count(), 1);
+                                }
                                 assert!(buttons.iter().any(|s| matches!(s.act, Act::Open(What::Convert))));
                                 assert!(buttons.iter().any(|s| matches!(&s.act, Act::Url(url) if url == "ms-settings:defaultapps")));
                             }

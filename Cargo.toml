@@ -4,14 +4,14 @@ members = ["crates/*"]
 exclude = ["companion"]
 
 [workspace.package]
-version = "2.0.0"
+version = "2.1.0"
 edition = "2021"
 rust-version = "1.90"
 license = "GPL-3.0-only"
 authors = ["Smooth contributors"]
 
 [workspace.metadata.careydesk]
-display-version = "2.00"
+display-version = "2.10"
 
 [workspace.dependencies]
 smooth-shapes = { path = "crates/shapes" }

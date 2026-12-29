@@ -514,6 +514,7 @@ Installed = Zainstalowano
 Not found = Nie znaleziono
 Open now = Otwórz
 Disk usage = Zajętość dysku
+Disk maintenance = Konserwacja dysku
 Read-only disk scan = Skanowanie dysku tylko do odczytu
 Open CareyFiles = Otwórz CareyFiles
 Open Windows Explorer = Otwórz Eksplorator Windows

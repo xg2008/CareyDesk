@@ -13,9 +13,6 @@ if ($manifest -notmatch '(?m)^display-version\s*=\s*"([0-9.]+)"') { throw 'Missi
 $Version = $Matches[1]
 if ($manifest -notmatch '(?m)^version\s*=\s*"([0-9.]+)"') { throw 'Missing workspace version' }
 $PackageVersion = $Matches[1]
-$installer = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Installer.cs') -Raw -Encoding UTF8
-if (!$installer.Contains('AppVersion = "' + $Version + '"')) { throw 'Installer version mismatch' }
-if (!$installer.Contains('AssemblyFileVersion("' + $PackageVersion + '.0")')) { throw 'Installer file version mismatch' }
 $SetupName = "CareyDesk_v$($Version)_Setup.exe"
 $TargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $RustDir 'target' }
 $NativeExe = Join-Path $TargetDir 'release\CareyDesk.exe'
@@ -23,8 +20,8 @@ if ((Get-Item -LiteralPath $NativeExe).VersionInfo.ProductVersion -ne $Version) 
 # Both the installer and the updater consume the same flat set of companions.
 if (!$ToolsDir) {
     $ToolsDir = @(
-        (Join-Path $env:LOCALAPPDATA 'CareyDesk\tools-target\release'),
         (Join-Path $RustDir 'companion\target\release'),
+        (Join-Path $env:LOCALAPPDATA 'CareyDesk\tools-target\release'),
         (Join-Path $TargetDir 'release\tools')
     ) | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'CareyPhoto.exe') } | Select-Object -First 1
 }
@@ -38,7 +35,6 @@ foreach ($notice in 'LICENSE-APACHE','LICENSE-MIT','THIRD_PARTY_NOTICES.md') {
 }
 $ReleaseDir = Join-Path $RootDir 'release'
 New-Item -ItemType Directory -Path $ReleaseDir -Force | Out-Null
-$iconFile = Join-Path $RootDir 'assets\careydesk.ico'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 function New-CareyDeskArchive([string]$Path, [string[]]$Files, [string]$Prefix) {
@@ -88,42 +84,25 @@ try {
     if ((Get-Item $bundle).Length -gt 64MB -or (Get-Item $appCopy).Length -gt 64MB) { throw 'Updater size limit exceeded' }
     Test-CareyDeskBundle $bundle (Join-Path $work 'tools.new')
 
-    $fwDir = Join-Path $env:SystemRoot "Microsoft.NET\Framework64\v4.0.30319"
-    if (-not (Test-Path (Join-Path $fwDir "csc.exe"))) {
-        $fwDir = Join-Path $env:SystemRoot "Microsoft.NET\Framework\v4.0.30319"
-    }
-    $csc = Join-Path $fwDir "csc.exe"
-    $wpfDir = Join-Path $fwDir "WPF"
+    # Compile the native setup against this exact payload. A regular workspace
+    # build contains no payload and cannot be used to install anything.
+    $savedZip = $env:CAREY_SETUP_ZIP
+    try {
+        $env:CAREY_SETUP_ZIP = $zipPath
+        & cargo build --manifest-path (Join-Path $RustDir 'Cargo.toml') -p careydesk-setup --release --locked --offline --target-dir $TargetDir
+        if ($LASTEXITCODE -ne 0) { throw 'Rust setup build failed' }
+    } finally { $env:CAREY_SETUP_ZIP = $savedZip }
     $outExe = Join-Path $work $SetupName
-
-    $cscArgs = @(
-        "/nologo",
-        "/codepage:65001",
-        "/optimize+",
-        "/target:winexe",
-        "/platform:x64",
-        "/win32manifest:$RustDir\crates\shell\res\smooth.manifest",
-        "/out:$outExe",
-        "/resource:$zipPath,CareyDeskPayload.zip",
-        "/r:System.dll",
-        "/r:System.Core.dll",
-        "/r:System.IO.Compression.dll",
-        "/r:System.IO.Compression.FileSystem.dll",
-        "/r:System.Windows.Forms.dll",
-        "/r:Microsoft.CSharp.dll",
-        "/r:System.Xaml.dll",
-        "/r:$wpfDir\PresentationFramework.dll",
-        "/r:$wpfDir\PresentationCore.dll",
-        "/r:$wpfDir\WindowsBase.dll",
-        (Join-Path $RootDir "scripts\Installer.cs")
-    )
-    if (Test-Path $iconFile) {
-        $cscArgs = @("/win32icon:$iconFile") + $cscArgs
-    }
-
-    & $csc @cscArgs
-    if ($LASTEXITCODE -ne 0) {
-        throw "csc.exe failed with exit code $LASTEXITCODE"
+    Copy-Item -LiteralPath (Join-Path $TargetDir 'release\careydesk-setup.exe') -Destination $outExe
+    # Keep stdout redirected for GUI-subsystem executables on Windows PowerShell.
+    $identity = & $appCopy --version | Out-String
+    if ($LASTEXITCODE -ne 0 -or $identity.Trim() -cne "CareyDesk $PackageVersion") { throw 'Incorrect --version output' }
+    $embedded = @(& $outExe --verify-payload | ForEach-Object { $_.Trim() })
+    if ($LASTEXITCODE -ne 0 -or $embedded.Count -ne ($files.Count + $ToolFiles.Count)) { throw 'Incomplete setup payload' }
+    foreach ($file in $files + $ToolFiles) {
+        $prefix = if ($ToolFiles -contains $file) { 'tools/' } else { '' }
+        $entry = (Get-FileHash -LiteralPath $file).Hash + '  ' + $prefix + [IO.Path]::GetFileName($file)
+        if ($embedded -notcontains $entry) { throw "Setup payload mismatch: $entry" }
     }
 
     Assert-CareyDeskManifest $outExe

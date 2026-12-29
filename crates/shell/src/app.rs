@@ -2230,6 +2230,17 @@ impl App {
         } else {
             self.after(Tick::Save, 400);
         }
+        if was.look.theme != now.look.theme || was.look.accent != now.look.accent {
+            if self.unsaved.config { self.save(); }
+            if !self.unsaved.config && std::env::var_os("SMOOTH_TEST").is_none() {
+                unsafe {
+                    let msg = RegisterWindowMessageW(windows::core::w!("WinRustStyleChanged"));
+                    if msg != 0 {
+                        let _ = PostMessageW(Some(HWND_BROADCAST), msg, Default::default(), Default::default());
+                    }
+                }
+            }
+        }
         if was.look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);

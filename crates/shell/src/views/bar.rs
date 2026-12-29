@@ -679,14 +679,18 @@ fn pill(f: &mut Flow, st: &State) {
             // Rightmost of Start Menu island: File Explorer (left-click opens Explorer, right-click opens recent folders)
             f.add(30.0, |ui, r| {
                 let a = r.center(28.0, 28.0);
-                if let Some(bmp) = ui.st.icon(smooth_core::tasks::EXPLORER) {
+                let files = st.cfg.tools.use_carey_files && st.files_available;
+                let label = if files { "CareyFiles" } else { "文件资源管理器" };
+                if files {
+                    ui.p.icon(g::FOLDER, a, 18.0, c.accent);
+                } else if let Some(bmp) = ui.st.icon(smooth_core::tasks::EXPLORER) {
                     ui.p.image_fit(&bmp, a.center(20.0, 20.0), 1.0);
                 } else {
                     ui.p.icon(g::FOLDER, a, 16.0, c.accent.mix(c.text, 0.25));
                 }
-                let s = ui.spot(a, "文件资源管理器", 7.0, Act::App(smooth_core::tasks::EXPLORER.into()));
+                let s = ui.spot(a, label, 7.0, if files { Act::Files } else { Act::App(smooth_core::tasks::EXPLORER.into()) });
                 s.alt = Act::Open(What::Menu(Menu::ExplorerRecent));
-                s.tip = Some("文件资源管理器（右键打开最近访问文件夹）".into());
+                s.tip = Some(format!("{label}（右键打开最近访问文件夹）"));
             });
             f.gap(8.0);
         }

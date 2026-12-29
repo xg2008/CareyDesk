@@ -16,6 +16,10 @@ impl Version {
     /// Public tags accept two or three numeric components, with an optional v prefix.
     pub fn parse(s: &str) -> Option<Version> {
         let s = s.trim();
+        // Only the published short alias is compact. Keep 2.10.0 distinct.
+        if matches!(s, "v2.10" | "2.10") {
+            return Some(Version(2, 1, 0));
+        }
         let mut n = s.strip_prefix('v').unwrap_or(s).split('.').map(|p| p.parse::<u32>().ok().filter(|_| p.bytes().all(|b| b.is_ascii_digit())));
         let v = Version(n.next()??, n.next()??, n.next().unwrap_or(Some(0))?);
         n.next().is_none().then_some(v)
@@ -199,11 +203,21 @@ mod tests {
         for (tag, expected) in [("v1.01", Version(1, 1, 0)), ("v2.00", Version(2, 0, 0)), ("v2.1", Version(2, 1, 0)), ("1.0.1", Version(1, 0, 1))] {
             assert_eq!(v(tag), Some(expected));
         }
-        assert!(v("v2.10") > v("2.9.99") && v("2.00") == v("v2.0.0") && v("v2.1") < v("2.1.1"));
+        assert!(v("v2.10.0") > v("2.9.99") && v("2.00") == v("v2.0.0") && v("v2.1") < v("2.1.1"));
         for bad in ["", "v", "1", "1.", ".1", "1.2.", "1.2-rc", "v2.0-beta", "vv1.0", "1.2.3.4", "0.3.0-beta", "1.+2.3", "1.2.99999999999"] {
             assert_eq!(v(bad), None, "{bad}");
         }
         assert_eq!(Version::own().to_string(), env!("CARGO_PKG_VERSION"));
+    }
+    #[test]
+    fn upgrade_from_2_00_with_both_public_tags() {
+        for tag in ["v2.10", "v2.1.0"] {
+            let release = answer(|v| v["tag_name"] = tag.into()).unwrap();
+            assert_eq!(release.version, Version(2, 1, 0));
+            assert!(release.version > Version::parse("2.0.0").unwrap());
+            assert_eq!(Version::parse("2.10"), Some(release.version));
+            assert!(release.version < Version::parse("2.1.1").unwrap());
+        }
     }
     #[test]
     fn optional_tools_are_verified_like_the_executable() {

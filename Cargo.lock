@@ -45,6 +45,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f1fe948ff07f4bd06c30984e69f5b4899c516a3ef74f34df92a2df2ab535495"
 
 [[package]]
+name = "careydesk-setup"
+version = "2.1.0"
+dependencies = [
+ "smooth-core",
+ "smooth-platform",
+ "windows",
+ "winresource",
+ "zip",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -454,7 +465,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-compose"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "smooth-motion",
  "smooth-shapes",
@@ -465,7 +476,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-core"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "dirs",
  "flate2",
@@ -482,11 +493,11 @@ dependencies = [
 
 [[package]]
 name = "smooth-motion"
-version = "2.0.0"
+version = "2.1.0"
 
 [[package]]
 name = "smooth-platform"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "smooth-core",
  "windows",
@@ -496,14 +507,14 @@ dependencies = [
 
 [[package]]
 name = "smooth-shapes"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "smooth-shell"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "serde",
  "serde_json",

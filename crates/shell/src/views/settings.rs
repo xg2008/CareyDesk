@@ -752,7 +752,14 @@ fn rows(l: &mut List, p: Page) {
             let t = &cfg.tools;
             let status = |exe| if smooth_platform::tools::tool_path(exe).is_some() { tr("Installed") } else { tr("Not found") };
             l.section(tr("Image viewer"));
-            l.toggle(tr("Use the instant photo viewer by default"), &format!("CareyPhoto  ·  {}", status("CareyPhoto.exe")), t.photo_viewer_default, |c| c.tools.photo_viewer_default ^= true);
+            let label = tr("Use the instant photo viewer by default");
+            if let Some(mut r) = l.card(label, &format!("CareyPhoto  ·  {}", status("CareyPhoto.exe")), 174.0) {
+                let button = r.cut_right(116.0).center(94.0, 32.0);
+                l.ui.toggle(r, 4.0, ROW_RADIUS, t.photo_viewer_default, label, Act::Set(Rc::new(|c| c.tools.photo_viewer_default ^= true)));
+                if st.photo_available {
+                    l.ui.button(button, None, tr("Open now"), Kind::Normal, Act::PhotoViewer).detail = label.into();
+                }
+            }
             l.note(tr("CareyDesk opens pictures directly. Windows keeps your existing choices. Turning this off restores associations changed by CareyDesk."));
             l.button(tr("System associations"), "", tr("Set in Windows Default apps"), Act::Url("ms-settings:defaultapps".into()));
             l.section(tr("Files and performance"));
@@ -771,9 +778,9 @@ fn rows(l: &mut List, p: Page) {
             }
             let sub = format!("CareyClean  ·  {}", status("CareyClean.exe"));
             if t.enable_disk_tools {
-                l.button(tr("Read-only disk scan"), &sub, tr("Open now"), Act::DiskCleaner);
+                l.button(tr("Disk maintenance"), &sub, tr("Open now"), Act::DiskCleaner);
             } else {
-                let _ = l.row(tr("Read-only disk scan"), &sub, 0.0);
+                let _ = l.row(tr("Disk maintenance"), &sub, 0.0);
             }
         }
         Page::About => {

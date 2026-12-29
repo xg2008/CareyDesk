@@ -207,10 +207,10 @@ pub fn run(title: &str, buttons: &[&str], mut command: impl FnMut(&Panel, usize)
     unsafe {
         let com = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
         let pal = crate::style::pal();
-        let colors = Colors {
+        let mut colors = Colors {
             bg: pal.bg,
             text: pal.text,
-            accent: crate::carey::accent().unwrap_or(pal.accent),
+            accent: pal.accent,
             brush: CreateSolidBrush(pal.bg),
         };
         let inst = GetModuleHandleW(null());
@@ -238,7 +238,7 @@ pub fn run(title: &str, buttons: &[&str], mut command: impl FnMut(&Panel, usize)
             null(),
         );
         if !hwnd.is_null() {
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, &colors as *const _ as isize);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, std::ptr::addr_of_mut!(colors) as isize);
             crate::icons::apply(hwnd, 1);
             let panel = Panel { hwnd, font: CreateFontW(-17, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, w!("Microsoft YaHei UI")) };
             for (i, label) in buttons.iter().enumerate() {
@@ -259,6 +259,16 @@ pub fn run(title: &str, buttons: &[&str], mut command: impl FnMut(&Panel, usize)
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
                 match msg.message {
+                    m if msg.hwnd == hwnd && m == crate::style::msg() => {
+                        crate::style::reload();
+                        let pal = crate::style::pal();
+                        let brush = CreateSolidBrush(pal.bg);
+                        if !brush.is_null() {
+                            DeleteObject(colors.brush);
+                            colors = Colors { bg: pal.bg, text: pal.text, accent: pal.accent, brush };
+                            RedrawWindow(hwnd, null(), null_mut(), RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN);
+                        }
+                    }
                     ACTION if msg.hwnd == hwnd => command(&panel, msg.wParam),
                     WM_TIMER if msg.hwnd == hwnd => command(&panel, TICK),
                     _ => {

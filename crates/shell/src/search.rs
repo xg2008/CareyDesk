@@ -200,11 +200,15 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("文件管理器", "CareyFiles", g::FOLDER, Act::Files),
         ("任务管理器", "Task Manager CareyTaskMgr", g::SPEED, manager),
         ("磁盘分析", "CareyDisk", g::DISK, Act::DiskAnalyzer),
-        ("磁盘清理", "CareyClean", g::DISK, Act::DiskCleaner),
+        ("磁盘维护", "CareyClean 磁盘清理 重复文件 软件卸载 启动项", g::DISK, Act::DiskCleaner),
+        ("秒开看图器", "CareyPhoto", g::PICTURE, Act::PhotoViewer),
         ("计算器", "Calculator", g::CALC, Act::Url("calc.exe".into())),
         ("图片格式转换", "convert", g::PICTURE, Act::Open(What::Convert)),
     ] {
-        if matches!(act, Act::Open(What::Convert)) && !st.cfg.converter.ring_enabled {
+        if matches!(act, Act::Open(What::Convert)) && !st.cfg.converter.ring_enabled
+            || matches!(act, Act::DiskAnalyzer | Act::DiskCleaner) && !st.cfg.tools.enable_disk_tools
+            || matches!(act, Act::PhotoViewer) && !st.photo_available
+        {
             continue;
         }
         if let Some(s) = score(name).max(score(alias)) {
@@ -290,6 +294,17 @@ mod tests {
         st.results.extend(vec![top; 10]);
         sort(&mut st.results);
         assert!(st.results.iter().take(crate::views::start::ROWS).any(|h| h.kind == DOCUMENT));
+    }
+    #[test]
+    fn maintenance_has_one_result_and_honors_the_disk_switch() {
+        let mut st = state();
+        for q in ["CareyClean", "磁盘清理", "启动项"] {
+            assert_eq!(results(&st, q).iter().filter(|h| matches!(h.act, Act::DiskCleaner)).count(), 1);
+        }
+        st.photo_available = true;
+        assert_eq!(results(&st, "CareyPhoto").iter().filter(|h| matches!(h.act, Act::PhotoViewer)).count(), 1);
+        st.cfg.tools.enable_disk_tools = false;
+        assert!(!results(&st, "磁盘").iter().any(|h| matches!(h.act, Act::DiskCleaner | Act::DiskAnalyzer)));
     }
     #[test]
     fn the_obvious_answer_comes_first() {

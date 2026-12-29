@@ -58,7 +58,10 @@ pub const BAD: u32 = rgb(255, 69, 58);
 pub fn pal() -> &'static Pal {
     if let Some(t) = super::atmos::current() { return &t.pal; }
     let base = if style() == Style::Mac && mac_light() { &MAC_LIGHT } else { &PALS[ALL.iter().position(|&s| s == style()).unwrap_or(0)] };
-    let Some(o) = custom_colors() else { return base };
+    let mut o = custom_colors().unwrap_or([u32::MAX; 8]);
+    let accent = super::SHELL_ACCENT.load(std::sync::atomic::Ordering::Relaxed);
+    if accent != u32::MAX { o[4] = accent; }
+    if o == [u32::MAX; 8] { return base; }
     // one leaked copy per (style, overrides): a handful at most, and pal() has to hand out a reference
     static CACHE: std::sync::Mutex<Vec<(usize, [u32; 8], &'static Pal)>> = std::sync::Mutex::new(Vec::new());
     let key = base as *const Pal as usize;

@@ -1,0 +1,16 @@
+[package]
+name = "careydesk-setup"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+smooth-platform.workspace = true
+smooth-core.workspace = true
+windows.workspace = true
+zip = { version = "9.8.1", default-features = false, features = ["deflate-flate2"] }
+
+[build-dependencies]
+winresource = "0.1"

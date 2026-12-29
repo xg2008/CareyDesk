@@ -156,7 +156,11 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
             }
             a.cut_top(6.0);
-            ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
+            if st.cfg.tools.enable_disk_tools {
+                ui.button(a.cut_top(34.0), None, tr("Disk maintenance"), Kind::Normal, Act::DiskCleaner);
+            } else {
+                ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
+            }
         }
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),

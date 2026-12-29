@@ -55,11 +55,24 @@ pub fn launch_photo_viewer(path: &Path) -> bool {
 pub fn launch_disk_analyzer(path: Option<&Path>) -> bool {
     launch("CareyDisk.exe", path) || system("explorer.exe", path.or(Some(Path::new("ms-settings:storagesense"))))
 }
-pub fn launch_disk_cleaner(path: Option<&Path>) -> bool {
+pub fn open_photo_viewer() -> bool {
+    launch("CareyPhoto.exe", None)
+}
+fn maintenance_command(clean: &Path) -> Command {
     use std::os::windows::process::CommandExt;
-    let Some(clean) = tool_path("CareyClean.exe") else { return launch_disk_analyzer(path) };
-    let drive = path.and_then(Path::to_str).filter(|s| s.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && s.as_bytes().get(1) == Some(&b':')).map(|s| &s[..2]);
-    Command::new(clean).args(drive).args(["--top", "20", "--depth", "2"]).creation_flags(CREATE_NEW_CONSOLE.0).spawn().is_ok()
+    let mut command = Command::new(clean);
+    command.arg("--tools").creation_flags(CREATE_NO_WINDOW.0);
+    command
+}
+pub fn launch_disk_cleaner() -> bool {
+    let Some(clean) = tool_path("CareyClean.exe") else { return launch_disk_analyzer(None) };
+    maintenance_command(&clean).spawn().is_ok()
+}
+
+#[test]
+fn cleaner_opens_the_maintenance_window_without_starting_a_scan() {
+    let cmd = maintenance_command(Path::new("CareyClean.exe"));
+    assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["--tools"]);
 }
 
 const PROG: &str = "CareyDeskPhoto";

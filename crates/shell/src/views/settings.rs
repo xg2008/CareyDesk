@@ -389,6 +389,11 @@ fn rows(l: &mut List, p: Page) {
             }
         }
         Page::Bar => {
+            l.section("App 抽屉");
+            l.pick("每行列数", "自动按屏幕分辨率调整", picks!(cfg.bar.drawer_columns,bar.drawer_columns; "自动"=>0,"7"=>7,"8"=>8,"9"=>9,"10"=>10,"11"=>11));
+            if !cfg.bar.drawer_hidden.is_empty() {
+                l.button("已隐藏的应用", &format!("共 {} 个", cfg.bar.drawer_hidden.len()), "全部恢复", Act::Set(Rc::new(|c| c.bar.drawer_hidden.clear())));
+            }
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
@@ -581,6 +586,7 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
         }
         Page::Alerts => {
+            l.button("Windows 更新", "本面板过滤更新提醒，暂停或恢复请在系统设置操作", "打开设置", Act::Url("ms-settings:windowsupdate".into()));
             l.section(tr("Notifications"));
             l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
             l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);

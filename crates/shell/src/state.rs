@@ -36,6 +36,9 @@ pub enum What {
     Island(Island),
     Home,
     Drawer,
+    DrawerEdit(String, bool),
+    LayoutEditor,
+    PowerDialog(crate::energy::Dialog),
     Search,
     Code,
     /// What was copied, to choose from.
@@ -68,6 +71,10 @@ pub enum Quick {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
+    Layout,
+    Bind(usize),
+    Plans,
+    Group(String),
     Bin,
     Music,
     Files,
@@ -75,6 +82,7 @@ pub enum Menu {
     DesktopWidget(smooth_core::config::DesktopWidgetKind),
     App(String),
     DrawerApp(String),
+    DrawerTile(String),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
@@ -137,6 +145,9 @@ pub enum Tab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
+    DrawerName,
+    LayoutName,
+    Keyword,
     DesktopKey,
     FenceName,
     QishuiShare,
@@ -187,6 +198,9 @@ pub type Change = Rc<dyn Fn(&mut Config)>;
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
+    Organize(crate::drawer::Action),
+    Arrange(crate::arrange::Action),
+    Energy(crate::energy::Action),
     Music,
     Drawer,
     RestartDesk,
@@ -211,7 +225,6 @@ pub enum Act {
     NewWindow(String),
     Pin(String),
     Unpin(String),
-    DrawerPin(String, bool),
     Uninstall(String),
     ToggleUninstallData,
     ConfirmRemoval,
@@ -422,6 +435,11 @@ pub enum Pill {
 }
 
 pub struct State {
+    pub drawer: crate::drawer::Drawer,
+    pub greeting_since: Option<Instant>,
+    pub arrangement: crate::arrange::Session,
+    pub badges: crate::badges::Read,
+    pub energy: crate::energy::Energy,
     pub ring: crate::convert::Ring,
     pub folders: HashMap<String, Vec<String>>,
     pub fence_pages: HashMap<usize, usize>,
@@ -567,6 +585,11 @@ impl State {
             wanted: Default::default(),
             vinyl: Default::default(),
             countdown_error: None,
+            drawer: Default::default(),
+            greeting_since: None,
+            arrangement: Default::default(),
+            badges: Default::default(),
+            energy: Default::default(),
             lyrics: None,
             lyrics_key: String::new(),
             lyrics_loading: false,
@@ -758,7 +781,7 @@ impl State {
         if track.duration > 0.0 && at > (track.duration * 1000.0) as i64 {
             return None;
         }
-        Some(at.saturating_sub((track.now() * 1000.0) as i64).clamp(1, 86_400_000) as u64)
+        Some(((at as f64 - track.now() * 1000.) / track.rate).ceil().clamp(1., 86_400_000.) as u64)
     }
 
     pub fn pill(&self) -> Pill {
@@ -895,6 +918,8 @@ mod tests {
     fn lyrics_follow_the_song_not_the_transport() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
         st.track = Some(os::media::Track {
+            rate: 1.,
+            stopped: false,
             app: "Music".into(),
             title: "First".into(),
             artist: "Band".into(),

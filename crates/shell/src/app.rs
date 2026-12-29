@@ -36,12 +36,15 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    Layout,
+    Shutdown,
     Bin,
     Desktop,
     Minute,
     Second,
     Lyrics,
     PlayerFrame,
+    Greeting,
     Stats,
     /// Something the pill shows has run out.
     Pill,
@@ -294,7 +297,7 @@ impl App {
         st.autostart = crate::install::autostart();
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
-            media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
+            media: media::start_with_feedback(link.post(Msg::Track), link.post(Msg::Players), link.post(Msg::Rate)),
             net: net::start(link.post(Msg::Net)),
             notes: notify::start(link.post(Msg::Notes)),
             light: power::brightness(link.post(Msg::Screens)),
@@ -487,6 +490,9 @@ impl App {
         let lyric_index = self.st.lyric_index();
         let dirty = if self.lyric_index != lyric_index { dirty | topic::LYRICS } else { dirty };
         self.lyric_index = lyric_index;
+        if self.st.greeting_since.is_some_and(|t| t.elapsed() < Duration::from_millis(180)) {
+            self.after(Tick::Greeting, 20);
+        }
         let spinning = self.visible && !self.motion.reduced && matches!(self.panel(), Some(What::Player { .. })) && self.st.track.as_ref().is_some_and(|t| t.playing);
         self.st.vinyl.update(Instant::now(), spinning && self.st.cfg.lyrics.vinyl_style);
         if spinning && (self.st.cfg.lyrics.vinyl_style || crate::views::player::line_motion(&self.st).is_some()) {
@@ -496,8 +502,9 @@ impl App {
         }
         // Skip bar layout, accessibility publication and service polling between line changes.
         if dirty == topic::PLAYER_FRAME && spinning {
+            let player_slot = if matches!(self.panel(), Some(What::Player { fullscreen: true })) { Slot::Sheet } else { Slot::Pop };
             for screen in &mut self.screens {
-                if let Some(Ok(())) = screen.with(&self.st, self.motion, Slot::Sheet, |cx, s| s.update(cx, &s.what.clone(), s.rect, dirty, cx.motion.follow())) {
+                if let Some(Ok(())) = screen.with(&self.st, self.motion, player_slot, |cx, s| s.update(cx, &s.what.clone(), s.rect, dirty, cx.motion.follow())) {
                     return;
                 }
             }
@@ -604,6 +611,8 @@ impl App {
 
     fn tick(&mut self, t: Tick) {
         match t {
+            Tick::Layout => self.layout_retry(),
+            Tick::Shutdown => self.shutdown_tick(),
             Tick::Desktop => {
                 if self.st.desktop.poll() {
                     self.dirty |= topic::VIEW;
@@ -619,6 +628,7 @@ impl App {
                 self.screen_time();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
+            Tick::Greeting => self.dirty |= topic::MEDIA,
             Tick::PlayerFrame => self.dirty |= topic::PLAYER_FRAME,
             Tick::Lyrics => {
                 if self.st.lyric_index() != self.lyric_index {
@@ -680,7 +690,7 @@ impl App {
             Tick::Cover => taskbar::cover(),
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
-                if self.soft {
+                if self.soft && !matches!(self.panel(), Some(What::PowerDialog(crate::energy::Dialog::Warning))) {
                     self.close(false);
                 }
             }
@@ -975,7 +985,7 @@ impl App {
         if self.st.active != h {
             self.screen_time();
             self.st.active = h;
-            self.st.attention.remove(&h);
+            self.st.sync_read();
             self.dirty |= topic::APPS;
         }
         self.used.0 = self.st.owner.get(&h).cloned().unwrap_or_default();
@@ -1023,6 +1033,10 @@ impl App {
                 st.players = players;
                 self.dirty |= topic::PLAYERS;
             }
+            Msg::Rate(rate) => match rate {
+                Some(_) => self.dirty |= topic::MEDIA,
+                None => self.say("当前播放器不支持外部调速", ""),
+            },
             Msg::Track(t) => {
                 let new = t.as_ref().and_then(|t| t.cover.clone());
                 match new {
@@ -1034,10 +1048,14 @@ impl App {
                     }
                     None => st.cover = None,
                 }
-                if t.is_none() || t.as_ref().map(|t| &t.app) != st.track.as_ref().map(|t| &t.app) {
+                let was_playing = st.track.as_ref().is_some_and(|t| t.playing || st.dock_paused);
+                if t.as_ref().is_none_or(|t| t.stopped || t.playing) || t.as_ref().map(|t| &t.app) != st.track.as_ref().map(|t| &t.app) {
                     st.dock_paused = false;
                 }
                 st.track = t;
+                if was_playing && !self.motion.reduced && !st.track.as_ref().is_some_and(|t| t.playing || st.dock_paused) {
+                    st.greeting_since = Some(Instant::now());
+                }
                 self.dirty |= topic::MEDIA;
                 self.load_lyrics(false);
             }
@@ -1536,7 +1554,8 @@ impl App {
             smooth_core::tasks::pins_first(&mut st.order, &pins);
             self.pins_were.clone_from(&pins);
         }
-        let tasks = smooth_core::tasks::arrange(&mut st.order, &pins, &pairs, &st.cfg.bar.hidden_apps);
+        let mut tasks = smooth_core::tasks::arrange(&mut st.order, &pins, &pairs, &st.cfg.bar.hidden_apps);
+        crate::drawer::reconcile(&mut st.drawer.removed, &mut tasks);
         for id in owner.values() {
             if id.contains(":\\") && !st.apps.iter().any(|a| a.id == *id) && !st.names.contains_key(id) {
                 st.names.insert(id.clone(), util::file_stem(id));
@@ -1548,6 +1567,7 @@ impl App {
         }
         st.attention.retain(|h| owner.contains_key(h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        st.sync_read();
         self.activated();
         if let Some(p) = &self.passing {
             if let Some(h) = self.st.wins.iter().find(|w| !w.minimized && !p.known.contains(&w.hwnd)).map(|w| w.hwnd) {
@@ -1751,8 +1771,9 @@ impl App {
             };
             let button = bar.page.out.spots.iter().find(|b| match &b.act {
                 Act::Toggle(w) => w == target,
-                Act::Music => matches!(what, What::IslandMedia | What::Code | What::Update),
-                Act::Drawer => what == What::Drawer,
+                Act::Music => matches!(what, What::IslandMedia | What::Code | What::Update | What::Player { .. }),
+                Act::Drawer => matches!(what, What::Drawer | What::DrawerEdit(_, _)),
+                Act::Arrange(_) => what == What::LayoutEditor,
                 Act::App(id) => matches!(&what, What::Windows(other) if id == other),
                 _ => false,
             });
@@ -1817,10 +1838,18 @@ impl App {
                 }
             }
             What::Drawer => {
+                self.st.drawer.pixels = self.screen(self.st.monitor).map_or(0, |s| s.m.w);
+                self.st.drawer.hover = None;
                 self.refresh_apps();
-                if self.st.cfg.search.recent {
-                    jobs::recent(&self.link);
-                }
+            }
+            What::DrawerEdit(id, group) => {
+                let name = if *group { String::new() } else { self.st.cfg.bar.drawer_names.get(id).cloned().unwrap_or_else(|| self.st.app_name(id)) };
+                self.st.drafts.insert(Field::DrawerName, TextBox::new(&name));
+                self.set_field(Some(Field::DrawerName));
+            }
+            What::LayoutEditor => {
+                self.refresh_apps();
+                crate::arrange::prepare(&mut self.st);
             }
             What::Clips => self.open_clips(),
             What::Home => {
@@ -1956,6 +1985,7 @@ impl App {
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
+                self.st.sync_read();
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));

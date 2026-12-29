@@ -65,6 +65,9 @@ pub fn title(st: &State, w: &What) -> String {
         What::Home => "工具与剪贴板".into(),
         What::Search => "搜索".into(),
         What::Drawer => "App 抽屉".into(),
+        What::DrawerEdit(_, _) => "整理应用".into(),
+        What::LayoutEditor => "布置模式".into(),
+        What::PowerDialog(d) => d.label().into(),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
         What::Update => tr("New version").into(),
@@ -113,7 +116,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
-        What::Drawer | What::Search => SEARCH | ICONS | APPS | EDIT | VIEW,
+        What::PowerDialog(_) => VIEW | CLOCK | TIMER,
+        What::DrawerEdit(_, _) | What::LayoutEditor | What::Drawer | What::Search => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
         What::Update => UPDATE | VIEW,
@@ -122,6 +126,7 @@ pub fn topics(w: &What) -> u32 {
         What::Weather => WEATHER,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
+        What::Menu(Menu::Bind(_)) => APPS | VIEW,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
@@ -193,10 +198,13 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::ConfirmUninstall => (506.0, 312.0),
         What::IslandMedia => (446.0, 252.0),
         What::Player { fullscreen: true } => (ctx.w, ctx.h),
-        What::Player { fullscreen: false } => (860.0_f32.min(ctx.w - 24.0), 540.0_f32.min(ctx.h - 24.0)),
+        What::Player { fullscreen: false } => (860.0_f32.min(ctx.w - 24.0), 540.0),
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Home => home::size(st, ctx),
-        What::Drawer => launcher::drawer_size(st),
+        What::DrawerEdit(_, _) => (360., 160.),
+        What::LayoutEditor => crate::arrange::size(st, ctx),
+        What::PowerDialog(d) => d.size(),
+        What::Drawer => launcher::drawer_size(st, ctx),
         What::Search => launcher::size(st, ctx),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(st, ctx),
@@ -243,6 +251,10 @@ fn whole_page(w: &What) -> bool {
     matches!(
         w,
         What::Home
+            | What::DrawerEdit(_, _)
+            | What::LayoutEditor
+            | What::PowerDialog(_)
+            | What::Player { fullscreen: false }
             | What::Menu(_)
             | What::Windows(_)
             | What::Weather
@@ -276,6 +288,9 @@ fn draw_page(ui: &mut Ui, w: &What) {
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
         What::Drawer => launcher::drawer(ui),
+        What::DrawerEdit(_, group) => crate::drawer::edit(ui, *group),
+        What::LayoutEditor => crate::arrange::draw(ui),
+        What::PowerDialog(d) => crate::energy::draw(ui, *d),
         What::Search => launcher::draw(ui),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
@@ -332,6 +347,8 @@ mod tests {
         assert_eq!(with_island, bottom_only);
         for playing in [true, false] {
             st.track = Some(smooth_platform::media::Track {
+                rate: 1.,
+                stopped: false,
                 app: "汽水音乐".into(),
                 title: "Test".into(),
                 artist: String::new(),

@@ -33,6 +33,7 @@ pub enum Msg {
     Lyrics(String, Vec<LyricsSource>, Option<SyncedLyrics>),
     LyricsImported(String, Result<SyncedLyrics, String>),
     Track(Option<os::media::Track>),
+    Rate(Option<f64>),
     Players(Vec<os::media::Player>),
     Levels([f32; os::audio::BANDS]),
     Sound(os::audio::Sound),

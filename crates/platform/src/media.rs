@@ -15,6 +15,8 @@ type Manager = GlobalSystemMediaTransportControlsSessionManager;
 
 #[derive(Clone, Debug)]
 pub struct Track {
+    pub rate: f64,
+    pub stopped: bool,
     pub app: String,
     pub title: String,
     pub artist: String,
@@ -41,7 +43,7 @@ impl Track {
     }
 
     pub fn now(&self) -> f64 {
-        let p = self.position + if self.playing { self.at.elapsed().as_secs_f64() } else { 0.0 };
+        let p = self.position + if self.playing { self.at.elapsed().as_secs_f64() * self.rate } else { 0.0 };
         if self.duration > 0.0 {
             p.min(self.duration)
         } else {
@@ -56,6 +58,8 @@ impl PartialEq for Track {
             (a, b) => a.is_none() && b.is_none(),
         };
         same_cover
+            && self.rate == o.rate
+            && self.stopped == o.stopped
             && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek, self.sources)
                 == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek, o.sources)
             && (self.now() - o.now()).abs() < 0.25
@@ -248,7 +252,10 @@ fn read(s: &Session, song: &mut Song, sources: usize) -> Result<Track> {
     let i = s.GetPlaybackInfo()?;
     let c = i.Controls()?;
     let t = s.GetTimelineProperties()?;
-    let playing = i.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+    let status = i.PlaybackStatus()?;
+    let playing = status == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+    let stopped = matches!(status, GlobalSystemMediaTransportControlsSessionPlaybackStatus::Stopped | GlobalSystemMediaTransportControlsSessionPlaybackStatus::Closed);
+    let rate = i.PlaybackRate().and_then(|r| r.Value()).ok().filter(|v| v.is_finite() && *v > 0.).unwrap_or(1.);
     let length = t.EndTime()?.Duration.saturating_sub(t.StartTime()?.Duration);
     let ticks = t.Position()?.Duration;
     let updated = t.LastUpdatedTime()?.UniversalTime;
@@ -259,12 +266,14 @@ fn read(s: &Session, song: &mut Song, sources: usize) -> Result<Track> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
     let age = if playing && stamp > 1e9 { (now - stamp).clamp(0.0, 6.0 * 3600.0) } else { 0.0 };
     Ok(Track {
+        rate,
+        stopped,
         app: s.SourceAppUserModelId()?.to_string(),
         title: song.title.clone(),
         artist: song.artist.clone(),
         cover: song.cover.clone(),
         playing,
-        position: if fresh { (ticks as f64 / TICKS + age).max(0.0) } else { 0.0 },
+        position: if fresh { (ticks as f64 / TICKS + age * rate).max(0.0) } else { 0.0 },
         duration: end.max(0.0),
         at: Instant::now(),
         can_next: c.IsNextEnabled()?,
@@ -274,7 +283,13 @@ fn read(s: &Session, song: &mut Song, sources: usize) -> Result<Track> {
     })
 }
 
+fn next_rate(rate: f64) -> f64 {
+    [0.75, 1., 1.25, 1.5, 2.].into_iter().find(|r| *r > rate + 0.001).unwrap_or(0.75)
+}
 pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Sender<Cmd> {
+    start_with_feedback(post, post_players, Arc::new(|_| {}))
+}
+pub fn start_with_feedback(post: Post<Option<Track>>, post_players: Post<Vec<Player>>, feedback: Post<Option<f64>>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
     crate::util::thread("media", move || {
@@ -344,17 +359,17 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 let _ = match cmd {
                     Cmd::Toggle => s.TryTogglePlayPauseAsync().map(|_| ()),
                     Cmd::Speed => {
-                        let rate = s.GetPlaybackInfo().and_then(|p| p.PlaybackRate()).and_then(|r| r.Value()).unwrap_or(1.0);
-                        s.TryChangePlaybackRateAsync(if rate < 1.25 {
-                            1.25
-                        } else if rate < 1.5 {
-                            1.5
-                        } else if rate < 2.0 {
-                            2.0
-                        } else {
-                            1.0
-                        })
-                        .map(|_| ())
+                        let rate = next_rate(s.GetPlaybackInfo().and_then(|p| p.PlaybackRate()).and_then(|r| r.Value()).unwrap_or(1.));
+                        let session = s.clone();
+                        let done = feedback.clone();
+                        let tx = own.clone();
+                        crate::util::thread("playback-rate", move || {
+                            let accepted = session.GetPlaybackInfo().and_then(|i| i.Controls()).and_then(|c| c.IsPlaybackRateEnabled()).unwrap_or(false)
+                                && session.TryChangePlaybackRateAsync(rate).and_then(|op| op.join()).unwrap_or(false);
+                            done(accepted.then_some(rate));
+                            let _ = tx.send(Cmd::Changed);
+                        });
+                        Ok(())
                     }
                     Cmd::Next => s.TrySkipNextAsync().map(|_| ()),
                     Cmd::Prev => s.TrySkipPreviousAsync().map(|_| ()),
@@ -425,6 +440,10 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
 mod tests {
     use super::*;
     #[test]
+    fn speed_cycle() {
+        assert_eq!([0.75, 1., 1.25, 1.5, 2.].map(next_rate), [1., 1.25, 1.5, 2., 0.75]);
+    }
+    #[test]
     fn late_timeline_and_cover() {
         let mut song = Song::default();
         let image = Pixels { w: 1, h: 1, bgra: vec![0, 0, 0, 255] };
@@ -444,6 +463,8 @@ mod tests {
     #[test]
     fn late_duration_changes_track_but_not_lyrics_key() {
         let mut track = Track {
+            rate: 1.,
+            stopped: false,
             app: "SodaMusic".into(),
             title: "Demo - 甲 - 汽水音乐".into(),
             artist: String::new(),

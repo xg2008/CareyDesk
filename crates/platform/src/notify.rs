@@ -90,6 +90,28 @@ fn ask(n: &UserNotification) -> Result<Note> {
     })
 }
 
+fn update_prompt(sender: &str, title: &str, body: &str) -> bool {
+    let source = sender.to_lowercase().replace(' ', "");
+    let text = format!("{title} {body}").to_lowercase().replace(' ', "");
+    if ["windowsupdate", "windows更新"].iter().any(|s| source.contains(s)) {
+        return true;
+    }
+    // Do not hide chat or email merely because a message discusses updates.
+    if !source.is_empty() && !source.contains("windows") && !source.contains("systemtoast") && !source.contains("musnotification") {
+        return false;
+    }
+
+    ["更新并关机", "更新并重启", "需要重启以完成更新", "需要重新启动以完成更新", "restarttofinishupdating", "windowsupdate", "windows更新"].iter().any(|s| text.contains(s))
+}
+#[test]
+fn windows_update_reminders() {
+    for s in ["Windows 更新", "Windows Update", "更新并关机", "需要重启以完成更新"] {
+        assert!(update_prompt("Windows", "", s))
+    }
+    assert!(!update_prompt("T3 Code", "任务完成", "更新了文件"));
+    assert!(!update_prompt("微信", "方舟", "讨论 Windows Update"));
+}
+
 pub fn start(post: Post<Event>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     crate::util::thread("notifications", move || {
@@ -134,7 +156,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             // One that is not written down yet is there the next time. If it never is, that is that.
             late = if now.len() < ids.len() && late < 5 { late + 1 } else { 0 };
             looked = if late == 0 { ids } else { vec![] };
-            now.retain(|n| !n.title.is_empty() || !n.body.is_empty());
+            now.retain(|n| (!n.title.is_empty() || !n.body.is_empty()) && !update_prompt(&format!("{} {}", n.aumid, n.app), &n.title, &n.body));
             now.sort_by_key(|n| std::cmp::Reverse(n.at));
             let ids: HashSet<u32> = now.iter().map(|n| n.id).collect();
             // What was there before we started is not news.

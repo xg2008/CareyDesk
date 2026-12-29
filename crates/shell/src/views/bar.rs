@@ -574,9 +574,18 @@ fn player(ui: &mut Ui, r: Rect) {
         ui.center(&spaced(&code.digits), r, 15.0, 600, c.text);
     } else if let Some(t) = st.track.as_ref().filter(|t| t.playing || st.dock_paused) {
         let line = st.current_lyric_line().map(|l| l.text.as_str()).filter(|s| !s.is_empty()).unwrap_or(&t.title);
+        button.act = Act::Toggle(What::Player { fullscreen: false });
         button.tip = Some(line.to_owned());
+        let line = line.lines().next().unwrap_or("");
+        let text = if ui.p.measure(line, 12.5, 500) > slot.lyrics.w {
+            let chars: Vec<_> = line.char_indices().map(|(i, _)| i).collect();
+            let n = chars.partition_point(|i| ui.p.measure(&line[..*i], 12.5, 500) + ui.p.measure("…", 12.5, 500) <= slot.lyrics.w);
+            format!("{}…", &line[..chars[n.saturating_sub(1)]])
+        } else {
+            line.into()
+        };
         ui.p.clip(slot.lyrics);
-        ui.center(line, slot.lyrics, 12.5, 500, c.text);
+        ui.center(&text, slot.lyrics, 12.5, 500, c.text);
         ui.p.unclip();
         for (a, (icon, title, command)) in slot.controls.into_iter().zip([
             (g::PREV, "上一首", Cmd::Prev),
@@ -584,13 +593,18 @@ fn player(ui: &mut Ui, r: Rect) {
             (g::SPEED, "切换倍速", Cmd::Speed),
             (g::NEXT, "下一首", Cmd::Next),
         ]) {
-            ui.p.icon(icon, a, 13.0f32.min(a.w), c.text);
+            if command == Cmd::Speed && a.w >= 24. {
+                ui.center(&format!("{}×", t.rate), a, 9.5, 600, c.text);
+            } else {
+                ui.p.icon(icon, a, 13.0f32.min(a.w), c.text);
+            }
             let s = ui.spot(a, title, 6.0, Act::Media(command));
             s.alt = Act::Open(What::Menu(Menu::Music));
             s.tip = Some(title.into());
         }
     } else {
-        ui.center(&label, r, 14.0, 600, c.text);
+        let fade = st.greeting_since.map_or(1., |t| (t.elapsed().as_secs_f32() / 0.18).min(1.));
+        ui.center(&label, r, 14.0, 600, c.text.alpha(fade));
     }
     ui.p.unclip();
 }
@@ -608,12 +622,13 @@ fn dock(st: &State, sh: &Shared, ctx: Ctx, ui: Option<&mut Ui>) -> f32 {
     let tray_w = if ctx.w >= 1100.0 { size(st, sh, ctx, Island::Tray).0 } else { 0.0 };
     let compact = ctx.w < 900.0;
     let side = if compact { 28.0 } else { 36.0 };
-    let fixed = 10.0 + 6.0 + side * 4.0 + 30.0 + tray_w + status + 38.0;
+    let fixed = 10.0 + 6.0 + side * 5.0 + 30.0 + tray_w + status + 38.0;
     let slot = (ctx.w - fixed - 110.0).clamp(if ctx.w < 650.0 { 94.0 } else { 132.0 }, 278.0);
     f.add(slot, player);
     f.gap(6.0);
     for (label, act, menu) in [
         ("App 抽屉", Act::Drawer, Menu::Bar),
+        ("一键布局", Act::Arrange(crate::arrange::Action::Toggle), Menu::Layout),
         ("搜索", Act::Toggle(What::Search), Menu::Bar),
         ("CareyFiles", Act::Files, Menu::Files),
         ("回收站", Act::Url("shell:RecycleBinFolder".into()), Menu::Bin),
@@ -629,6 +644,18 @@ fn dock(st: &State, sh: &Shared, ctx: Ctx, ui: Option<&mut Ui>) -> f32 {
                     for i in 0..9 {
                         ui.p.fill(rect(r.cx() - 8.5 + (i % 3) as f32 * 6.5, r.cy() - 8.5 + (i / 3) as f32 * 6.5, 4.0, 4.0), 1.1, ink);
                     }
+                }
+                "一键布局" => {
+                    let active = st.arrangement.active();
+                    let color = if active { ui.c.accent } else { ink };
+                    if active {
+                        ui.p.fill(a, 9., color.alpha(0.18));
+                    }
+                    let mut grid = a.center(19., 16.);
+                    ui.p.stroke(grid, 3., 1.45, color);
+                    grid.cut_left(9.);
+                    ui.p.fill(grid.cut_left(1.4), 0., color);
+                    ui.p.fill(grid.center(grid.w, 1.4), 0., color);
                 }
                 "搜索" => ui.p.icon(g::SEARCH, a, 18.0, ink),
                 "CareyFiles" => ui.p.icon(g::FOLDER, a, 20.0, ui.c.accent),
@@ -704,6 +731,15 @@ fn icon_island(f: &mut Flow, st: &State, ctx: Ctx, kind: Island) {
                         None => Drawn::Letter(name),
                     };
                     ui.out.sprites.push(Sprite { key: id.clone(), r: ir, draw, magnify: true });
+                    if let Some(value) = st.badge(&id) {
+                        let (w, h) = match value.len() {
+                            0 => (9., 9.),
+                            1 => (16., 16.),
+                            2 => (20., 16.),
+                            _ => (26., 16.),
+                        };
+                        ui.out.sprites.push(Sprite { key: format!("badge:{id}"), r: rect(ir.x - 4., (ir.y - 5.).max(1.), w, h), draw: Drawn::Badge(value), magnify: false });
+                    }
                     if !wins.is_empty() {
                         let w = if on { 14.0 } else if wins.len() > 1 { 8.0 } else { 4.0 };
                         let col = if alert { c.warn } else if on { c.accent } else { c.faint };

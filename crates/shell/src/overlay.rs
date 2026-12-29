@@ -57,7 +57,7 @@ pub fn panel_owner(w: &What) -> Option<Island> {
     }
 }
 pub fn in_the_middle(w: &What) -> bool {
-    matches!(w, What::Convert | What::RenameFence(_) | What::ConfirmUninstall | What::Settings(_) | What::Welcome(_) | What::Switcher | What::Player { .. })
+    matches!(w, What::Convert | What::RenameFence(_) | What::ConfirmUninstall | What::Settings(_) | What::Welcome(_) | What::Switcher | What::Player { fullscreen: true })
 }
 
 /// How much of the bar a screen shows.
@@ -411,6 +411,9 @@ impl Overlay {
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 _ if p.top => layout::below(cx.ctx, p.from, s),
                 What::Menu(_) if p.from.w == 0.0 => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
+                What::PowerDialog(_) if p.from.y > 52. => {
+                    layout::anchor_popup_centered(p.from, s, rect(0., if crate::views::topbar::enabled(st, cx.ctx.monitor) { crate::views::topbar::HEIGHT } else { 0. }, cx.ctx.w, cx.ctx.h)).rect
+                }
                 What::Tip(_) if p.from.bottom() < cx.ctx.h - layout::STRIP && p.from.y > 52.0 => layout::anchor_popup_centered(p.from, s, rect(0.0, 0.0, cx.ctx.w, cx.ctx.h)).rect,
                 _ => layout::popover(st, cx.ctx, p.from, s),
             }

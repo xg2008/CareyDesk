@@ -90,6 +90,23 @@ pub fn installed() -> Vec<App> {
         let t = a.target.to_lowercase();
         !(t.starts_with("http") || a.id.starts_with("http") || [".url", ".chm", ".txt", ".pdf", ".html", ".htm", ".rtf"].iter().any(|e| t.ends_with(e)))
     });
+    // Preserve shortcut arguments by launching the .lnk itself. Never recurse through desktop junctions.
+    for folder in [FOLDERID_Desktop, FOLDERID_PublicDesktop] {
+        let Some(dir) = known_dir(&folder) else { continue };
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let id = path.to_string_lossy().into_owned();
+            let name = crate::util::file_stem(&id);
+            let target = match path.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase().as_str() {
+                "lnk" => link_target(&id).unwrap_or_default(),
+                "exe" => id.clone(),
+                _ => continue,
+            };
+            if target.to_lowercase().ends_with(".exe") && !v.iter().any(|a| a.id.eq_ignore_ascii_case(&id) || a.target.eq_ignore_ascii_case(&target) || a.name.eq_ignore_ascii_case(&name)) {
+                v.push(App { id, name, target, ..Default::default() });
+            }
+        }
+    }
     let entries = Entries::new(entries());
     let windows = std::env::var("SystemRoot").unwrap_or_default().to_lowercase() + "\\";
     for a in v.iter_mut().filter(|a| !a.id.contains('!')) {
@@ -482,6 +499,11 @@ pub fn watch(post: Post<()>) {
         for id in [&FOLDERID_StartMenu, &FOLDERID_CommonStartMenu] {
             if let Some(dir) = known_dir(id) {
                 sources.extend(Source::dir(&dir, true));
+            }
+        }
+        for id in [&FOLDERID_Desktop, &FOLDERID_PublicDesktop] {
+            if let Some(dir) = known_dir(id) {
+                sources.extend(Source::dir(&dir, false));
             }
         }
         for dir in steam_dirs() {

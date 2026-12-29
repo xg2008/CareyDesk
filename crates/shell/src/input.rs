@@ -219,6 +219,16 @@ impl App {
             }
             return;
         }
+        if self.panel() == Some(&What::Drawer) {
+            let over = hit.and_then(|(_, slot, p)| if slot == Slot::Pop { self.screens[n].spot(slot, p?) } else { None }).and_then(|(s, _)| match &s.act {
+                Act::Launch(k) | Act::Pin(k) | Act::Unpin(k) => Some(k.clone()),
+                _ => None,
+            });
+            if self.st.drawer.hover != over {
+                self.st.drawer.hover = over;
+                self.dirty |= topic::VIEW;
+            }
+        }
         let was = std::mem::replace(&mut self.hover, hit);
         let was_icons = matches!(was, Some((w, Slot::Bar(i), _)) if w == win && i.is_icon_island());
         // Another surface than before: that one loses its highlight.
@@ -299,6 +309,9 @@ impl App {
     }
     /// The pointer has rested on something long enough.
     pub fn show_tip(&mut self) {
+        if matches!(self.panel(), Some(What::PowerDialog(crate::energy::Dialog::Warning))) {
+            return;
+        }
         let Some((win, slot, Some(place))) = self.hover else { return };
         let Some(n) = self.index(win) else { return };
         if !matches!(self.grab, Grab::None) || self.shown.menu.is_some() {
@@ -343,6 +356,9 @@ impl App {
         }
         let Some((slot, place)) = hit else { return };
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
+            if slot == Slot::Pop && self.panel() == Some(&What::Drawer) {
+                return self.close(true);
+            }
             // On an empty part of the bar the right button still means the bar's menu.
             if (self.is_island(n, slot) || matches!(slot, Slot::TopBar | Slot::TopIsland)) && button == Button::Right {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
@@ -587,7 +603,14 @@ impl App {
     fn wheel(&mut self, h: isize, delta: i32, x: i32, y: i32) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].point(x, y);
-        let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
+        let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
+        if let Some(Act::Energy(crate::energy::Action::Open(crate::energy::Dialog::Pick(i)) | crate::energy::Action::Step(i, _))) =
+            place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, _)| &s.act)
+        {
+            self.st.energy.scroll(*i, delta);
+            self.dirty |= topic::VIEW;
+            return;
+        }
         if search_wheel(slot, delta) {
             return self.island_search(n);
         }
@@ -604,7 +627,7 @@ impl App {
         }
         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
             let what = s.what.clone();
-            s.page.scroll(cx, &what, -delta as f32 / 120.0 * NOTCH)
+            s.page.scroll(cx, &what, vertical_scroll(delta))
         });
         self.screens[n].refresh_previews();
         self.hover = None;
@@ -1179,6 +1202,9 @@ impl App {
     }
 }
 
+fn vertical_scroll(delta: i32) -> f32 {
+    -delta as f32 / 120. * NOTCH
+}
 fn search_wheel(slot: Slot, delta: i32) -> bool {
     slot == Slot::TopIsland && delta < 0
 }
@@ -1202,6 +1228,13 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn drawer_scroll_direction() {
+        assert!(vertical_scroll(-120) > 0.);
+        assert_eq!(vertical_scroll(-60) * 2., vertical_scroll(-120));
+        assert!(vertical_scroll(120) < 0.);
+        assert!(!search_wheel(Slot::Pop, -120));
+    }
     #[test]
     fn downward_wheel_only_searches_on_the_island() {
         assert!(search_wheel(Slot::TopIsland, -1));

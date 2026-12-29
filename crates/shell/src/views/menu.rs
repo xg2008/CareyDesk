@@ -31,6 +31,14 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
     match m {
+        Menu::Group(id) => {
+            let mut v = vec![i(g::ADD, "新建分类并移入", Act::Open(What::DrawerEdit(id.clone(), true)))];
+            for name in crate::drawer::groups(st) {
+                v.push(i(g::APPS, &name, Act::Organize(crate::drawer::Action::Move(id.clone(), name.clone()))));
+            }
+            v
+        }
+        Menu::Layout | Menu::Bind(_) | Menu::Plans => crate::arrange::menu(st, m).into_iter().map(|(glyph, label, act)| i(glyph, &label, act)).collect(),
         Menu::Fence(index) => {
             use crate::fences::{change, remove};
             let n = *index;
@@ -87,6 +95,12 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.push(None);
             v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
             v.push(if st.cfg.bar.icons.contains_key(id) { i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone())) } else { i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.clone())) });
+            let key = id.clone();
+            v.push(i(
+                if st.cfg.bar.muted_badge_apps.contains(id) { g::BELL } else { g::CHECK },
+                "显示此应用未读角标",
+                Act::Set(std::rc::Rc::new(move |c| crate::badges::toggle(&mut c.bar.muted_badge_apps, &key))),
+            ));
             v.push(i(g::HIDE, tr("Hide from the bar"), Act::HideApp(id.clone())));
             if open {
                 v.push(None);
@@ -99,6 +113,16 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v
         }
         Menu::Clash => vec![bad(g::STOP, "完全退出", Act::EndTask(crate::careydesk::ICON_CLASH.into()))],
+        Menu::DrawerTile(id) => {
+            let key = id.clone();
+            vec![
+                i(g::WINDOW, "打开", Act::Launch(id.clone())),
+                i(g::APPS, "移到其他分类", Act::Open(What::Menu(Menu::Group(id.clone())))),
+                i(g::ADD, "新建分类", Act::Open(What::DrawerEdit(id.clone(), true))),
+                i(g::EDIT, "重命名", Act::Open(What::DrawerEdit(id.clone(), false))),
+                i(g::HIDE, "隐藏", Act::Set(std::rc::Rc::new(move |c| c.bar.drawer_hidden.push(key.clone())))),
+            ]
+        }
         Menu::DrawerApp(id) => {
             let [run, pins, gone] = search::with_app(st, id);
             let mut v = vec![i(g::WINDOW, tr("Open"), Act::Launch(id.clone()))];
@@ -186,6 +210,9 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let v = items(st, ctx.monitor, m);
+    if matches!(m, Menu::Bind(_)) {
+        return (386., v.len() as f32 * ROW + 14.);
+    }
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
     let w = w.fold(120.0, f32::max).min(320.0);
     (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { ROW } else { GAP }).sum::<f32>() + 14.0)

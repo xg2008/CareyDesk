@@ -138,6 +138,7 @@ pub enum Drawn {
     /// Name to take a letter from while there is no icon.
     Letter(String),
     Dot(Color),
+    Badge(String),
     /// Live silver-glass AI usage ring icon that magnifies smoothly with dock icons.
     UsageRing(Vec<(f32, Color, Color)>),
 }
@@ -146,6 +147,7 @@ impl PartialEq for Drawn {
         match (self, o) {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
+            (Drawn::Badge(a), Drawn::Badge(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::UsageRing(a), Drawn::UsageRing(b)) => a == b,
             _ => false,
@@ -391,6 +393,12 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
+        Drawn::Badge(value) => {
+            let a = r.inset(0.5, 0.5);
+            p.fill(a, a.h / 2., smooth_core::color::rgb(0xef4444));
+            p.stroke(a, a.h / 2., 0.8, Color::BLACK.alpha(0.64));
+            p.text(value, r, Ui::style(10., 700, Color::WHITE, Align::Center));
+        }
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
         Drawn::UsageRing(rings) => {
             // Frosted silver-glass rounded square matching CareyDock / Workbench / MediaDock / CareyClash

@@ -113,10 +113,25 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     if matches!(name, "home" | "bar" | "bar-playing" | "home-bar") {
         st.cfg.general.name = "方舟".into();
+        if name.starts_with("bar") {
+            st.wins[0].title = "(3) Pictures".into();
+            st.wins.iter_mut().find(|w| w.hwnd == 41).unwrap().title = "[120] Build".into();
+            st.attention.insert(61);
+        }
         st.now = st.day.at(20 * 60 + 29);
         if let Some(track) = &mut st.track {
             track.playing = name == "bar-playing";
-            track.title = "风吹过窗前，晚霞映在归途的河面上".into();
+            track.title = "窗外".into();
+            if track.playing {
+                track.rate = 1.25;
+                st.lyrics = Some(smooth_core::lyrics::SyncedLyrics {
+                    source: smooth_core::config::LyricsSource::Lrclib,
+                    title: track.title.clone(),
+                    artist: track.artist.clone(),
+                    instrumental: false,
+                    lines: smooth_core::lyrics::parse_lrc("[00:01.00]风吹过窗前，晚霞映在归途的河面上"),
+                });
+            }
         }
         if matches!(name, "home" | "home-bar") {
             let utc = os::util::now();
@@ -238,7 +253,56 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.selected = st.results.iter().position(|h| h.kind == crate::search::DOCUMENT).unwrap_or(0);
             What::Search
         }
-        "drawer" => What::Drawer,
+        "drawer" => {
+            for name in [
+                "T3 Code",
+                "Antigravity",
+                "Gemini",
+                "Codex",
+                "ChatGPT",
+                "Claude",
+                "Kiro",
+                "CareyDock",
+                "微信",
+                "企业微信",
+                "飞书",
+                "钉钉",
+                "Chrome",
+                "WPS",
+                "Word",
+                "Excel",
+                "Notion",
+                "Obsidian",
+                "汽水音乐",
+                "网易云音乐",
+                "PotPlayer",
+                "剪映",
+                "Figma",
+                "VS Code",
+                "PowerShell",
+                "CareyClash",
+                "Google Drive",
+                "CareyFiles",
+                "CareyTaskMgr",
+                "CareyPhoto",
+                "CareyDisk",
+                "CareyClean",
+            ] {
+                st.apps.push(os::apps::App { id: name.into(), name: name.into(), ..Default::default() });
+            }
+            st.taskbar_pins.extend(["T3 Code".into(), "微信".into(), "WPS".into()]);
+            What::Drawer
+        }
+        "layout-editor" => {
+            crate::arrange::prepare(st);
+            What::LayoutEditor
+        }
+        "shutdown-picker" => What::PowerDialog(crate::energy::Dialog::Timer),
+        "shutdown-minutes" => What::PowerDialog(crate::energy::Dialog::Pick(1)),
+        "shutdown-hours" => What::PowerDialog(crate::energy::Dialog::Pick(0)),
+        "layout-menu" => What::Menu(Menu::Layout),
+        "badge-menu" => What::Menu(Menu::App("Notes".into())),
+        "shutdown-warning" => What::PowerDialog(crate::energy::Dialog::Warning),
         "search-empty" => What::Search,
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
@@ -800,6 +864,8 @@ pub(crate) fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> Sta
     let tint = smooth_core::color::accent(&cover.rgba());
     st.cover = Some((cover.clone(), Bitmap::new(96, 96, cover.bgra.clone()), tint));
     st.track = Some(os::media::Track {
+        rate: 1.,
+        stopped: false,
         app: "MSEdge".into(),
         title: "Northern Lights".into(),
         artist: "The Quiet Hours".into(),
@@ -923,6 +989,54 @@ mod tests {
     }
 
     #[test]
+    fn drawer_and_dialog_hit_regions() -> Result<()> {
+        unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED)?;
+        }
+        let _queue =
+            unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
+        let gfx = Gfx::new()?;
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1280., h: 540. };
+        for name in ["drawer", "layout-editor", "layout-menu", "badge-menu", "shutdown-picker", "shutdown-hours", "shutdown-minutes", "shutdown-warning"] {
+            let mut st = demo(true, None, None);
+            let page = pick(&mut st, name).unwrap().remove(0);
+            let natural = views::size(&st, &gfx.shared, ctx, &page);
+            let fitted = layout::popover(&st, ctx, rect(610., 480., 32., 32.), natural);
+            gfx.offscreen(fitted.w as u32, fitted.h as u32, 1., |p| {
+                let mut out = view(p, &st, ctx, &page, p.area());
+                let mut width = fitted.w;
+                let mut height = fitted.h;
+                if let Some((a, h)) = out.body {
+                    assert!(h > a.h);
+                    width = a.w;
+                    height = h;
+                    p.inner(rect(0., 0., a.w, h), |p| {
+                        let mut ui = Ui::new(p, &st, ctx);
+                        views::body(&mut ui, &page);
+                        out = ui.out;
+                    });
+                }
+                assert!(out.spots.iter().all(|s| s.r.x >= 0. && s.r.y >= 0. && s.r.right() <= width + 0.01 && s.r.bottom() <= height + 0.01), "{name}");
+                if name == "drawer" {
+                    assert_eq!(out.spots.len(), 2 * st.apps.len());
+                    for pair in out.spots.chunks_exact(2) {
+                        let (tile, pin) = (&pair[0], &pair[1]);
+                        assert_eq!(pin.r, rect(tile.r.x, tile.r.y, 18., 18.));
+                        let hit = |x, y| out.spots.iter().rev().find(|s| s.r.contains(x, y)).unwrap();
+                        assert!(matches!(hit(pin.r.cx(), pin.r.cy()).act, Act::Pin(_) | Act::Unpin(_)));
+                        assert!(matches!(hit(tile.r.cx(), tile.r.cy()).act, Act::Launch(_)));
+                    }
+                } else if name == "badge-menu" {
+                    assert!(out.spots.iter().any(|s| s.label == "显示此应用未读角标"));
+                } else if name == "shutdown-minutes" || name == "shutdown-hours" {
+                    assert_eq!(out.spots.iter().filter(|s| matches!(s.act, Act::Energy(crate::energy::Action::Set(_, _)))).count(), if name == "shutdown-hours" { 25 } else { 60 });
+                }
+            })?;
+        }
+        Ok(())
+    }
+
+    #[test]
     fn bottom_home_and_menu_have_unique_reachable_actions() -> Result<()> {
         unsafe { RoInitialize(RO_INIT_SINGLETHREADED)?; }
         let _queue = unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
@@ -942,12 +1056,13 @@ mod tests {
                     let out = view(p, &st, ctx, &What::Island(Island::Apps), rect(0.0, 0.0, w, h));
                     let slots: Vec<_> = out.spots.iter().filter(|s| !matches!(s.act, Act::Media(_))).collect();
                     let coords: Vec<_> = slots.iter().map(|s| s.r).collect();
-                    assert!(matches!(slots[0].act, Act::Music));
+                    assert!(matches!(slots[0].act, Act::Music | Act::Toggle(What::Player { fullscreen: false })));
                     assert!(matches!(slots[1].act, Act::Drawer));
-                    assert!(matches!(slots[2].act, Act::Toggle(What::Search)));
-                    assert!(matches!(slots[3].act, Act::Files) && matches!(slots[3].alt, Act::Open(What::Menu(Menu::Files))));
-                    assert!(matches!(slots[4].alt, Act::Open(What::Menu(Menu::Bin))));
-                    assert!(coords[..5].windows(2).all(|r| r[0].right() < r[1].x));
+                    assert!(matches!(slots[2].act, Act::Arrange(crate::arrange::Action::Toggle)));
+                    assert!(matches!(slots[3].act, Act::Toggle(What::Search)));
+                    assert!(matches!(slots[4].act, Act::Files) && matches!(slots[4].alt, Act::Open(What::Menu(Menu::Files))));
+                    assert!(matches!(slots[5].alt, Act::Open(What::Menu(Menu::Bin))));
+                    assert!(coords[..6].windows(2).all(|r| r[0].right() < r[1].x));
                     assert!(matches!(slots.last().unwrap().act, Act::ReturnDesktop));
                     assert_eq!(slots.last().unwrap().tip.as_deref(), Some("回桌面 (Alt + `)"));
                     for trigger in &slots {
@@ -1010,6 +1125,9 @@ mod tests {
                             assert!(out.body.is_none());
                             assert!(matches!(&out.spots[0].act, Act::Url(u) if u=="ms-settings:signinoptions"));
                             assert_eq!(out.spots[0].tip.as_deref(), Some("打开账户登录选项"));
+                            let power = &out.spots[9..13];
+                            assert!(power.iter().all(|s| matches!(s.act, Act::Energy(_)) && s.r.bottom() <= size.1));
+                            assert!(power.windows(2).all(|s| s[0].r.right() < s[1].r.x));
                             let tools = &out.spots[1..9];
                             assert_eq!(tools.iter().map(|s| s.label.as_str()).collect::<Vec<_>>(), ["任务管理", "计时", "倒计时", "计算器", "PowerShell", "终端", "System 设置", "CareyDesk 设置"]);
                             assert!(tools[..4].iter().zip(&tools[4..]).all(|(a, b)| a.r.x == b.r.x && a.r.w == b.r.w && a.r.bottom() < b.r.y));

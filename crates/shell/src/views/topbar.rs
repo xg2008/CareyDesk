@@ -364,6 +364,8 @@ mod tests {
     fn track_offset_advances_the_active_line_and_changes_the_fade_key() {
         let mut st = state();
         st.track = Some(smooth_platform::media::Track {
+            rate: 1.,
+            stopped: false,
             app: "Music".into(),
             title: "Title".into(),
             artist: "Artist".into(),

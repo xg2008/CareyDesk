@@ -1,9 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod acts;
 mod app;
+mod arrange;
+mod badges;
 mod careydesk;
 mod desktop;
 mod dock;
+mod drawer;
+mod energy;
 mod convert;
 mod fences;
 mod desktop_widgets;

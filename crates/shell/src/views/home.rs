@@ -43,7 +43,7 @@ fn calendar_height(st: &State) -> f32 {
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
-    let mut y = 2.0 * PAD + 42.0 + TOOLS + 14.0;
+    let mut y = 2.0 * PAD + 42.0 + TOOLS + 14.0 + 50.0;
     if st.timer_view.is_some() {
         y += 60.0;
     }
@@ -95,6 +95,8 @@ fn toolbox(ui: &mut Ui, mut r: Rect) {
 pub fn draw(ui: &mut Ui) {
     let st = ui.st;
     let mut a = ui.p.area().inset(PAD, PAD);
+    let footer = a.cut_bottom(36.);
+    a.cut_bottom(14.);
     let mut head = a.cut_top(34.0);
     let title = super::bar::greeting(st);
     let s = ui.spot(head, &title, 9.0, Act::Url("ms-settings:signinoptions".into()));
@@ -104,6 +106,7 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&title, head.inset(4.0, 0.0), 16.0, 600, ui.c.text);
     a.cut_top(8.0);
     toolbox(ui, a.cut_top(TOOLS));
+    crate::energy::footer(ui, footer);
     a.cut_top(14.0);
     if st.timer_view.is_some() {
         timer(ui, a.cut_top(52.0));

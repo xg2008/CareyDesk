@@ -446,6 +446,13 @@ impl Default for CustomCategory {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
+    pub drawer_columns: usize,
+    pub drawer_groups: BTreeMap<String, String>,
+    pub drawer_names: BTreeMap<String, String>,
+    pub drawer_hidden: Vec<String>,
+    pub muted_badge_apps: Vec<String>,
+    pub layouts: BTreeMap<String, Vec<LayoutCell>>,
+    pub current_layout: String,
     pub edge: Edge,
     pub order: Vec<Island>,
     pub all_screens: bool,
@@ -805,6 +812,16 @@ impl Default for Look {
         }
     }
 }
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LayoutCell {
+    pub bounds: [f64; 4],
+    pub id: String,
+    pub exe: String,
+    pub title: String,
+    pub launch: bool,
+}
+
 impl Default for Bar {
     fn default() -> Self {
         use Island::*;
@@ -825,6 +842,13 @@ impl Default for Bar {
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             drawer_pins: None,
+            drawer_columns: 0,
+            drawer_groups: Default::default(),
+            drawer_names: Default::default(),
+            drawer_hidden: vec![],
+            muted_badge_apps: vec![],
+            layouts: Default::default(),
+            current_layout: "默认".into(),
             tray_pins: vec![],
             categories: Bar::default_categories(),
         }
@@ -1255,6 +1279,9 @@ mod tests {
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
+        c.bar.muted_badge_apps.push("T3 Code".into());
+        c.bar.drawer_groups.insert("T3 Code".into(), "常用".into());
+        c.bar.layouts.insert("办公".into(), vec![LayoutCell { bounds: [0., 0., 0.5, 1.], id: "T3 Code".into(), launch: true, ..Default::default() }]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);

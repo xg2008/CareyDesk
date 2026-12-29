@@ -41,7 +41,26 @@ impl App {
                 self.close_menu();
             }
         }
+        if let Act::App(id) = &a {
+            self.st.read_app(id);
+            self.dirty |= topic::APPS;
+        }
         match a {
+            Act::Arrange(action) => self.layout_action(action, at.monitor),
+            Act::Energy(action) => self.power_action(action, at),
+            Act::Organize(action) => {
+                use crate::drawer::Action::*;
+                match action {
+                    Filter => self.st.drawer.only ^= true,
+                    Manage => self.st.drawer.manage ^= true,
+                    Refresh => jobs::apps(&self.link),
+                    Move(id, name) => self.set(|c| {
+                        c.bar.drawer_groups.insert(id, name);
+                    }),
+                    Save => self.submit(Field::DrawerName),
+                }
+                self.dirty |= topic::VIEW;
+            }
             Act::RestartDesk => {
                 if let Ok(path) = std::env::current_exe() {
                     if std::process::Command::new(path).arg("--restart-after").arg(std::process::id().to_string()).spawn().is_ok() {
@@ -98,8 +117,13 @@ impl App {
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
                     self.close(false);
                 }
+                let nested = matches!(m, Menu::DrawerTile(_) | Menu::Group(_) | Menu::Bind(_) | Menu::Plans);
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y);
-                if matches!(at.slot, Slot::Bar(_)) {
+                if nested {
+                    if let Some(p) = &mut self.shown.menu {
+                        p.from = source.or_else(|| self.shown.panel.as_ref().map(|v| v.from)).unwrap_or(at.from);
+                    }
+                } else if matches!(at.slot, Slot::Bar(_)) {
                     if let Some(p) = &mut self.shown.menu {
                         p.from = at.from;
                     }
@@ -132,22 +156,22 @@ impl App {
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();
                 if !v.contains(&id) {
-                    v.push(id);
+                    v.push(id.clone());
                 }
-                self.set(|c| c.bar.pins = Some(v));
+                self.set(|c| {
+                    c.bar.hidden_apps.retain(|p| p != &id);
+                    c.bar.pins = Some(v);
+                });
             }
             Act::Unpin(id) => {
+                if self.panel() == Some(&What::Drawer) {
+                    if let Some(task) = self.st.tasks.iter().find(|t| t.id == id && !t.windows.is_empty()) {
+                        self.st.drawer.removed.insert(id.clone(), task.windows.clone());
+                    }
+                }
                 let mut v = self.st.pins().to_vec();
                 v.retain(|p| *p != id);
                 self.set(|c| c.bar.pins = Some(v));
-            }
-            Act::DrawerPin(id, on) => {
-                let mut v = crate::views::launcher::pinned(&self.st);
-                v.retain(|p| *p != id);
-                if on {
-                    v.push(id);
-                }
-                self.set(|c| c.bar.drawer_pins = Some(v));
             }
             Act::Uninstall(id) => {
                 self.expect();
@@ -821,7 +845,6 @@ impl App {
             apps::launch(&id, admin);
         });
     }
-    /// Phase 2 replaces the drawer body and keeps this trigger/anchor.
     fn toggle_drawer(&mut self, at: At) {
         self.act(Act::Toggle(What::Drawer), at);
     }
@@ -916,6 +939,17 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
+            Field::DrawerName => {
+                if let Some(What::DrawerEdit(id, group)) = self.panel().cloned().filter(|_| !text.is_empty()) {
+                    self.set(|c| {
+                        let map = if group { &mut c.bar.drawer_groups } else { &mut c.bar.drawer_names };
+                        map.insert(id, text);
+                    });
+                    self.open(What::Drawer, None, None);
+                }
+            }
+            Field::LayoutName => self.layout_action(crate::arrange::Action::Save, self.st.monitor),
+            Field::Keyword => self.layout_action(crate::arrange::Action::Keyword, self.st.monitor),
             Field::FenceName => {
                 if let Some(What::RenameFence(i)) = self.panel().cloned().filter(|_| !text.is_empty()) {
                     self.set(|c| {

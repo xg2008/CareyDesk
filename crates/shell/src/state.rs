@@ -151,7 +151,6 @@ pub enum Tab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
-    SyncAccount,
     SyncPass,
     SyncRepo,
     SyncBranch,
@@ -186,6 +185,9 @@ pub enum Field {
     CategoryAppFilter,
 }
 impl Field {
+    pub fn masked(self, reveal_sync: bool) -> bool {
+        self.secret() && !(self == Self::SyncPass && reveal_sync)
+    }
     pub fn secret(self) -> bool {
         matches!(self, Self::WifiPassword | Self::SyncPass | Self::SyncPat)
     }

@@ -1324,7 +1324,7 @@ mod tests {
                             What::Settings(Page::Widgets) => assert!(buttons.iter().any(|s| matches!(s.act, Act::Submit(Field::CountdownDate)))),
                             What::Settings(Page::Sync) => {
                                 use crate::sync::Command;
-                                for command in [Command::Backup, Command::Restore, Command::Toggle, Command::Save] {
+                                for command in [Command::Backup, Command::Restore, Command::Toggle, Command::Reveal, Command::Save] {
                                     assert!(buttons.iter().any(|s| matches!(s.act, Act::Sync(c) if c==command)));
                                 }
                                 assert_eq!(buttons.iter().filter(|s| matches!(s.act, Act::Sync(Command::Select(_)))).count(), 3);

@@ -157,14 +157,16 @@ impl<'a> Remote<'a> {
 fn github_refuses_public_repos_and_writes_the_read_revision() {
     let s = Settings { mode: Mode::Github, repo: "org/repo".into(), branch: "private/backup".into(), ..Default::default() };
     let token = crate::fences::new_zone("fake").id;
-    let name = "profile-test.cdsync";
+    let name = "sync-770094be111b4ea9.cdsync";
     assert!(Remote::connect(&s, &token, name, |_, _, _| Ok(Some(json!({"private":false,"full_name":"org/repo"})))).is_err());
     let mut r = Remote::connect(&s, &token, name, |token, url, body| {
         assert!(!url.contains(token));
         match (url, body) {
             ("https://api.github.com/repos/org/repo", None) => Ok(Some(json!({"private":true,"full_name":"org/repo"}))),
-            ("https://api.github.com/repos/org/repo/contents/profile-test.cdsync?ref=private%2Fbackup", None) => Ok(Some(json!({"type":"file","encoding":"base64","sha":"revision","content":"YWJj"}))),
-            ("https://api.github.com/repos/org/repo/contents/profile-test.cdsync", Some(bytes)) => {
+            ("https://api.github.com/repos/org/repo/contents/sync-770094be111b4ea9.cdsync?ref=private%2Fbackup", None) => {
+                Ok(Some(json!({"type":"file","encoding":"base64","sha":"revision","content":"YWJj"})))
+            }
+            ("https://api.github.com/repos/org/repo/contents/sync-770094be111b4ea9.cdsync", Some(bytes)) => {
                 let doc: Value = serde_json::from_slice(bytes).unwrap();
                 assert!(!doc.to_string().contains(token));
                 assert_eq!(doc["sha"], "revision");
@@ -178,4 +180,38 @@ fn github_refuses_public_repos_and_writes_the_read_revision() {
     .unwrap();
     assert_eq!(r.read().unwrap().unwrap(), b"abc");
     r.write(b"def").unwrap();
+}
+
+#[test]
+fn private_github_roundtrip_uses_only_encrypted_content() {
+    use super::Passphrase;
+    use std::cell::RefCell;
+    thread_local! { static CONTENT: RefCell<Option<Value>> = const { RefCell::new(None) }; }
+    let api: Api = |_, url, body| {
+        if url.ends_with("/org/repo") {
+            return Ok(Some(json!({"private":true,"full_name":"org/repo"})));
+        }
+        assert!(url.contains("/contents/sync-770094be111b4ea9.cdsync"));
+        CONTENT.with(|slot| {
+            if let Some(data) = body {
+                let doc: Value = serde_json::from_slice(data).unwrap();
+                assert_eq!(doc["branch"], "main");
+                let bytes = crypto::unbase64(doc["content"].as_str().unwrap()).unwrap();
+                assert!(bytes.starts_with(b"CDSYNC\0\x02"));
+                slot.replace(Some(json!({"type":"file","encoding":"base64","sha":"revision","content":doc["content"]})));
+                Ok(Some(json!({})))
+            } else {
+                Ok(slot.borrow().clone())
+            }
+        })
+    };
+    let s = Settings { mode: Mode::Github, repo: "org/repo".into(), ..Default::default() };
+    let pass = Passphrase::new("test").unwrap();
+    let name = pass.name().unwrap();
+    let mut first = Remote::connect(&s, "mock", &name, api).unwrap();
+    assert!(first.read().unwrap().is_none());
+    first.write(&pass.seal(&name, b"sample").unwrap()).unwrap();
+    let mut second = Remote::connect(&s, "mock", &name, api).unwrap();
+    let bytes = second.read().unwrap().unwrap();
+    assert_eq!(Passphrase::new(" TEST ").unwrap().open(&name, &bytes).unwrap(), b"sample");
 }

@@ -11,7 +11,7 @@ use crate::{
     state::{Field, State},
     views::topic,
 };
-use crypto::Key;
+use crypto::Passphrase;
 use serde::{Deserialize, Serialize};
 use smooth_core::{
     config::Config,
@@ -45,12 +45,12 @@ pub enum Command {
     Daily,
     Select(Mode),
     Toggle,
+    Reveal,
     Detect,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    pub account: String,
     pub folder: PathBuf,
     pub mode: Mode,
     pub repo: String,
@@ -64,7 +64,6 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            account: String::new(),
             folder: PathBuf::new(),
             mode: Mode::Auto,
             repo: String::new(),
@@ -93,14 +92,6 @@ impl Settings {
     fn due(&self, now: i64) -> bool {
         self.daily && self.attempted != Some(now.div_euclid(DAY)) && self.minute().is_ok_and(|m| now.rem_euclid(DAY) / 60 >= m)
     }
-    fn name(&self) -> Result<String, Failure> {
-        let account = self.account.trim().to_lowercase();
-        if account.is_empty() {
-            return Err("请输入账号名");
-        }
-        let digest = util::sha256(account.as_bytes());
-        Ok(format!("profile-{}.cdsync", digest.get(..16).ok_or("账号摘要生成失败")?))
-    }
 }
 
 #[derive(Default)]
@@ -108,18 +99,20 @@ pub struct Panel {
     pub saved: Settings,
     pub draft: Settings,
     pub busy: bool,
+    pub reveal: bool,
     pub choosing_folder: bool,
 }
 impl State {
     pub fn sync_fields(&mut self) {
         let s = &self.sync.saved;
         self.sync.draft = s.clone();
-        for (field, value) in [(Field::SyncAccount, &s.account), (Field::SyncRepo, &s.repo), (Field::SyncBranch, &s.branch), (Field::SyncTime, &s.time)] {
+        for (field, value) in [(Field::SyncRepo, &s.repo), (Field::SyncBranch, &s.branch), (Field::SyncTime, &s.time)] {
             self.drafts.insert(field, TextBox::new(value));
         }
         self.forget_sync_input();
     }
     pub fn forget_sync_input(&mut self) {
+        self.sync.reveal = false;
         self.drafts.remove(&Field::SyncPass);
         self.drafts.remove(&Field::SyncPat);
     }
@@ -127,8 +120,9 @@ impl State {
 
 #[derive(Serialize, Deserialize, Default)]
 struct Credentials {
-    name: String,
-    key: Option<Key>,
+    // v1 stored a derived key only. Keep its PAT and ask for a new passphrase.
+    #[serde(default)]
+    passphrase: String,
     token: String,
 }
 impl Credentials {
@@ -150,8 +144,7 @@ pub struct Outcome {
     settings: Settings,
     result: Result<(&'static str, Option<Vec<u8>>), Failure>,
 }
-fn run(s: &Settings, action: Command, pass: &str, pat: &str, cfg: &Config, path: &Path) -> Result<(&'static str, Option<Vec<u8>>), Failure> {
-    let name = s.name()?;
+fn run(s: &mut Settings, action: Command, pass: &str, pat: &str, cfg: &Config, path: &Path) -> Result<(&'static str, Option<Vec<u8>>), Failure> {
     // Saving a disabled schedule must still work after a Windows profile change.
     if action == Command::Save && !s.daily && pass.is_empty() && pat.is_empty() {
         return Ok(("设置已保存", None));
@@ -161,39 +154,34 @@ fn run(s: &Settings, action: Command, pass: &str, pat: &str, cfg: &Config, path:
         Err(_) if !pass.is_empty() => Credentials::default(),
         Err(e) => return Err(e),
     };
+    if !pass.is_empty() {
+        if !creds.passphrase.trim().eq_ignore_ascii_case(pass.trim()) {
+            s.last = Settings::default().last;
+            s.attempted = None;
+        }
+        creds.passphrase = pass.to_owned();
+    }
+    let pass = Passphrase::new(&creds.passphrase)?;
+    let name = pass.name()?;
     if !pat.is_empty() {
         creds.token = pat.into()
     }
-    let mut remote = if action == Command::Save { None } else { Some(backend::Remote::new(s, &creds.token, &name)?) };
-    let old = match &mut remote {
-        Some(r) => r.read()?,
-        None => None,
-    };
-    if action == Command::Restore && old.is_none() {
-        return Err("云端未找到该账号的备份");
-    }
-    let cached = creds.key.take().filter(|_| creds.name == name);
-    let salt = old.as_deref().map(Key::salt).transpose()?.or_else(|| cached.as_ref().map(|k| k.salt));
-    if pass.is_empty() && cached.as_ref().is_some_and(|k| Some(k.salt) != salt) {
-        return Err("云端密钥与本机不同，请重新输入口令");
-    }
-    let key = if pass.is_empty() { cached.ok_or("首次使用该账号，请输入口令")? } else { Key::derive(pass, salt)? };
-    // Never replace an existing backup with one encrypted under a mistyped key.
-    let plain = old.as_deref().map(|b| key.open(&name, b)).transpose()?;
-    let result = if let Some(remote) = remote {
+    let result = if action == Command::Save {
+        ("设置已保存", None)
+    } else {
+        let mut remote = backend::Remote::new(s, &creds.token, &name)?;
+        // Authenticate an existing file before replacing it, even on a scheduled backup.
+        let plain = remote.read()?.map(|b| pass.open(&name, &b)).transpose()?;
         if action == Command::Restore {
-            snapshot::merge(cfg, plain.as_deref().ok_or(INVALID)?)?;
-            (remote.label(), plain)
+            let bytes = plain.ok_or("未找到与此口令匹配的备份")?;
+            snapshot::merge(cfg, &bytes)?;
+            (remote.label(), Some(bytes))
         } else {
-            remote.write(&key.seal(&name, &snapshot::export(cfg)?)?)?;
+            remote.write(&pass.seal(&name, &snapshot::export(cfg)?)?)?;
             (remote.label(), None)
         }
-    } else {
-        ("设置已保存", None)
     };
     if action != Command::Daily {
-        creds.name = name;
-        creds.key = Some(key);
         creds.save(path)?;
     }
     Ok(result)
@@ -215,6 +203,21 @@ impl App {
                 st.sync.draft.daily ^= true;
                 return;
             }
+            Command::Reveal => {
+                if !st.sync.reveal && st.draft(Field::SyncPass).is_empty() {
+                    match Credentials::read(&file(SECRET)) {
+                        Ok(c) => {
+                            st.drafts.insert(Field::SyncPass, TextBox::new(&c.passphrase));
+                        }
+                        Err(e) => {
+                            self.say("同步口令", e);
+                            return;
+                        }
+                    }
+                }
+                st.sync.reveal ^= true;
+                return;
+            }
             Command::Detect => {
                 st.sync.draft.folder.clear();
                 return;
@@ -231,20 +234,15 @@ impl App {
             }
             (String::new(), String::new())
         } else {
-            s.account = st.draft(Field::SyncAccount).trim().into();
             s.repo = st.draft(Field::SyncRepo).trim().into();
             s.branch = st.draft(Field::SyncBranch).trim().into();
             s.time = st.draft(Field::SyncTime).trim().into();
             s.mode = st.sync.draft.mode;
             s.folder = st.sync.draft.folder.clone();
             s.daily = st.sync.draft.daily;
-            if let Err(e) = s.minute().and_then(|_| s.name()) {
+            if let Err(e) = s.minute() {
                 self.say("同步设置", e);
                 return;
-            }
-            if s.name() != st.sync.saved.name() {
-                s.last = Settings::default().last;
-                s.attempted = None;
             }
             let pass = st.draft(Field::SyncPass).to_owned();
             let pat = st.draft(Field::SyncPat).trim().to_owned();
@@ -255,7 +253,7 @@ impl App {
         let link = self.link.clone();
         st.sync.busy = true;
         util::thread("profile-sync", move || {
-            let result = run(&s, action, &pass, &pat, &cfg, &file(SECRET));
+            let result = run(&mut s, action, &pass, &pat, &cfg, &file(SECRET));
             link.send(Msg::Synced(Box::new(Outcome { action, settings: s, result })));
         });
     }

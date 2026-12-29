@@ -352,7 +352,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Basics"));
             l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "中文" => Lang::Zh, "English" => Lang::En, "Polski" => Lang::Pl));
             l.button("默认音乐播放器", &cfg.general.music_player, "选择应用", Act::Browse(crate::pick::Purpose::Music));
-            l.field(tr("What to call you"), "", Field::Name, "方舟");
+            l.field(tr("What to call you"), "", Field::Name, "你的称呼");
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
@@ -833,8 +833,12 @@ fn rows(l: &mut List, p: Page) {
             let s = &st.sync.draft;
             let saved = &st.sync.saved;
             l.section("端到端加密");
-            l.field("账号名", "同一账号在不同电脑上使用相同口令", Field::SyncAccount, "账号名");
-            l.field("口令", "仅本机派生密钥，忘记口令无法恢复", Field::SyncPass, "留空沿用本机密钥");
+            if let Some(q) = l.row("同步口令", "留空沿用本机口令", 424.) {
+                let hint = "输入个人专属同步口令（记住这一句即可跨机还原）";
+                l.ui.field(rect(q.right() - 424., q.cy() - 17., 354., 34.), Field::SyncPass, hint, None, 13.);
+                let label = if st.sync.reveal { "隐藏" } else { "显示" };
+                l.ui.button(rect(q.right() - 62., q.cy() - 16., 62., 32.), None, label, Kind::Normal, Act::Sync(Cmd::Reveal)).detail = "同步口令".into();
+            }
             if let Some(q) = l.row("备份位置", "自动模式优先使用网盘", 348.) {
                 let items = [("自动", Mode::Auto), ("仅网盘目录", Mode::Drive), ("仅私有 GitHub", Mode::Github)].map(|(name, m)| (name.to_string(), s.mode == m, Act::Sync(Cmd::Select(m))));
                 l.ui.segments(rect(q.right() - 348., q.cy() - 17., 348., 34.), &items);
@@ -859,7 +863,7 @@ fn rows(l: &mut List, p: Page) {
             if st.sync.busy {
                 l.note("正在处理，请稍候…");
             } else {
-                l.button("保存同步设置", "派生密钥和令牌只保存在本机", "保存", Act::Sync(Cmd::Save));
+                l.button("保存同步设置", "口令和令牌由 Windows 在本机加密保存", "保存", Act::Sync(Cmd::Save));
                 l.button("上次备份", &saved.last, "立即备份", Act::Sync(Cmd::Backup));
                 l.button("还原设置", "验证口令并自动备份本机配置后再应用", "从云端还原", Act::Sync(Cmd::Restore));
             }

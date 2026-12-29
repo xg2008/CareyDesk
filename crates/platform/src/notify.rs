@@ -109,7 +109,7 @@ fn windows_update_reminders() {
         assert!(update_prompt("Windows", "", s))
     }
     assert!(!update_prompt("T3 Code", "任务完成", "更新了文件"));
-    assert!(!update_prompt("微信", "方舟", "讨论 Windows Update"));
+    assert!(!update_prompt("微信", "联系人", "讨论 Windows Update"));
 }
 
 pub fn start(post: Post<Event>) -> Sender<Cmd> {

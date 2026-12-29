@@ -73,11 +73,15 @@ fn dpapi_isolated_from_preferences_and_randomized() {
     let dir = temp();
     let path = dir.join(SECRET);
     let token = crate::fences::new_zone("unit").id;
-    let c = Credentials { token: token.clone(), ..Default::default() };
+    let passphrase = crate::fences::new_zone("secret").id;
+    let c = Credentials { token: token.clone(), passphrase: passphrase.clone() };
     c.save(&path).unwrap();
     let data = fs::read(&path).unwrap();
     assert!(!data.windows(token.len()).any(|w| w == token.as_bytes()));
-    assert!(Credentials::read(&path).unwrap().token == token);
+    assert!(!data.windows(passphrase.len()).any(|w| w == passphrase.as_bytes()));
+    let read = Credentials::read(&path).unwrap();
+    assert_eq!(read.token, token);
+    assert_eq!(read.passphrase, passphrase);
     assert!(!serde_json::to_string(&Settings::default()).unwrap().contains(&token));
     assert!(!serde_json::to_string(&Config::default()).unwrap().contains(&token));
     c.save(&path).unwrap();
@@ -87,45 +91,78 @@ fn dpapi_isolated_from_preferences_and_randomized() {
     fs::remove_dir(dir).unwrap();
 }
 #[test]
+fn legacy_account_is_ignored_without_losing_preferences_or_token() {
+    let old = r#"{"account":"legacy","branch":"archive","time":"21:15","daily":true}"#;
+    let s: Settings = serde_json::from_str(old).unwrap();
+    assert!(s.daily && s.branch == "archive" && s.time == "21:15");
+    assert!(serde_json::to_value(s).unwrap().get("account").is_none());
+    let cfg: Config = serde_json::from_str(r#"{"account":"legacy"}"#).unwrap();
+    assert_eq!(cfg, Config::default());
+    let c: Credentials = serde_json::from_str(r#"{"name":"legacy","key":{},"token":"mock"}"#).unwrap();
+    assert!(c.passphrase.is_empty() && c.token == "mock");
+}
+
+#[test]
+fn passphrase_normalizes_only_ascii_case_and_outer_whitespace() {
+    let name = |s: &str| Passphrase::new(s).unwrap().name().unwrap();
+    assert!(Passphrase::new(" \t\n").is_err());
+    assert_eq!(name("  测试 +ÄB!\t"), name("测试 +Äb!"));
+    for other in ["测试 +äb!", "测试+Äb!", "测试 +Äb?", "测试 +Äc!"] {
+        assert_ne!(name(other), name("测试 +Äb!"));
+    }
+    assert!(Field::SyncPass.masked(false) && !Field::SyncPass.masked(true));
+    assert!(Field::SyncPat.masked(true) && Field::SyncPass.secret());
+}
+
+#[test]
 fn portable_format_authenticates_profile_nonce_tag_and_ciphertext() {
-    let s = Settings { account: " TEST ".into(), ..Default::default() };
-    let name = s.name().unwrap();
-    assert_eq!(name, "profile-9f86d081884c7d65.cdsync");
-    let key = Key::derive(&crate::fences::new_zone("test").id, None).unwrap();
-    let bytes = key.seal(&name, b"sample").unwrap();
-    assert_ne!(key.seal(&name, b"sample").unwrap(), bytes);
-    assert_eq!(key.open(&name, &bytes).unwrap(), b"sample");
-    assert_eq!(key.open("other", &bytes), Err(INVALID));
-    for index in [0, 8, 24, 36, 52] {
+    let pass = Passphrase::new(" TEST ").unwrap();
+    let name = pass.name().unwrap();
+    let bytes = pass.seal(&name, b"sample").unwrap();
+    assert_eq!(&bytes[..8], b"CDSYNC\0\x02");
+    assert_eq!(Passphrase::new("test").unwrap().open(&name, &bytes).unwrap(), b"sample");
+    assert_eq!(Passphrase::new("other").unwrap().open(&name, &bytes), Err(INVALID));
+    assert_eq!(pass.open("other", &bytes), Err(INVALID));
+    for index in [0, 7, 8, 24, 36, 52] {
         let mut bad = bytes.clone();
         bad[index] ^= 1;
-        assert_eq!(key.open(&name, &bad), Err(INVALID));
+        assert_eq!(pass.open(&name, &bad), Err(INVALID));
     }
-    assert!(key.open(&name, &bytes[..50]).is_err());
+    assert!(pass.open(&name, &bytes[..50]).is_err());
     assert_eq!(crypto::base64(b"abc").unwrap(), "YWJj");
     assert_eq!(crypto::unbase64("YWJj\r\nZA==").unwrap(), b"abcd");
     assert_eq!(crypto::unbase64(&crypto::base64(&bytes).unwrap()).unwrap(), bytes);
 }
+
 #[test]
 fn drive_roundtrip_wrong_password_cannot_overwrite_local_or_remote() {
     let dir = temp();
-    let s = Settings { account: "test".into(), mode: Mode::Drive, folder: dir.clone(), ..Default::default() };
+    let mut s = Settings { mode: Mode::Drive, folder: dir.clone(), daily: true, ..Default::default() };
     let cfg = Config::default();
-    let pass = crate::fences::new_zone("pass").id;
+    let pass = " Test-样例 ";
     let path = dir.join(SECRET);
-    let remote = dir.join(s.name().unwrap());
-    run(&s, Command::Backup, &pass, "", &cfg, &path).unwrap();
+    let remote = dir.join(Passphrase::new(pass).unwrap().name().unwrap());
+    run(&mut s, Command::Save, pass, "", &cfg, &path).unwrap();
+    assert!(!remote.exists());
+    run(&mut s, Command::Backup, "", "", &cfg, &path).unwrap();
     let bytes = fs::read(&remote).unwrap();
     let secret = fs::read(&path).unwrap();
+    assert!(run(&mut s, Command::Restore, "other", "", &cfg, &path).is_err());
+    assert_eq!(fs::read(&path).unwrap(), secret);
+    let bad = dir.join(Passphrase::new("other").unwrap().name().unwrap());
+    fs::copy(&remote, &bad).unwrap();
     for command in [Command::Restore, Command::Backup] {
-        assert_eq!(run(&s, command, &format!("{pass}!"), "", &cfg, &path), Err(INVALID));
-        assert_eq!(fs::read(&remote).unwrap(), bytes);
+        assert_eq!(run(&mut s, command, "other", "", &cfg, &path), Err(INVALID));
+        assert_eq!(fs::read(&bad).unwrap(), bytes);
         assert_eq!(fs::read(&path).unwrap(), secret);
     }
-    run(&s, Command::Daily, "", "", &cfg, &path).unwrap();
-    assert_ne!(fs::read(&remote).unwrap(), bytes);
+    fs::remove_file(bad).unwrap();
+    run(&mut s, Command::Daily, "", "", &cfg, &path).unwrap();
+    let renewed = fs::read(&remote).unwrap();
+    assert_ne!(&renewed[8..24], &bytes[8..24]);
+    assert_ne!(&renewed[24..36], &bytes[24..36]);
     fs::remove_file(&path).unwrap();
-    let (_, result) = run(&s, Command::Restore, &pass, "", &cfg, &path).unwrap();
+    let (_, result) = run(&mut s, Command::Restore, "test-样例", "", &cfg, &path).unwrap();
     assert_eq!(result.unwrap(), snapshot::export(&cfg).unwrap());
     fs::remove_file(path).unwrap();
     fs::remove_file(remote).unwrap();

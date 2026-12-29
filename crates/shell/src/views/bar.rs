@@ -916,7 +916,7 @@ pub fn greeting(st: &State) -> String {
         12..=17 => tr("Good afternoon"),
         _ => tr("Good evening"),
     };
-    let name = if st.cfg.general.name.is_empty() { "方舟" } else { &st.cfg.general.name };
+    let name = &st.cfg.general.name;
     if name.is_empty() {
         hello.into()
     } else if smooth_core::i18n::chinese() {

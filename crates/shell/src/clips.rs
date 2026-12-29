@@ -378,7 +378,7 @@ fn writeback_uses_the_original_not_the_preview() {
     std::fs::remove_dir(std::path::Path::new(path).parent().unwrap()).unwrap();
     std::fs::remove_dir(dir).unwrap();
     assert!(writeback(&item).is_none());
-    assert!(matches!(writeback(&StashKind::Text("方舟".into())), Some(clipboard::Clip::Text(t)) if t=="方舟"));
+    assert!(matches!(writeback(&StashKind::Text("示例".into())), Some(clipboard::Clip::Text(t)) if t=="示例"));
     unsafe {
         RoUninitialize();
     }

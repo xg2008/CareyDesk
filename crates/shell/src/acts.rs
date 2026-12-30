@@ -979,6 +979,7 @@ impl App {
                     self.submit_project(p, &text);
                     return;
                 }
+                let text = crate::project::clean_name(&text);
                 if let Some(What::RenameFence(i)) = self.panel().cloned().filter(|_| !text.is_empty()) {
                     self.set(|c| {
                         if let Some(z) = c.fences.zones.get_mut(i) {

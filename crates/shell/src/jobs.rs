@@ -28,7 +28,7 @@ pub enum Msg {
     WallImported(std::io::Result<()>),
     Selected(crate::pick::Purpose, Vec<String>),
     Converted(String, String, Option<String>),
-    Folders(std::collections::HashMap<String, Vec<String>>),
+    Folders(std::collections::HashMap<String, Vec<String>>, std::collections::HashMap<String, bool>),
     CopiedIntoFence(usize, usize),
     Synced(Box<crate::sync::Outcome>),
     VideoProgress(u8),

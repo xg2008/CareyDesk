@@ -2,7 +2,7 @@
 //! WndProc only queues input. All configuration and drawing run on the UI thread.
 use crate::{
     acts::At,
-    app::App,
+    app::{App, Tick},
     fences,
     overlay::{Overlay, Slot},
     state::*,
@@ -153,6 +153,7 @@ struct Press {
 #[derive(Default)]
 pub struct DesktopWidgets {
     tiles: Vec<Tile>,
+    hover: Option<(isize, usize)>,
     press: Option<Press>,
     restyle: bool,
     click: Option<(isize, i32, i32, std::time::Instant)>,
@@ -203,7 +204,9 @@ fn free_area(mut r: Rect, area: Rect, k: f32, used: &[Rect]) -> Rect {
 fn zone_rect(z: &smooth_core::config::DesktopFenceZone, area: Rect, k: f32) -> Rect {
     let w = (z.width.max(fences::MIN_W) * k).ceil().min(area.w);
     let h = (if z.collapsed { fences::HEADER } else { z.height.max(fences::MIN_H) } * k).ceil().min(area.h);
-    let (x, y) = snap_widget_rect(z.x, z.y, w, h, area, 12.0 * k);
+    // A saved physical position has already been snapped at drag end.
+    let grid = if z.placed { 0.0 } else { 12.0 * k };
+    let (x, y) = snap_widget_rect(z.x, z.y, w, h, area, grid);
     rect(x.round(), y.round(), w, h)
 }
 
@@ -397,7 +400,7 @@ impl App {
                     let (cx, cy) = util::cursor();
                     let dst = self.screens.iter().find(|s| s.m.id == util::monitor_at(cx, cy)).unwrap_or(screen);
                     let mut updated = z.clone();
-                    updated.placed = true;
+                    updated.placed = false;
                     if p.edges == (0, 0) {
                         updated.x = cx as f32 - p.grab.0 as f32 * dst.scale / k;
                         updated.y = cy as f32 - p.grab.1 as f32 * dst.scale / k;
@@ -408,7 +411,7 @@ impl App {
                         updated.height = t.bounds.h / k;
                     }
                     let r = zone_rect(&updated, work(dst), dst.scale);
-                    (updated.x, updated.y) = (r.x, r.y);
+                    (updated.x, updated.y, updated.placed) = (r.x, r.y, true);
                     self.widgets.restyle();
                     self.dirty = topic::ALL;
                     self.set(|c| c.fences.zones[i] = updated);
@@ -436,7 +439,46 @@ impl App {
         }
         true
     }
+    pub fn show_fence_tip(&mut self) {
+        let Some((win, index)) = self.widgets.hover else { return };
+        let Some(tile) = self.widgets.tiles.iter().find(|t| t.window.0 == win) else { return };
+        let Some(screen) = self.screens.iter().find(|s| s.m.id == tile.ctx.monitor) else { return };
+        let (x, y) = util::cursor();
+        if tile.hit(x - tile.bounds.x as i32, y - tile.bounds.y as i32) != Some(index) || self.shown.menu.is_some() || self.shown.panel.is_some() {
+            return;
+        }
+        let spot = &tile.spots[index];
+        let Some(text) = spot.tip.clone() else { return };
+        let (dx, dy) = screen.point(tile.bounds.x as i32 - screen.m.x, tile.bounds.y as i32 - screen.m.y);
+        self.shown.tip = Some(crate::overlay::Panel { what: What::FenceTip(text), monitor: tile.ctx.monitor, from: spot.r.offset(dx, dy), top: false });
+        self.dirty |= topic::VIEW;
+    }
+
+    fn track_fence_tip(&mut self, e: &Ev) {
+        let hover = match *e {
+            Ev::Move(h, x, y) if self.widgets.press.is_none() => {
+                self.widgets.tiles.iter().find(|t| t.window.0 == h && matches!(t.content, Content::Fence(_))).and_then(|t| t.hit(x, y).filter(|&j| t.spots[j].tip.is_some()).map(|j| (h, j)))
+            }
+            Ev::Leave(h) if self.widgets.hover.is_some_and(|(win, _)| win == h) => None,
+            Ev::Press(..) | Ev::Lost => None,
+            _ => return,
+        };
+        if self.widgets.hover == hover {
+            return;
+        }
+        self.widgets.hover = hover;
+        self.cancel(Tick::FenceTip);
+        if self.shown.tip.as_ref().is_some_and(|p| matches!(p.what, What::FenceTip(_))) {
+            self.shown.tip = None;
+            self.dirty |= topic::VIEW;
+        }
+        if hover.is_some() {
+            self.after(Tick::FenceTip, 400);
+        }
+    }
+
     pub fn widget_input(&mut self, e: &Ev) -> bool {
+        self.track_fence_tip(e);
         let (h, x, y) = match *e {
             Ev::Press(h, _, x, y) | Ev::Release(h, _, x, y) | Ev::Move(h, x, y) => (h, x, y),
             Ev::Lost if self.widgets.press.is_some() && !win::captured() => {
@@ -603,9 +645,14 @@ mod tests {
         z.x = -1325.0;
         z.y = 128.0;
         z.placed = true;
+        let legacy: smooth_core::config::DesktopFenceZone = serde_json::from_str(r#"{"title":"legacy"}"#).unwrap();
+        assert!(legacy.display_names.is_empty());
         z.entries.push("文档.pdf".into());
+        z.display_names.insert("文档.pdf".into(), "项目文档".into());
         let normal = zone_rect(z, area, 1.25);
-        assert_eq!(normal.x, -1330.0);
+        assert_eq!((normal.x, normal.y), (-1325.0, 128.0));
+        let drag = smooth_core::config::DesktopFenceZone { placed: false, ..z.clone() };
+        assert_eq!(zone_rect(&drag, area, 1.25).x, -1330.0);
         assert_eq!(resize(normal, (-1, 1), (25.0, 20.0), 1.25).right(), normal.right());
         z.collapsed = true;
         z.locked = true;
@@ -617,6 +664,21 @@ mod tests {
         assert_eq!(loaded.fences, cfg.fences);
         loaded.fences.zones[1].collapsed = false;
         assert_eq!(zone_rect(&loaded.fences.zones[1], area, 1.25), normal);
+    }
+    #[test]
+    fn placed_fences_preserve_physical_edges_and_only_clamp_outside_work_area() {
+        let area = rect(0., 0., 3840., 2160.);
+        let mut z = fences::new_zone("edge");
+        z.placed = true;
+        z.width = 480.;
+        for x in [0., 40., 2840., 2880.] {
+            z.x = x;
+            assert_eq!(zone_rect(&z, area, 2.).x, x);
+        }
+        z.x = 3000.;
+        z.y = -100.;
+        let r = zone_rect(&z, area, 2.);
+        assert_eq!((r.right(), r.y), (3840., 0.));
     }
     #[test]
     fn auto_layout_fits_all_seven_at_fractional_dpi() {

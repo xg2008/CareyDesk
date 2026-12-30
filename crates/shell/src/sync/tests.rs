@@ -193,7 +193,10 @@ fn old_snapshot_upgrades_icons_and_keeps_local_material() {
     let mut cfg = Config::default();
     cfg.bar.material_mode = MaterialMode::Manual(MaterialTheme::PorcelainWhite);
     cfg.bar.prefer_frost = true;
+    cfg.fences.zones.push(crate::fences::new_zone("legacy"));
+    cfg.fences.zones[0].display_names.insert("entry".into(), "Label".into());
     let mut old: serde_json::Value = serde_json::from_slice(&snapshot::export(&cfg).unwrap()).unwrap();
+    old["fences"]["zones"][0].as_object_mut().unwrap().remove("display_names");
     cfg.general.name = "receiver".into();
     cfg.bar.app_order = vec![r"X:\local\app.exe".into()];
     old["general"].as_object_mut().unwrap().remove("name");
@@ -203,6 +206,7 @@ fn old_snapshot_upgrades_icons_and_keeps_local_material() {
     }
     old["bar"]["jelly_icons"] = false.into();
     let restored = snapshot::merge(&cfg, &serde_json::to_vec(&old).unwrap()).unwrap();
+    assert_eq!(restored.fences.zones[0].display_names, cfg.fences.zones[0].display_names);
     assert_eq!(restored.general.name, "receiver");
     assert_eq!(restored.bar.app_order, cfg.bar.app_order);
     assert_eq!(restored.bar.icon_style, IconStyle::Classic);
@@ -248,15 +252,21 @@ fn encrypted_v230_preferences_travel_both_ways_without_device_paths() {
     let mut zone = crate::fences::new_zone("example");
     zone.storage_root = a.fences.default_project_fence_root.clone();
     zone.folder_paths.push("/home/private-dir".into());
+    zone.display_names.insert("/home/private-dir".into(), "Demo project".into());
+    zone.display_names.insert("relative".into(), "Sample".into());
     a.fences.zones.push(zone);
     let mut local = Config::default();
     local.bar.pins = Some(vec![r"Y:\private-dir\local.exe".into()]);
     local.fences.zones.push(crate::fences::new_zone("local"));
     local.fences.zones[0].id = a.fences.zones[0].id.clone();
+    local.fences.zones[0].folder_paths.push(r"Y:\private-dir".into());
     local.fences.zones[0].storage_root = Some(std::env::temp_dir().join("private-dir").join("local"));
     let mut b = transfer(&a, &local);
     assert_eq!(b.general.name, a.general.name);
     assert_eq!(b.bar.pins.as_ref().unwrap(), &[r"Y:\private-dir\local.exe", "Gemini"]);
+    assert_eq!(b.fences.zones[0].display_names[r"Y:\private-dir"], "Demo project");
+    assert_eq!(b.fences.zones[0].display_names["relative"], "Sample");
+    b.fences.zones[0].display_names.insert(r"Y:\private-dir".into(), "Updated".into());
     assert_eq!(b.fences.zones[0].storage_root, local.fences.zones[0].storage_root);
     assert_eq!(b.bar.material_mode, a.bar.material_mode);
     assert_eq!(b.bar.icon_style, a.bar.icon_style);
@@ -281,5 +291,6 @@ fn encrypted_v230_preferences_travel_both_ways_without_device_paths() {
     assert_eq!(back.bar.wallpaper, b.bar.wallpaper);
     assert!(back.bar.gaze && back.bar.group_apps && back.bar.cursor_trail);
     assert_eq!(back.bar.pins, a.bar.pins);
+    assert_eq!(back.fences.zones[0].display_names["/home/private-dir"], "Updated");
     assert_eq!(back.fences.zones[0].storage_root, a.fences.zones[0].storage_root);
 }

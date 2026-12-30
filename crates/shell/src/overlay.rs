@@ -439,6 +439,8 @@ impl Overlay {
                 What::PowerDialog(_) if p.from.y > 52. => {
                     layout::anchor_popup_centered(p.from, s, rect(0., if crate::views::topbar::enabled(st, cx.ctx.monitor) { crate::views::topbar::HEIGHT } else { 0. }, cx.ctx.w, cx.ctx.h)).rect
                 }
+                What::FenceTip(_) if p.from.y < s.1 + 2. * layout::MARGIN => layout::below(cx.ctx, p.from, s),
+                What::FenceTip(_) => layout::anchor_popup_centered(p.from, s, rect(0., 0., cx.ctx.w, cx.ctx.h)).rect,
                 What::Tip(_) if p.from.bottom() < cx.ctx.h - layout::STRIP && p.from.y > 52.0 => layout::anchor_popup_centered(p.from, s, rect(0.0, 0.0, cx.ctx.w, cx.ctx.h)).rect,
                 _ => layout::popover(st, cx.ctx, p.from, s),
             }

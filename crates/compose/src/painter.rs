@@ -119,6 +119,33 @@ impl Shared {
             Ok(l)
         }
     }
+    /// Break unspaced filenames at DirectWrite cluster boundaries, without trimming.
+    /// The caller decides which lines to show and where to place the ellipsis.
+    pub fn filename_lines(&self, text: &str, size: f32, weight: u16, width: f32) -> Vec<String> {
+        let lines = || -> Result<Vec<String>> {
+            let layout = self.layout(text, size, weight, Some(width))?;
+            let mut count = 0;
+            unsafe {
+                layout.SetTrimming(&DWRITE_TRIMMING::default(), None)?;
+                layout.SetWordWrapping(DWRITE_WORD_WRAPPING_CHARACTER)?;
+                let _ = layout.GetLineMetrics(None, &mut count);
+                let mut metrics = vec![DWRITE_LINE_METRICS::default(); count as usize];
+                layout.GetLineMetrics(Some(&mut metrics), &mut count)?;
+                let utf: Vec<_> = text.encode_utf16().collect();
+                let mut offset = 0;
+                Ok(metrics
+                    .iter()
+                    .map(|m| {
+                        let start = offset;
+                        offset += m.length as usize;
+                        String::from_utf16_lossy(&utf[start..offset - m.newlineLength as usize])
+                    })
+                    .collect())
+            }
+        };
+        lines().unwrap_or_else(|_| vec![text.to_owned()])
+    }
+
     /// Width and height of one line, or of a wrapped paragraph.
     pub fn measure(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>) -> (f32, f32) {
         let key = (text.to_string(), (size * 100.0) as u32, weight);

@@ -1642,7 +1642,7 @@ fn cursor_gallery(gfx: &Gfx, path: &str) -> Result<()> {
         p.fill(p.area(), 0., rgb(0x101319));
         text("CareyDesk", 32., 18., 184., 32., 650, rgb(0xf3f5f8), Align::Left);
         text("CNC  金属光标与拖动流光", 230., 23., 420., 25., 500, rgb(0xd2d9e1), Align::Left);
-        text("4×  DETAIL      /      32   48   64   96  PX      /      V2.3.1", 788., 31., 594., 15., 600, rgb(0xadbaca), Align::Right);
+        text("4×  DETAIL      /      32   48   64   96  PX      /      V2.3.2", 788., 31., 594., 15., 600, rgb(0xadbaca), Align::Right);
         for (col, (m, title, sub, a, b, c, ink, accent)) in [
             (MatteObsidian, "黑金", "拉丝熔金   /   荧光冷白锋边", 0x292e38, 0x0c1016, 0x202129, 0xfaf8f4, 0xf1c780),
             (PorcelainWhite, "白金", "黑曜石钛   /   香槟金镶边", 0xfffefa, 0xe4e3de, 0xfffcf5, 0x202328, 0x845725),

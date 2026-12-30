@@ -114,15 +114,41 @@ fn copy(from: &Value, to: &mut Value) -> Result<(), Failure> {
         }
     }
     for zone in to["fences"]["zones"].as_array_mut().ok_or(INVALID)? {
-        zone.as_object_mut()
-            .ok_or(INVALID)?
-            .retain(|k, _| matches!(k.as_str(), "id" | "title" | "excluded" | "placed" | "x" | "y" | "width" | "height" | "collapsed" | "locked" | "icon_size" | "entries" | "rules"));
+        zone.as_object_mut().ok_or(INVALID)?.retain(|k, _| {
+            matches!(k.as_str(), "id" | "title" | "excluded" | "placed" | "x" | "y" | "width" | "height" | "collapsed" | "locked" | "icon_size" | "entries" | "display_names" | "rules")
+        });
     }
     Ok(())
 }
+// Sync a label between matching bound folders without exporting either machine's path.
+// Ambiguous basenames are local-only. Relative entry keys already travel as-is.
+fn alias_key(path: &str) -> String {
+    let leaf = path.rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase();
+    format!("folder:{}", smooth_platform::util::sha256(leaf.as_bytes()))
+}
+
+fn bindings(zone: &smooth_core::config::DesktopFenceZone) -> std::collections::BTreeMap<String, Option<&String>> {
+    let mut ids = std::collections::BTreeMap::new();
+    for path in zone.folder_paths.iter().chain(&zone.entries).chain(zone.display_names.keys()).filter(|p| local_only(p)) {
+        let entry = ids.entry(alias_key(path)).or_insert(Some(path));
+        if *entry != Some(path) {
+            *entry = None;
+        }
+    }
+    ids
+}
+
 pub fn export(cfg: &Config) -> Result<Vec<u8>, Failure> {
     let mut out = json!({});
-    copy(&serde_json::to_value(cfg).map_err(|_| INVALID)?, &mut out)?;
+    let mut source = serde_json::to_value(cfg).map_err(|_| INVALID)?;
+    for (i, zone) in cfg.fences.zones.iter().enumerate() {
+        for (key, path) in bindings(zone) {
+            if let Some(label) = path.and_then(|p| zone.display_names.get(p)) {
+                source["fences"]["zones"][i]["display_names"][key] = json!(label);
+            }
+        }
+    }
+    copy(&source, &mut out)?;
     serde_json::to_vec(&out).map_err(|_| INVALID)
 }
 pub fn merge(cfg: &Config, bytes: &[u8]) -> Result<Config, Failure> {
@@ -174,7 +200,8 @@ pub fn merge(cfg: &Config, bytes: &[u8]) -> Result<Config, Failure> {
             }
         }
     }
-    for z in &mut next.fences.zones {
+    for (i, z) in next.fences.zones.iter_mut().enumerate() {
+        let mut names = std::mem::take(&mut z.display_names);
         if let Some(local) = cfg.fences.zones.iter().find(|old| old.id == z.id) {
             z.folder_path.clone_from(&local.folder_path);
             z.storage_root.clone_from(&local.storage_root);
@@ -182,7 +209,22 @@ pub fn merge(cfg: &Config, bytes: &[u8]) -> Result<Config, Failure> {
             z.desktop_link.clone_from(&local.desktop_link);
             keep_paths(&mut z.entries, &local.entries);
             keep_paths(&mut z.excluded, &local.excluded);
+            if snapshot["fences"]["zones"][i].get("display_names").is_none() {
+                z.display_names.clone_from(&local.display_names);
+            } else {
+                for (key, path) in bindings(local) {
+                    if let (Some(path), Some(label)) = (path, names.remove(&key)) {
+                        z.display_names.insert(path.clone(), label);
+                    }
+                }
+                for (path, label) in &local.display_names {
+                    if local_only(path) {
+                        z.display_names.entry(path.clone()).or_insert_with(|| label.clone());
+                    }
+                }
+            }
         }
+        z.display_names.extend(names.into_iter().filter(|(k, _)| !k.starts_with("folder:")));
     }
     crate::profile::validate(next).map_err(|_| "快照中的快捷键或分区设置无效")
 }

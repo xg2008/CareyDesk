@@ -56,6 +56,7 @@ pub enum Tick {
     Look,
     Cover,
     Tip,
+    FenceTip,
     /// The pointer left a preview.
     Unhover,
     /// Nothing has come of what was started.
@@ -778,6 +779,7 @@ impl App {
             }
             Tick::Cover => taskbar::cover(),
             Tick::Tip => self.show_tip(),
+            Tick::FenceTip => self.show_fence_tip(),
             Tick::Unhover => {
                 if self.soft && !matches!(self.panel(), Some(What::PowerDialog(crate::energy::Dialog::Warning))) {
                     self.close(false);
@@ -1173,9 +1175,10 @@ impl App {
                     }
                 }
             }
-            Msg::Folders(folders) => {
+            Msg::Folders(folders, dirs) => {
                 self.folder_scan = false;
-                if st.folders != folders {
+                if st.folders != folders || st.fence_dirs != dirs {
+                    st.fence_dirs = dirs;
                     st.folders = folders;
                     self.dirty |= topic::LISTS;
                 }

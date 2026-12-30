@@ -8,8 +8,8 @@ fn main() {
     r.set_icon(ico)
         .set_manifest_file("res/smooth.manifest")
         .set("ProductName", "CareyDesk")
-        .set("ProductVersion", "2.31")
-        .set("FileVersion", "2.31")
+        .set("ProductVersion", "2.32")
+        .set("FileVersion", "2.32")
         .set("FileDescription", "CareyDesk - Floating Glass Desktop Shell")
         .set("LegalCopyright", "CareyDesk (based on Smooth, GPL-3.0-only)");
     if let Err(e) = r.compile() {

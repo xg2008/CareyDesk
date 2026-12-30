@@ -83,7 +83,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Switcher => tr("Switch windows").into(),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
         What::Menu(_) => tr("Menu").into(),
-        What::Tip(t) => t.clone(),
+        What::Tip(t) | What::FenceTip(t) => t.clone(),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
     }
 }
@@ -132,7 +132,7 @@ pub fn topics(w: &What) -> u32 {
         What::Menu(Menu::Players | Menu::Cloud | Menu::Files | Menu::InstallCatalogApp(_)) => APPS | VIEW | ICONS,
         What::Menu(Menu::Bind(_)) => APPS | VIEW,
         What::Menu(_) => VIEW,
-        What::Tip(_) => 0,
+        What::Tip(_) | What::FenceTip(_) => 0,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
     }
 }
@@ -225,6 +225,11 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Widget(_) | What::Weather => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
+        What::FenceTip(t) => {
+            let width = sh.measure(t, 12.5, 400, None).0.ceil().min(440.).min((ctx.w - 48.).max(1.));
+            let rows = sh.filename_lines(t, 12.5, 400, width + 2.);
+            (width + 26., rows.len() as f32 * 20. + 16.)
+        }
         What::Tip(t) if t.contains('\n') => dock_tip::size(sh, t, ctx.w - 2. * crate::layout::MARGIN),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
@@ -332,6 +337,12 @@ fn draw_page(ui: &mut Ui, w: &What) {
         What::Quick(q) => quick::draw(ui, *q),
         What::Widget(_) | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
         What::Menu(m) => menu::draw(ui, m),
+        What::FenceTip(t) => {
+            let mut area = ui.p.area().inset(12., 8.);
+            for line in ui.p.shared().filename_lines(t, 12.5, 400, area.w) {
+                ui.text(&line, area.cut_top(20.), 12.5, 400, ui.c.text);
+            }
+        }
         What::Tip(t) if t.contains('\n') => dock_tip::draw(ui, t, ui.p.area()),
         What::Tip(t) => {
             let mut a = ui.p.area();

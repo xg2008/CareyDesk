@@ -630,6 +630,9 @@ pub struct DesktopFenceZone {
     /// Project shortcuts, independent of the legacy single-directory drop target.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folder_paths: Vec<String>,
+    /// Labels only. All operations still use the original entry paths.
+    #[serde(default)]
+    pub display_names: BTreeMap<String, String>,
     #[serde(default)]
     pub placed: bool,
     #[serde(default)]
@@ -674,6 +677,7 @@ impl Default for DesktopFenceZone {
             desktop_link: None,
             excluded: vec![],
             folder_paths: vec![],
+            display_names: BTreeMap::new(),
             placed: false,
             x: 0.0,
             y: 0.0,
@@ -728,7 +732,10 @@ impl FencesCfg {
         if !self.zones[dst].bind_folder(path) {
             return false;
         }
-        self.zones[src].folder_paths.remove(index);
+        let path = self.zones[src].folder_paths.remove(index);
+        if let Some(label) = self.zones[src].display_names.remove(&path) {
+            self.zones[dst].display_names.insert(path, label);
+        }
         true
     }
 }
@@ -738,11 +745,14 @@ fn transfer_is_atomic_and_keeps_legacy_directory() {
     let mut f: FencesCfg = serde_json::from_str(r#"{"zones":[{"id":"a","folder_path":"legacy"},{"id":"b"}]}"#).unwrap();
     assert!(f.zones[0].bind_folder("docs".into()));
     assert!(f.zones[0].bind_folder("other".into()));
+    f.zones[0].display_names.insert("docs".into(), "Documents".into());
     assert!(!f.transfer_folder("a", "missing", "docs"));
     assert!(f.transfer_folder("a", "b", "DOCS"));
     assert_eq!(f.zones[0].folder_path.as_deref(), Some("legacy"));
     assert_eq!(f.zones[0].folder_paths, ["other"]);
     assert_eq!(f.zones[1].folder_paths, ["docs"]);
+    assert!(f.zones[0].display_names.is_empty());
+    assert_eq!(f.zones[1].display_names["docs"], "Documents");
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

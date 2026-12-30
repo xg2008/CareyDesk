@@ -114,6 +114,10 @@ pub fn desktop() -> Result<PathBuf, String> {
 fn base(f: &FencesCfg) -> Result<PathBuf, String> {
     f.default_project_fence_root.clone().map_or_else(desktop, Ok)
 }
+pub fn clean_name(name: &str) -> String {
+    name.split(['.', '-']).map(str::trim).filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-")
+}
+
 fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && !name.ends_with(['.', ' '])
@@ -122,7 +126,8 @@ fn valid_name(name: &str) -> bool {
         && !matches!(name.split('.').next().unwrap_or_default().to_ascii_uppercase().as_str(), "NUL" | "CON" | "PRN" | "AUX")
 }
 fn create(parent: &Path, name: &str) -> Result<PathBuf, String> {
-    if !valid_name(name) {
+    let name = clean_name(name);
+    if !valid_name(&name) {
         return Err("请填写有效的文件夹名称".into());
     }
     for n in 1..10000 {
@@ -181,22 +186,29 @@ fn transfer(f: &mut FencesCfg, i: usize, j: usize, path: &str, new: &str) -> Res
     if src.root().is_some_and(|root| Path::new(path).parent() == Some(Path::new(root))) && path == new {
         src.excluded.push(path.into());
     }
+    let alias = src.display_names.remove(path);
     let dst = &mut f.zones[j];
+    if let Some(label) = alias {
+        dst.display_names.insert(new.into(), label);
+    }
     dst.excluded.retain(|p| !p.eq_ignore_ascii_case(new));
     dst.bind_folder(new.into());
     Ok(())
 }
 fn rebase(f: &mut FencesCfg, old: &Path, new: &Path) {
+    let rebased = |p: &Path| p.strip_prefix(old).ok().map(|rel| if rel.as_os_str().is_empty() { new.to_owned() } else { new.join(rel) });
     for z in &mut f.zones {
+        for (path, label) in std::mem::take(&mut z.display_names) {
+            let key = rebased(Path::new(&path)).map(|p| p.display().to_string()).unwrap_or(path);
+            z.display_names.insert(key, label);
+        }
         for p in z.entries.iter_mut().chain(&mut z.folder_paths).chain(&mut z.excluded).chain(z.folder_path.iter_mut()) {
-            if let Ok(rel) = Path::new(p).strip_prefix(old) {
-                *p = new.join(rel).display().to_string();
+            if let Some(dest) = rebased(Path::new(p)) {
+                *p = dest.display().to_string();
             }
         }
-        if let Some(root) = &mut z.storage_root {
-            if let Ok(rel) = root.strip_prefix(old) {
-                *root = if rel.as_os_str().is_empty() { new.to_owned() } else { new.join(rel) };
-            }
+        if let Some(dest) = z.storage_root.as_deref().and_then(rebased) {
+            z.storage_root = Some(dest);
         }
     }
 }
@@ -308,6 +320,7 @@ impl App {
             if let Some(old) = z.root().map(PathBuf::from) {
                 z.folder_paths.retain(|p| !Path::new(p).starts_with(&old));
                 z.excluded.retain(|p| !Path::new(p).starts_with(&old));
+                z.display_names.retain(|p, _| !Path::new(p).starts_with(&old));
             }
             z.storage_root = Some(target);
             z.folder_path = None;
@@ -366,6 +379,7 @@ impl App {
             Ok(())
         });
         self.st.folders.clear();
+        self.st.fence_dirs.clear();
         self.after(Tick::Folders, 0);
         match result {
             Ok(()) => self.say("项目分区已更新", ""),
@@ -387,12 +401,18 @@ mod tests {
         f.zones.push(create_zone(&f, "Alpha").unwrap());
         assert_eq!(f.zones[1].title, "Alpha (2)");
         assert!(create(&dir, "..").is_err());
+        assert_eq!(clean_name("  --.Demo.1..-- 02 .- "), "Demo-1-02");
+        assert_eq!(create_zone(&f, " A.1.0 ").unwrap().title, "A-1-0");
+        assert_eq!(create(&dir, " -B...2-- ").unwrap(), dir.join("B-2"));
         let child = create(&dir.join("Alpha"), "child").unwrap().display().to_string();
         f.zones[0].bind_folder(child.clone());
+        f.zones[0].display_names.insert(child.clone(), "label".into());
         transfer(&mut f, 0, 1, &child, &child).unwrap();
+        assert!(f.zones[0].display_names.is_empty());
         assert!(f.zones[0].folder_paths.is_empty());
         assert_eq!(f.zones[1].folder_paths, [child.clone()]);
         rebase(&mut f, &dir.join("Alpha"), &dir.join("New"));
+        assert_eq!(f.zones[1].display_names[&f.zones[1].folder_paths[0]], "label");
         assert_eq!(f.zones[1].folder_paths[0], dir.join("New").join("child").display().to_string());
         fs::remove_dir_all(dir).unwrap();
     }

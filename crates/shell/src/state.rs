@@ -57,6 +57,7 @@ pub enum What {
     Carried(isize),
     Menu(Menu),
     Tip(String),
+    FenceTip(String),
     Settings(Page),
     Welcome(u8),
 }
@@ -471,6 +472,7 @@ pub struct State {
     pub energy: crate::energy::Energy,
     pub ring: crate::convert::Ring,
     pub folders: HashMap<String, Vec<String>>,
+    pub fence_dirs: HashMap<String, bool>,
     pub sync: crate::sync::Panel,
     pub video_progress: Option<u8>,
     pub downloading_argus: bool,
@@ -596,6 +598,7 @@ impl State {
         State {
             ring: Default::default(),
             folders: Default::default(),
+            fence_dirs: Default::default(),
             sync: Default::default(),
             video_progress: None,
             downloading_argus: false,

@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 pub struct Read {
-    notes: HashSet<(u32, i64)>,
+    notes: HashSet<(u64, i64)>,
     titles: HashMap<isize, (u32, u32)>,
 }
 pub fn toggle(muted: &mut Vec<String>, id: &str) {
@@ -55,7 +55,13 @@ fn aggregate(notes: u32, title: u32, flash: bool) -> Option<String> {
     }
 }
 impl State {
-    fn belongs(&self, id: &str, n: &Note) -> bool {
+    fn is_t3_app(&self, id: &str) -> bool {
+        family(id) == Some(3) || family(&self.app_name(id)) == Some(3) || self.t3().is_some_and(|a| a.id == id)
+    }
+    fn belongs(&self, id: &str, n: &Note, t3: bool) -> bool {
+        if n.is_t3() {
+            return t3;
+        }
         if !n.aumid.is_empty() && (id.eq_ignore_ascii_case(&n.aumid) || self.wins.iter().any(|w| w.aumid.eq_ignore_ascii_case(&n.aumid) && self.owner.get(&w.hwnd).is_some_and(|x| x == id))) {
             return true;
         }
@@ -66,7 +72,8 @@ impl State {
         self.sender(n) == id || (!name.is_empty() && n.app.eq_ignore_ascii_case(&name))
     }
     pub fn read_app(&mut self, id: &str) {
-        let keys: Vec<_> = self.notes.iter().filter(|n| self.belongs(id, n)).map(|n| (n.id, n.at)).collect();
+        let t3 = self.is_t3_app(id);
+        let keys: Vec<_> = self.notes.iter().filter(|n| self.belongs(id, n, t3)).map(|n| (n.id, n.at)).collect();
         self.badges.notes.extend(keys);
         for w in self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|k| k == id)) {
             self.attention.remove(&w.hwnd);
@@ -76,15 +83,19 @@ impl State {
     pub fn sync_read(&mut self) {
         self.badges.notes.retain(|key| self.notes.iter().any(|n| (n.id, n.at) == *key));
         self.badges.titles.retain(|h, seen| self.wins.iter().any(|w| w.hwnd == *h && (w.pid, count(&w.title)) == *seen));
-        if let Some(id) = self.owner.get(&self.active).cloned() {
+        if let Some(id) = self.owner.get(&self.active).cloned().filter(|id| !self.is_t3_app(id)) {
             self.read_app(&id)
         }
     }
     pub fn badge(&self, id: &str) -> Option<String> {
-        if self.cfg.bar.muted_badge_apps.iter().any(|k| k == id) || self.owner.get(&self.active).is_some_and(|k| k == id) {
+        let t3 = self.is_t3_app(id);
+        if self.cfg.bar.muted_badge_apps.iter().any(|k| k == id) || (!t3 && self.owner.get(&self.active).is_some_and(|k| k == id)) {
             return None;
         }
-        let notes = self.notes.iter().filter(|n| !self.badges.notes.contains(&(n.id, n.at)) && self.belongs(id, n)).count() as u32;
+        let notes = self.notes.iter().filter(|n| !self.badges.notes.contains(&(n.id, n.at)) && self.belongs(id, n, t3)).count() as u32;
+        if t3 {
+            return aggregate(notes, 0, false);
+        }
         let (mut title, mut flash) = (0, false);
         for w in self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|k| k == id)) {
             flash |= self.attention.contains(&w.hwnd);
@@ -148,4 +159,31 @@ fn foreground_click_and_notification_removal() {
     st.wins[0].title = "[6] Inbox".into();
     st.sync_read();
     assert_eq!(st.badge(&id).as_deref(), Some("6"));
+}
+
+#[test]
+fn t3_counts_only_unread_cards_even_in_foreground() {
+    let mut st = crate::render::demo(true, None, None);
+    let id = "com.t3tools.t3code".to_owned();
+    st.owner.insert(1, id.clone());
+    st.active = 1;
+    st.wins[0].title = "T3 Code (6)".into();
+    st.attention.insert(1);
+    let mut note = st.notes[0].clone();
+    note.app = "T3 Code".into();
+    note.aumid = id.clone();
+    note.id = 1 << 63;
+    st.notes = vec![note.clone()];
+    note.id += 1;
+    st.notes.push(note);
+    st.sync_read();
+    assert_eq!(st.badge(&id).as_deref(), Some("2"));
+    toggle(&mut st.cfg.bar.muted_badge_apps, &id);
+    assert_eq!(st.badge(&id), None);
+    toggle(&mut st.cfg.bar.muted_badge_apps, &id);
+    st.notes.pop();
+    assert_eq!(st.badge(&id).as_deref(), Some("1"));
+    st.notes.clear();
+    st.active = 0;
+    assert_eq!(st.badge(&id), None);
 }

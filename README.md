@@ -1,4 +1,4 @@
-# CareyDesk v2.30
+# CareyDesk v2.31
 
 CareyDesk 是 Windows 11 x64 上的桌面栏和应用启动器。它基于 [Smooth](https://github.com/fursonek/smooth) 独立开发，退出后会恢复 Windows 原生任务栏。
 
@@ -23,6 +23,8 @@ CareyDesk 是 Windows 11 x64 上的桌面栏和应用启动器。它基于 [Smoo
 “设置 → 实用工具”默认使用 CareyTaskMgr。选用 Argus 后，首次打开任务管理时会单独下载官方便携版并校验。下载或启动失败时会尝试打开内置工具。安装包和工具压缩包都不包含 Argus 或 Arroxy。
 
 ## v2.11 默认只显示底部任务栏
+
+点击时钟进入“通知”可查看 T3 Code 最近七天的任务结果、审批和输入请求、方案、定时任务及工作流，最多保留 50 条。后台只读本机状态库。点击卡片可唤起 T3，关闭记录仅保存在 CareyDesk 本地。
 
 从 v2.00 或 v2.10 升级后，顶栏会关闭一次。点击问候语或时钟打开 Home。工作台保留在右上角，日历与通知各有一个标签页。需要顶栏时，打开“设置 → 外观 → 顶部菜单栏”。重启后会保留选择。
 
@@ -81,7 +83,7 @@ CareyDesk 贡献者于 2026-12-27 基于 [Smooth 54532c4](https://github.com/fur
 
 ## 安装、更新与还原
 
-核对 `SHA256SUMS.txt` 后运行 `CareyDesk_v2.30_Setup.exe`。安装器和所有程序均使用当前用户权限（`asInvoker`）。首次安装可取消勾选实用工具箱。再次运行安装器可选“升级 / 修复”或“一键卸载并还原”。卸载会退出本安装目录的程序，还原任务栏和看图器关联，移除自启、快捷方式和安装文件。个人配置与待办默认保留，可勾选清除。
+核对 `SHA256SUMS.txt` 后运行 `CareyDesk_v2.31_Setup.exe`。安装器和所有程序均使用当前用户权限（`asInvoker`）。首次安装可取消勾选实用工具箱。再次运行安装器可选“升级 / 修复”或“一键卸载并还原”。卸载会退出本安装目录的程序，还原任务栏和看图器关联，移除自启、快捷方式和安装文件。个人配置与待办默认保留，可勾选清除。
 
 安装工具箱后，CareyDesk 和 CareyFiles 默认用 CareyPhoto 打开图片，不弹出默认应用设置。Windows 已保护的默认选择保持不变。关闭“设置 → 实用工具 → 默认使用秒开看图器”即可还原 CareyDesk 改过的关联。升级保留 `config.toml` 中的 `photo_viewer_default = false`。
 
@@ -113,7 +115,7 @@ $env:WINDRES = (Get-Command windres.exe).Source
 $env:AR = (Get-Command ar.exe).Source
 ```
 
-Cargo 版本为 `2.3.0`，公开显示为 `2.30`。发布标签请使用 `v2.3.0`，以便旧版更新器正确识别。安装包的 `--verify-payload` 只核验内置文件并输出 SHA-256，不执行安装。v1.01 的内置更新只下载主程序，首次升级请用安装包补齐工具箱。发布时上传 `CareyDesk_v2.30_Setup.exe`、`CareyDesk.exe` 和 `CareyDesk-tools.zip`。可附上 `SHA256SUMS.txt` 供手动核对。对外分发时请提供同一提交的完整对应源码和构建脚本。
+Cargo 版本为 `2.3.1`，公开显示为 `2.31`。发布标签请使用 `v2.3.1`，以便旧版更新器正确识别。安装包的 `--verify-payload` 只核验内置文件并输出 SHA-256，不执行安装。v1.01 的内置更新只下载主程序，首次升级请用安装包补齐工具箱。发布时上传 `CareyDesk_v2.31_Setup.exe`、`CareyDesk.exe` 和 `CareyDesk-tools.zip`。可附上 `SHA256SUMS.txt` 供手动核对。对外分发时请提供同一提交的完整对应源码和构建脚本。
 
 ### 本地验证
 

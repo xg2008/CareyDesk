@@ -3,7 +3,6 @@ use super::bar::music_color;
 use crate::state::*;
 use crate::tactile3d::{self, Content, Sculpture::*, Tile};
 use crate::ui::*;
-use smooth_compose::Align;
 use smooth_core::date::{clock, countdown, minutes};
 use smooth_core::i18n::{long_date, month, tr, weekday_short};
 use smooth_core::stash::StashKind;
@@ -278,7 +277,7 @@ fn row_height(t: Tab) -> f32 {
     match t {
         Tab::Stash => 54.0,
         Tab::Todo => 36.0,
-        Tab::Notes => 62.0,
+        Tab::Notes => 76.0,
         Tab::Calendar => 0.0,
     }
 }
@@ -314,7 +313,7 @@ fn draw_list(ui: &mut Ui, t: Tab, mut a: Rect) {
                 let mut r = a.cut_top(h);
                 tactile3d::draw_tactile_pill(ui.p, r.inset(2., 3.), st.material());
                 r = r.inset(6., 0.);
-                let hit = rect(r.x, r.y + 1.0, r.w - 60.0, h - 2.0);
+                let hit = rect(r.x, r.y + 1.0, r.w - 30.0, h - 2.0);
                 let title = super::clips::title(i);
                 let sub = if matches!(i.kind, StashKind::Code { .. } | StashKind::Image(_)) { super::clips::about(i) } else { String::new() };
                 let s = ui.spot(hit, &format!("{}: {title}", tr("Copy")), 12.0, Act::StashCopy(i.id));
@@ -352,7 +351,7 @@ fn draw_list(ui: &mut Ui, t: Tab, mut a: Rect) {
                 let mut r = a.cut_top(h);
                 tactile3d::draw_tactile_pill(ui.p, r.inset(2., 3.), st.material());
                 r = r.inset(6., 0.);
-                let hit = rect(r.x, r.y + 1.0, r.w - 60.0, h - 2.0);
+                let hit = rect(r.x, r.y + 1.0, r.w - 30.0, h - 2.0);
                 let s = ui.spot(hit, &t.text, 10.0, Act::TodoDone(i));
                 s.role = Role::Toggle(t.done);
                 r.cut_left(8.0);
@@ -369,22 +368,22 @@ fn draw_list(ui: &mut Ui, t: Tab, mut a: Rect) {
             }
         }
         Tab::Notes => {
+            ui.button(a.cut_top(34.0).cut_right(126.0).inset(0.0, 3.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
             for n in &st.notes {
                 let mut r = a.cut_top(h);
                 tactile3d::draw_tactile_pill(ui.p, r.inset(2., 3.), st.material());
                 r = r.inset(6., 0.);
-                let hit = rect(r.x, r.y + 1.0, r.w - 60.0, h - 2.0);
+                let hit = rect(r.x, r.y + 1.0, r.w - 30.0, h - 2.0);
                 ui.spot(hit, &format!("{}: {}. {}", n.app, n.title, n.body), 12.0, Act::NoteOpen(n.id));
                 r.cut_left(8.0);
                 ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
                 r.cut_left(10.0);
                 ui.icon_button(r.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
-                ui.right(&ago(st, n.at), rect(r.right() - 60.0, r.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
-                ui.text(&n.title, rect(r.x, r.y + 6.0, r.w - 64.0, 20.0), 13.0, 600, c.text);
-                let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
-                ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
+                ui.right(&ago(st, n.at), rect(r.right() - 88.0, r.y + 8.0, 84.0, 16.0), 11.5, 400, c.dim);
+                ui.text(&n.app, rect(r.x, r.y + 7.0, r.w - 92.0, 17.0), 11.5, 600, c.dim);
+                ui.text(&n.title, rect(r.x, r.y + 25.0, r.w, 20.0), 13.0, 600, c.text);
+                ui.text(&n.body.replace('\n', " "), rect(r.x, r.y + 46.0, r.w, 19.0), 12.0, 400, c.dim);
             }
-            ui.button(a.center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
         }
     }
 }

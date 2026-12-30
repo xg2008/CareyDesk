@@ -97,8 +97,14 @@ fn main() {
             ),
             "notes" => {
                 let _tx = notify::start(std::sync::Arc::new(|e| match e {
-                    notify::Event::Denied => println!("denied"),
-                    notify::Event::All(v, new) => println!("{} notes from {:?}, new {new:?}", v.len(), v.iter().map(|n| &n.app).collect::<Vec<_>>()),
+                    notify::Event::All(v, new, access) => {
+                        let mut kinds = std::collections::BTreeMap::new();
+                        for n in v.iter().filter(|n| n.is_t3()) {
+                            let kind = if n.id > u32::MAX as u64 { n.title.split(" · ").next().unwrap_or("T3") } else { "Toast" };
+                            *kinds.entry(kind).or_insert(0) += 1;
+                        }
+                        println!("{} notes, Windows access {access}, T3 {kinds:?}, new {new:?}", v.len());
+                    }
                 }));
                 wait(2500);
             }

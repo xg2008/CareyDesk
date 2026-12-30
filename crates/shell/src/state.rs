@@ -282,10 +282,10 @@ pub enum Act {
     /// Draw on a picture.
     TodoDone(usize),
     TodoDelete(usize),
-    NoteOpen(u32),
+    NoteOpen(u64),
     /// Show a thread of T3 Code.
     Agent(String),
-    NoteDismiss(u32),
+    NoteDismiss(u64),
     NotesClear,
     CopyCode,
     Day(Date),
@@ -732,6 +732,11 @@ impl State {
     }
     /// The app behind a notification. Some programs send theirs under a name of their own.
     pub fn sender(&self, n: &os::notify::Note) -> String {
+        if n.is_t3() {
+            if let Some(app) = self.t3() {
+                return app.id.clone();
+            }
+        }
         let (id, name) = (&n.aumid, &n.app);
         let under = |a: &str| id.strip_prefix(a).is_some_and(|r| r.starts_with('.'));
         let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));

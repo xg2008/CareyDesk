@@ -1,4 +1,5 @@
 //! Notifications that other apps show.
+mod t3;
 use crate::sqlite::Db;
 use crate::Post;
 use smooth_core::toast::{face, lines, link, Face};
@@ -13,7 +14,7 @@ use windows::UI::Notifications::*;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
-    pub id: u32,
+    pub id: u64,
     pub app: String,
     pub aumid: String,
     pub title: String,
@@ -26,15 +27,13 @@ pub struct Note {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    /// Windows does not let us read them.
-    Denied,
     /// Everything there is, and which of it is new.
-    All(Vec<Note>, Vec<u32>),
+    All(Vec<Note>, Vec<u64>, bool),
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Cmd {
     Look,
-    Remove(u32),
+    Remove(u64),
     Clear,
 }
 
@@ -52,7 +51,7 @@ fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
         let mut lines = lines(&xml);
         let title = if lines.is_empty() { String::new() } else { lines.remove(0) };
         out.push(Note {
-            id: *id,
+            id: u64::from(*id),
             app: known.iter().find(|n| n.aumid == sender).map_or_else(|| crate::apps::sender_name(&sender), |n| n.app.clone()),
             aumid: sender,
             title,
@@ -79,7 +78,7 @@ fn ask(n: &UserNotification) -> Result<Note> {
     }
     let title = if lines.is_empty() { String::new() } else { lines.remove(0) };
     Ok(Note {
-        id: n.Id()?,
+        id: u64::from(n.Id()?),
         app: info.as_ref().and_then(|i| i.DisplayInfo().ok()?.DisplayName().ok()).map(|s| s.to_string()).unwrap_or_default(),
         aumid: info.and_then(|i| i.AppUserModelId().ok()).map(|s| s.to_string()).unwrap_or_default(),
         title,
@@ -112,59 +111,115 @@ fn windows_update_reminders() {
     assert!(!update_prompt("微信", "联系人", "讨论 Windows Update"));
 }
 
+fn identifies_t3(s: &str) -> bool {
+    let value = s.to_ascii_lowercase().replace([' ', '-', '_', '.'], "");
+    value.contains("t3code") || value == "t3"
+}
+
+pub fn t3_window(w: &crate::wins::Win) -> bool {
+    let exe = crate::util::file_stem(&w.exe);
+    identifies_t3(&w.aumid) || identifies_t3(&exe) || (exe.eq_ignore_ascii_case("electron") && identifies_t3(&w.title))
+}
+
+impl Note {
+    pub fn is_t3(&self) -> bool {
+        self.app == t3::APP
+    }
+    fn normalize(&mut self) -> bool {
+        if self.title.trim().is_empty() && self.body.trim().is_empty() {
+            return false;
+        }
+        let sender = format!("{} {}", self.aumid, self.app);
+        let generic = sender.trim().is_empty() || ["electron", "chrome", "firefox", "edge", "browser", "brave", "opera"].iter().any(|s| sender.to_ascii_lowercase().contains(s));
+        if identifies_t3(&self.aumid)
+            || identifies_t3(&self.app)
+            || self.link.as_ref().is_some_and(|l| l.starts_with("t3code://"))
+            || generic && (identifies_t3(&self.title) || identifies_t3(&self.body))
+        {
+            self.app = t3::APP.into();
+            self.aumid = t3::ID.into();
+            true
+        } else {
+            !update_prompt(&sender, &self.title, &self.body)
+        }
+    }
+}
+
+#[derive(Default)]
+struct Toasts {
+    notes: Vec<Note>,
+    looked: Option<Vec<u32>>,
+    late: u32,
+}
+impl Toasts {
+    fn refresh(&mut self, l: &UserNotificationListener) {
+        let Ok(list) = l.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()) else { return };
+        let ids: Vec<u32> = (&list).into_iter().filter_map(|n| n.Id().ok()).collect();
+        if self.looked.as_ref() == Some(&ids) {
+            return;
+        }
+        let mut now = match read(&ids, &self.notes) {
+            Some(v) => v,
+            None if self.late < 5 => {
+                self.late += 1;
+                return;
+            }
+            None => list.into_iter().filter_map(|n| ask(&n).ok()).collect(),
+        };
+        self.late = if now.len() < ids.len() && self.late < 5 { self.late + 1 } else { 0 };
+        self.looked = (self.late == 0).then_some(ids);
+        now.retain_mut(Note::normalize);
+        self.notes = now;
+    }
+}
+
 pub fn start(post: Post<Event>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     crate::util::thread("notifications", move || {
-        let Ok(l) = UserNotificationListener::Current() else { return post(Event::Denied) };
-        let allowed = |s: Result<UserNotificationListenerAccessStatus>| s.is_ok_and(|s| s == UserNotificationListenerAccessStatus::Allowed);
-        if !allowed(l.GetAccessStatus()) && !allowed(l.RequestAccessAsync().and_then(|a| a.join())) {
-            post(Event::Denied);
+        let listener = UserNotificationListener::Current().ok();
+        let allowed = |l: &UserNotificationListener| l.GetAccessStatus().is_ok_and(|s| s == UserNotificationListenerAccessStatus::Allowed);
+        if let Some(l) = listener.as_ref().filter(|l| !allowed(l)) {
+            let _ = l.RequestAccessAsync();
         }
+        let mut inbox = t3::Inbox::new(crate::util::data_dir().join("dismissed-t3-notes.json"));
+        let mut windows = Toasts::default();
         let mut last: Vec<Note> = vec![];
-        // What there was at the last look, words or not.
-        let (mut looked, mut late): (Vec<u32>, u32) = (vec![], 0);
-        let mut seen: Option<HashSet<u32>> = None;
+        let mut previous_access = None;
         loop {
-            // The change event only works for packaged apps, so look every now and then.
-            // One look costs well under a millisecond when nothing changed.
-            match rx.recv_timeout(Duration::from_millis(1500)) {
+            let listener = listener.as_ref().filter(|l| allowed(l));
+            let access = listener.is_some();
+            if let Some(l) = listener {
+                windows.refresh(l);
+            } else {
+                windows = Toasts::default();
+            }
+            inbox.poll();
+            let now = inbox.merge(&windows.notes, crate::util::now());
+            if now != last || previous_access != Some(access) {
+                let seen: HashSet<_> = last.iter().map(|n| n.id).collect();
+                // The agents worker already handles desktop alerts for projected runs.
+                let new = now.iter().filter(|n| previous_access == Some(true) && n.id <= u32::MAX as u64 && !seen.contains(&n.id)).map(|n| n.id).collect();
+                last = now.clone();
+                previous_access = Some(access);
+                post(Event::All(now, new, access));
+            }
+            match rx.recv_timeout(Duration::from_secs(2)) {
                 Ok(Cmd::Remove(id)) => {
-                    let _ = l.RemoveNotification(id);
+                    if let Some(n) = last.iter().find(|n| n.id == id) {
+                        inbox.dismiss(n, &windows.notes);
+                    }
+                    if let (Some(l), Ok(id)) = (listener, u32::try_from(id)) {
+                        let _ = l.RemoveNotification(id);
+                    }
                 }
                 Ok(Cmd::Clear) => {
-                    let _ = l.ClearNotifications();
+                    inbox.clear(&windows.notes);
+                    if let Some(l) = listener {
+                        let _ = l.ClearNotifications();
+                    }
                 }
                 Ok(Cmd::Look) | Err(RecvTimeoutError::Timeout) => {}
                 Err(_) => break,
-            }
-            if !allowed(l.GetAccessStatus()) {
-                continue;
-            }
-            let Ok(list) = l.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()) else { continue };
-            let ids: Vec<u32> = (&list).into_iter().filter_map(|n| n.Id().ok()).collect();
-            if seen.is_some() && ids.len() == looked.len() && ids.iter().all(|i| looked.contains(i)) {
-                continue;
-            }
-            let mut now = match read(&ids, &last) {
-                Some(v) => v,
-                None if late < 5 => {
-                    late += 1;
-                    continue;
-                }
-                None => list.into_iter().filter_map(|n| ask(&n).ok()).collect(),
-            };
-            // One that is not written down yet is there the next time. If it never is, that is that.
-            late = if now.len() < ids.len() && late < 5 { late + 1 } else { 0 };
-            looked = if late == 0 { ids } else { vec![] };
-            now.retain(|n| (!n.title.is_empty() || !n.body.is_empty()) && !update_prompt(&format!("{} {}", n.aumid, n.app), &n.title, &n.body));
-            now.sort_by_key(|n| std::cmp::Reverse(n.at));
-            let ids: HashSet<u32> = now.iter().map(|n| n.id).collect();
-            // What was there before we started is not news.
-            let new = seen.as_ref().map_or(vec![], |s| ids.difference(s).copied().collect());
-            seen = Some(ids);
-            if now != last {
-                last = now.clone();
-                post(Event::All(now, new));
             }
         }
     });

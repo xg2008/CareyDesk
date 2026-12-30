@@ -15,11 +15,11 @@ using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle("CareyDesk v2.30 Setup")]
+[assembly: AssemblyTitle("CareyDesk v2.31 Setup")]
 [assembly: AssemblyProduct("CareyDesk")]
-[assembly: AssemblyVersion("2.3.0.0")]
-[assembly: AssemblyFileVersion("2.3.0.0")]
-[assembly: AssemblyInformationalVersion("2.30")]
+[assembly: AssemblyVersion("2.3.1.0")]
+[assembly: AssemblyFileVersion("2.3.1.0")]
+[assembly: AssemblyInformationalVersion("2.31")]
 [assembly: AssemblyCopyright("Based on Smooth by Szymon / fursonek, GPL-3.0-only")]
 
 namespace CareyDeskInstaller
@@ -59,7 +59,7 @@ namespace CareyDeskInstaller
     internal sealed class Setup
     {
         internal const string AppName = "CareyDesk";
-        internal const string AppVersion = "2.30";
+        internal const string AppVersion = "2.31";
         private const string Publisher = "CareyDesk contributors";
         private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\CareyDesk";
         private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";

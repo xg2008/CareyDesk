@@ -317,6 +317,18 @@ impl App {
                 let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
                 self.dismiss(id);
                 match note {
+                    Some(n) if n.is_t3() => {
+                        if let Some(hwnd) = self.st.wins.iter().find(|w| notify::t3_window(w)).map(|w| w.hwnd) {
+                            self.close(false);
+                            wins::activate(hwnd);
+                        } else if let Some(id) = self.st.t3().map(|app| app.id.clone()) {
+                            self.show(&id);
+                        } else if let Some(link) = n.link {
+                            self.act(Act::Url(link), at);
+                        } else {
+                            self.launch(n.aumid, false);
+                        }
+                    }
                     Some(notify::Note { link: Some(l), .. }) => self.act(Act::Url(l), at),
                     Some(n) if !n.aumid.is_empty() => self.show(&self.st.sender(&n)),
                     _ => {}
@@ -857,7 +869,7 @@ impl App {
             self.close(true);
         }
     }
-    fn dismiss(&mut self, id: u32) {
+    fn dismiss(&mut self, id: u64) {
         if id != 0 {
             let _ = self.to.notes.send(notify::Cmd::Remove(id));
             self.st.notes.retain(|n| n.id != id);

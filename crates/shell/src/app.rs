@@ -2177,9 +2177,8 @@ impl App {
 
     fn notes(&mut self, e: notify::Event) {
         match e {
-            notify::Event::Denied => self.st.notes_denied = true,
-            notify::Event::All(v, new) => {
-                self.st.notes_denied = false;
+            notify::Event::All(v, new, access) => {
+                self.st.notes_denied = !access;
                 self.st.notes = v;
                 self.st.sync_read();
                 // Pictures of people go when their messages do.

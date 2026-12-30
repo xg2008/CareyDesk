@@ -37,33 +37,46 @@ pub fn draw_tactile_pill(p: &Painter, r: Rect, m: MaterialTheme) {
     relief(p, r, m, r.h.min(r.w) * 0.5)
 }
 
-pub fn relief(p: &Painter, r: Rect, m: MaterialTheme, q: f32) {
+pub const DEPTH: f32 = 0.42;
+pub const CARD_RADIUS: f32 = 8.;
+
+pub fn relief_colors(m: MaterialTheme) -> (Color, Color, Color) {
     let (edge, hi, lo) = match m {
         MatteObsidian => (0x515966, 0x353b47, 0x20232c),
         PorcelainWhite => (0xd4d9e2, 0xffffff, 0xe7ebf2),
         TranslucentFrost => (0x9abedc, 0x68829e, 0x293951),
     };
+    let a = if m == TranslucentFrost { 0.55 } else { 1. };
+    (rgb(edge).alpha(0.72), rgb(hi).alpha(a), rgb(lo).alpha(a))
+}
+
+pub fn relief(p: &Painter, r: Rect, m: MaterialTheme, q: f32) {
+    let (edge, hi, lo) = relief_colors(m);
     for i in 1..=3 {
-        let s = i as f32 * 0.42;
+        let s = i as f32 * DEPTH;
         p.fill(r.inset(-s, -s).offset(0., s), q + s, Color::BLACK.alpha(0.042));
     }
-    let a = if m == TranslucentFrost { 0.55 } else { 1. };
-    p.fill_gradient(r, q, &[(0., rgb(hi).alpha(a)), (0.58, rgb(hi).mix(rgb(lo), 0.68).alpha(a)), (1., rgb(lo).alpha(a))], false);
-    p.stroke(r, q, 0.75, rgb(edge).alpha(0.72));
+    p.fill_gradient(r, q, &[(0., hi), (0.58, hi.mix(lo, 0.68)), (1., lo)], false);
+    p.stroke(r, q, 0.75, edge);
     p.line((r.x + q.min(r.w * 0.45), r.y + 0.8), (r.right() - q.min(r.w * 0.45), r.y + 0.8), 1. / p.scale, Color::WHITE.alpha(0.36));
 }
 
-pub fn draw_recessed_well(p: &Painter, r: Rect, m: MaterialTheme) {
-    let q = r.h.min(r.w) * 0.5;
+pub fn well_colors(m: MaterialTheme) -> (Color, Color, Color, Color) {
     let (shadow, mid, bottom, lip) = match m {
         MatteObsidian => (0x030409, 0x10131a, 0x2a3040, 0x818b9b),
         PorcelainWhite => (0xb0bbc9, 0xe4e9f1, 0xf8faff, 0xffffff),
         TranslucentFrost => (0x08152a, 0x324766, 0x6c94b6, 0xcfedff),
     };
     let a = if m == TranslucentFrost { 0.64 } else { 1. };
-    p.fill_gradient(r, q, &[(0., rgb(shadow)), (0.56, rgb(mid).alpha(a)), (1., rgb(lip))], false);
+    (rgb(shadow), rgb(mid).alpha(a), rgb(bottom).alpha(a), rgb(lip))
+}
+
+pub fn draw_recessed_well(p: &Painter, r: Rect, m: MaterialTheme) {
+    let q = r.h.min(r.w) * 0.5;
+    let (shadow, mid, bottom, lip) = well_colors(m);
+    p.fill_gradient(r, q, &[(0., shadow), (0.56, mid), (1., lip)], false);
     let inset = (q * 0.064).max(0.85);
-    p.fill_gradient(r.inset(inset, inset), q, &[(0., rgb(shadow).alpha(a)), (0.28, rgb(mid).alpha(a)), (0.72, rgb(mid).mix(rgb(bottom), 0.42).alpha(a)), (1., rgb(bottom).alpha(a))], false);
+    p.fill_gradient(r.inset(inset, inset), q, &[(0., shadow.alpha(mid.a)), (0.28, mid), (0.72, mid.mix(bottom, 0.42)), (1., bottom)], false);
     p.arc(r.cx(), r.cy(), q - inset * 0.6, inset * 0.68, 0.34, 0.66, Color::WHITE.alpha(if m == MatteObsidian { 0.23 } else { 0.82 }));
     if m == TranslucentFrost {
         p.arc(r.cx(), r.cy(), q - inset * 1.7, inset * 0.45, 0.38, 0.54, rgb(0xa3ecff).alpha(0.82));

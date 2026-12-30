@@ -1107,6 +1107,22 @@ mod tests {
         // Empty groups, reversed categories, manual override and a pin/run boundary in the same category.
         st.tasks = ["WPS", "ChatGPT", "Excel", "Gemini", "T3", "Chrome"].into_iter().enumerate().map(|(i, id)| Task { id: id.into(), pinned: i < 4, ..Default::default() }).collect();
         st.cfg.bar.drawer_groups.insert("Chrome".into(), "办公与文档".into());
+        let old = "old-pin";
+        st.apps.push(os::apps::App { id: old.into(), name: "代理".into(), target: r"X:\Apps\CareyClash.exe".into(), ..Default::default() });
+        st.cfg.bar.pins = Some(vec![old.into(), "CareyClash".into()]);
+        let running = "unknown-window";
+        st.owner.insert(904, running.into());
+        st.wins.push(os::wins::Win { hwnd: 904, title: "CareyClash".into(), aumid: String::new(), exe: "CareyClash.exe".into(), pid: 901, minimized: false, monitor: 1 });
+        st.tasks.extend(smooth_core::tasks::arrange(&mut vec![], st.pins(), &[(904, running.into())], &[]));
+        assert!(crate::drawer::identity(&st, old).is_some());
+        assert_eq!(crate::careydesk::find_careyclash_app_id(&st).as_deref(), Some(old));
+        let mut tray = os::tray::Icon::default();
+        tray.pin_key = "example".into();
+        tray.tip = "后台应用".into();
+        tray.image = Some(os::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
+        st.cfg.bar.tray_pins = vec![tray.pin_key.clone(), "careyclash".into()];
+        st.tray = vec![tray.clone(), tray];
+        st.tray[1].pin_key = "careyclash".into();
         for grouped in [true, false] {
             st.cfg.bar.group_apps = grouped;
             let bar = layout::islands(&st, &gfx.shared, &mut ctx)[0].1;
@@ -1115,6 +1131,16 @@ mod tests {
             for scale in [1., 1.25, 1.5, 1.75, 2., 2.25, 2.5, 2.75, 3.] {
                 gfx.offscreen((bar.w * scale).ceil() as u32, (bar.h * scale).ceil() as u32, scale, |p| {
                     let out = view(p, &st, ctx, &What::Island(Island::Apps), p.area());
+                    assert_eq!(out.spots.iter().filter(|s| matches!(s.act, Act::Tray(_))).count(), 1);
+                    assert_eq!(out.spots.iter().filter(|s| matches!(s.act, Act::CareyClash)).count(), 1);
+                    for spot in &out.spots {
+                        let tip = spot.tip.as_deref().unwrap();
+                        assert!(tip.lines().count() >= 3, "{tip}");
+                        assert!(tip.contains("\n左键点击：") && tip.contains("\n右键点击："));
+                        if matches!(spot.act, Act::App(_)) {
+                            assert!(tip.contains("打开、前置或再次点击最小化") && tip.contains("开关未读红点"));
+                        }
+                    }
                     let buttons: Vec<_> = out.spots.iter().filter(|s| s.drag.is_some()).collect();
                     let ids = buttons.iter().map(|s| s.drag.as_deref().unwrap()).collect::<Vec<_>>();
                     assert_eq!(ids, if grouped { ["T3", "Gemini", "ChatGPT", "WPS", "Excel", "Chrome"] } else { ["WPS", "ChatGPT", "Excel", "Gemini", "T3", "Chrome"] });
@@ -1241,7 +1267,50 @@ mod tests {
                 let (w, h) = (row[0].1.w, row[0].1.h);
                 gfx.offscreen((w * scale).ceil() as u32, (h * scale).ceil() as u32, scale, |p| {
                     let out = view(p, &st, ctx, &What::Island(Island::Apps), rect(0.0, 0.0, w, h));
+                    for spot in &out.spots {
+                        let tip = spot.tip.as_ref().unwrap_or_else(|| panic!("no tooltip for {}", spot.label));
+                        let lines: Vec<_> = tip.lines().collect();
+                        assert!(lines.len() >= 3, "{tip}");
+                        assert!(!lines[0].is_empty());
+                        assert!(lines[1].starts_with("左键点击：") && lines[2].starts_with("右键点击："));
+                        let expected = match &spot.alt {
+                            Act::Open(What::Menu(Menu::Bar | Menu::Music)) => "CareyDesk 菜单",
+                            Act::Open(What::Menu(Menu::Clash)) => "完全退出 CareyClash",
+                            Act::Open(What::Menu(Menu::App(_))) => "调整分类",
+                            Act::Open(What::Menu(Menu::Bin)) => "清空回收站",
+                            Act::Open(What::Menu(Menu::Files)) => "系统资源管理器",
+                            Act::Open(What::Menu(Menu::Layout)) => "记住当前屏幕布局",
+                            Act::TrayMenu(_) => "托盘菜单",
+                            _ => panic!("unexpected binding for {}", spot.label),
+                        };
+                        assert!(lines[2].contains(expected), "{tip}");
+                        let size = views::size(&st, &gfx.shared, ctx, &What::Tip(tip.clone()));
+                        let trigger = spot.r.offset(row[0].1.x, row[0].1.y);
+                        let popup = layout::popover(&st, ctx, trigger, size);
+                        assert!(popup.h >= size.1 - 0.01 && popup.bottom() < row[0].1.y);
+                        assert!(popup.x >= 8. && popup.right() <= ctx.w - 7.99);
+                        assert!((popup.cx() - trigger.cx().clamp(8. + popup.w / 2., ctx.w - 8. - popup.w / 2.)).abs() * scale < 0.001);
+                    }
                     let slots: Vec<_> = out.spots.iter().filter(|s| !matches!(s.act, Act::Media(_))).collect();
+                    let k = slots.iter().position(|s| matches!(s.act, Act::CareyClash)).unwrap();
+                    assert!(matches!(slots[k - 3].act, Act::Toggle(What::Quick(Quick::Main))));
+                    assert!(matches!(slots[k - 2].act, Act::Toggle(What::Widget(Island::DeskIme))));
+                    assert!(matches!(slots[k + 2].act, Act::Toggle(What::Home)));
+                    assert!(matches!(slots[k + 3].act, Act::ReturnDesktop));
+                    assert!(matches!(slots[k - 1].act, Act::Toggle(What::Quick(Quick::Wifi))));
+                    assert!(matches!(slots[k + 1].act, Act::Toggle(What::Quick(Quick::Sound))));
+                    assert!(matches!(slots[k].alt, Act::Open(What::Menu(Menu::Clash))));
+                    assert_eq!(slots[k].tip.as_deref(), Some("CareyClash 代理\n左键点击：在图标正上方打开或收起 CareyClash 界面\n右键点击：打开快捷菜单或完全退出 CareyClash"));
+                    let icon = out.clash_icon.unwrap();
+                    assert!((icon.cx() - slots[k].r.cx()).abs() * scale < 0.001);
+                    let [net, clash, sound] = [k - 1, k, k + 1].map(|i| crate::surface::px(slots[i].r, scale));
+                    assert!(net.right() <= clash.x && clash.right() <= sound.x);
+                    assert_eq!(net.cy(), clash.cy());
+                    assert_eq!(clash.cy(), sound.cy());
+                    let menu = What::Menu(Menu::Clash);
+                    let from = slots[k].r.offset(row[0].1.x, row[0].1.y);
+                    let popup = layout::popover(&st, ctx, from, views::size(&st, &gfx.shared, ctx, &menu));
+                    assert!((popup.cx() - from.cx()).abs() < 0.01 && popup.bottom() < row[0].1.y);
                     let coords: Vec<_> = slots.iter().map(|s| s.r).collect();
                     assert!(matches!(slots[0].act, Act::Music | Act::Toggle(What::Player { fullscreen: false })));
                     assert!(matches!(slots[1].act, Act::Drawer));
@@ -1251,14 +1320,14 @@ mod tests {
                     assert!(matches!(slots[5].alt, Act::Open(What::Menu(Menu::Bin))));
                     assert!(coords[..6].windows(2).all(|r| r[0].right() < r[1].x));
                     assert!(matches!(slots.last().unwrap().act, Act::ReturnDesktop));
-                    assert_eq!(slots.last().unwrap().tip.as_deref(), Some("回桌面 (Alt + `)"));
+                    assert!(slots.last().unwrap().tip.as_deref().unwrap().starts_with("回桌面 (Alt + `)\n左键点击："));
                     for trigger in &slots {
                         if let Act::Toggle(page) = &trigger.act {
                             let from = trigger.r.offset(row[0].1.x, row[0].1.y);
                             let size = views::size(&st, &gfx.shared, ctx, page);
                             let popup = layout::popover(&st, ctx, from, size);
                             assert_eq!(popup.bottom(), row[0].1.y - 10.0);
-                            assert_eq!(popup.cx(), from.cx().clamp(8.0 + popup.w / 2.0, ctx.w - 8.0 - popup.w / 2.0));
+                            assert!((popup.cx() - from.cx().clamp(8.0 + popup.w / 2.0, ctx.w - 8.0 - popup.w / 2.0)).abs() * scale < 0.001);
                         }
                     }
                     assert!(slots.iter().any(|s| matches!(s.act, Act::Toggle(What::Home))));

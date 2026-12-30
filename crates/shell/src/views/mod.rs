@@ -2,6 +2,7 @@
 pub mod bar;
 pub mod clips;
 pub mod desktop_widgets;
+pub(crate) mod dock_tip;
 pub mod home;
 pub mod launcher;
 pub mod menu;
@@ -215,9 +216,15 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
-        What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
+        What::Windows(id) => {
+            let (w, h) = widgets::size(st, ctx, w);
+            let tip = dock_tip::size(sh, &dock_tip::application(st, id), ctx.w - 2. * crate::layout::MARGIN);
+            (w.max(tip.0), h + tip.1)
+        }
+        What::Widget(_) | What::Weather => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
+        What::Tip(t) if t.contains('\n') => dock_tip::size(sh, t, ctx.w - 2. * crate::layout::MARGIN),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
         What::Welcome(_) => welcome::SIZE,
@@ -234,7 +241,7 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 }
 
 pub fn tactile(w: &What) -> bool {
-    matches!(w, What::Home | What::Drawer | What::DrawerEdit(..) | What::Settings(_) | What::PowerDialog(_) | What::ConfirmUninstall | What::Menu(_) | What::Clips)
+    matches!(w, What::Tip(t) if t.contains('\n')) || matches!(w, What::Windows(_) | What::Home | What::Drawer | What::DrawerEdit(..) | What::Settings(_) | What::PowerDialog(_) | What::ConfirmUninstall | What::Menu(_) | What::Clips)
 }
 
 fn panel_style(ui: &mut Ui, w: &What) {
@@ -250,6 +257,7 @@ pub fn radius(w: &What, _h: f32) -> f32 {
         What::TopIsland(_) => _h / 2.0,
         What::Island(_) => _h * 0.46,
         What::Menu(_) => 16.,
+        What::Tip(t) if t.contains('\n') => 14.,
         _ if tactile(w) => 24.,
         What::Carried(_) => 8.0,
         What::Tip(_) => 6.0,
@@ -323,6 +331,7 @@ fn draw_page(ui: &mut Ui, w: &What) {
         What::Quick(q) => quick::draw(ui, *q),
         What::Widget(_) | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
         What::Menu(m) => menu::draw(ui, m),
+        What::Tip(t) if t.contains('\n') => dock_tip::draw(ui, t, ui.p.area()),
         What::Tip(t) => {
             let mut a = ui.p.area();
             if let Some(c) = swatch(t) {

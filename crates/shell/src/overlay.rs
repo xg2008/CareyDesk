@@ -411,7 +411,13 @@ impl Overlay {
         // A running app or status chip can appear while a dock menu is open. Follow the
         // actual button after reflow, without moving a drawer menu or a pointer menu.
         if let Some(p) = menu.as_mut().filter(|p| p.from.w > 0. && !p.top) {
-            if let What::Menu(Menu::App(id) | Menu::AppGroup(id)) = &p.what {
+            if let What::Menu(Menu::Clash) = &p.what {
+                if let Some(dock) = self.surface(Slot::Bar(Island::Apps)) {
+                    if let Some(icon) = dock.page.out.clash_icon {
+                        p.from = icon.offset(dock.rect.x, dock.rect.y);
+                    }
+                }
+            } else if let What::Menu(Menu::App(id) | Menu::AppGroup(id)) = &p.what {
                 if let Some((_, dock)) = self.bar.iter().find(|(i, _)| *i == Island::Apps) {
                     if let Some(button) = dock.page.out.spots.iter().find(|s| s.drag.as_ref() == Some(id)) {
                         p.from = button.r.offset(dock.rect.x, dock.rect.y);

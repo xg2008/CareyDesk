@@ -165,6 +165,8 @@ pub struct Out {
     #[cfg(test)]
     pub group_rules: Vec<Rect>,
     pub spots: Vec<Spot>,
+    /// Painted glyph in dock-local DIPs, excluding hit padding.
+    pub clash_icon: Option<Rect>,
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
     pub caret: Option<Rect>,
@@ -228,7 +230,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         h
     }
     pub fn card(&self, r: Rect) {
-        self.p.fill(r, 8.0, self.c.card);
+        self.p.fill(r, crate::tactile3d::CARD_RADIUS, self.c.card);
     }
     /// Make an area clickable.
     pub fn spot(&mut self, r: Rect, label: &str, glow: f32, act: Act) -> &mut Spot {

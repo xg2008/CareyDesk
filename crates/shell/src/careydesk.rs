@@ -514,28 +514,6 @@ fn tracked_windows() -> &'static Mutex<HashMap<DockToolKind, TrackedWin>> {
     MAP.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Write CareyClash's exact dock-icon anchor coordinates to `%APPDATA%\CareyDesk\clash-anchor.json`
-/// so CareyClash v1.03 natively embeds itself centered directly above its CareyDesk icon!
-fn write_clash_anchor(anchor: AnchorPx) {
-    let roaming = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(util::data_dir);
-    let dir = roaming.join("CareyDesk");
-    let _ = std::fs::create_dir_all(&dir);
-    let ts = util::now();
-    let json = serde_json::json!({
-        "iconCx": anchor.icon_cx,
-        "barTop": anchor.bar_top,
-        "screenLeft": anchor.work_left,
-        "screenTop": anchor.work_top,
-        "screenWidth": anchor.work_right - anchor.work_left,
-        "screenHeight": anchor.work_bottom - anchor.work_top,
-        "workLeft": anchor.work_left,
-        "workTop": anchor.work_top,
-        "workRight": anchor.work_right,
-        "updatedAt": ts
-    });
-    let _ = std::fs::write(dir.join("clash-anchor.json"), json.to_string());
-}
-
 fn match_dock_tool_title(title: &str, exe: &str) -> Option<DockToolKind> {
     let low_exe = exe.to_lowercase();
     let is_browser = low_exe.ends_with("firefox.exe") || low_exe.ends_with("msedge.exe") || low_exe.ends_with("chrome.exe");
@@ -621,15 +599,12 @@ fn find_all_dock_tool_windows() -> Vec<(DockToolKind, windows::Win32::Foundation
     }
 }
 
+pub fn clash_tray(t: &tray::Icon) -> bool {
+    t.tip.to_ascii_lowercase().contains("careyclash") || t.pin_key.to_ascii_lowercase().contains("careyclash")
+}
+
 pub fn find_careyclash_tray(st: &State) -> Option<tray::Icon> {
-    st.tray
-        .iter()
-        .find(|t| {
-            let tip = t.tip.to_lowercase();
-            let key = t.pin_key.to_lowercase();
-            tip.contains("careyclash") || key.contains("careyclash")
-        })
-        .cloned()
+    st.tray.iter().find(|t| clash_tray(t)).cloned()
 }
 
 pub fn find_careyclash_app_id(st: &State) -> Option<String> {
@@ -722,7 +697,6 @@ pub fn open_dock_tool(
 #[derive(Clone, Debug)]
 pub enum DockItem {
     App(String),
-    CareyClash,
     AiUsage,
 }
 
@@ -1139,19 +1113,13 @@ fn compute_all_island_items(st: &State, monitor: isize) -> HashMap<Island, Vec<D
         }
     }
 
-    // 2. DeskWork (Carey series on bar): ONLY CareyClash + AI Usage (CareyDock/Workbench/MediaDock live inside "问候语"!)
-    map.insert(Island::DeskWork, vec![DockItem::CareyClash, DockItem::AiUsage]);
+    // CareyClash belongs exclusively to the status controls.
+    map.insert(Island::DeskWork, vec![DockItem::AiUsage]);
 
     // 3. Apps: other currently running open windows not already in any category box
     let mut others = Vec::new();
     for t in st.tasks_on(monitor) {
         if t.windows.is_empty() || seen.contains(&t.id) {
-            continue;
-        }
-        let name = st.app_name(&t.id).to_lowercase();
-        let exe = st.wins.iter().find(|w| t.windows.contains(&w.hwnd)).map(|w| w.exe.to_lowercase()).unwrap_or_default();
-        if name.contains("careyclash") || exe.ends_with("careyclash.exe") {
-            seen.insert(t.id);
             continue;
         }
         if seen.insert(t.id.clone()) {
@@ -1212,7 +1180,9 @@ pub fn island_items(st: &State, monitor: isize, kind: Island) -> Vec<DockItem> {
             *map = compute_all_island_items(st, monitor);
             *old_sig = sig;
         }
-        map.get(&kind).cloned().unwrap_or_default()
+        let mut items = map.get(&kind).cloned().unwrap_or_default();
+        items.retain(|i| !matches!(i, DockItem::App(id) if is_clash(st, id)));
+        items
     })
 }
 
@@ -1404,6 +1374,21 @@ pub fn start_projects_sync(link: &Link) {
     });
 }
 
+// Keep drawer entries launchable. Filter the dock after resolving shortcut and window aliases.
+pub fn is_clash(st: &State, id: &str) -> bool {
+    let named = |name: &str| {
+        let stem = Path::new(name).file_stem().and_then(|s| s.to_str()).unwrap_or(name);
+        stem.eq_ignore_ascii_case("CareyClash") || stem.to_ascii_lowercase().starts_with("careyclash ")
+    };
+    id.eq_ignore_ascii_case(ICON_CLASH)
+        || named(id)
+        || st.app(id).is_some_and(|a| named(&a.name) || clash_exe(&a.target))
+        || st.names.get(id).is_some_and(|name| named(name))
+        || st.wins.iter().any(|w| {
+            st.owner.get(&w.hwnd).is_some_and(|o| o == id) && (clash_exe(&w.exe) || w.exe.is_empty() && clash_title(&w.title))
+        })
+}
+
 pub fn clash_exe(path: &str) -> bool {
     Path::new(path).file_name().is_some_and(|n| n.eq_ignore_ascii_case("CareyClash.exe"))
 }
@@ -1447,7 +1432,6 @@ pub fn toggle_clash(anchor: AnchorPx, icon: Option<tray::Icon>, app: Option<Stri
                 return;
             }
         }
-        write_clash_anchor(anchor);
         if let Some(h) = main.filter(|&h| unsafe { IsIconic(util::hwnd(h)).as_bool() }) {
             wins::activate(h);
         } else if let Some(t) = icon.filter(|t| util::process_path(tray::owner_pid(t)).is_some_and(|p| clash_exe(&p))) {
@@ -1471,7 +1455,7 @@ pub fn toggle_clash(anchor: AnchorPx, icon: Option<tray::Icon>, app: Option<Stri
                 if GetWindowRect(w, &mut r).is_err() { return; }
                 let width = r.right - r.left;
                 let x = (anchor.icon_cx - width / 2).clamp(anchor.work_left + 8, (anchor.work_right - width - 8).max(anchor.work_left + 8));
-                let y = (anchor.bar_top - (r.bottom - r.top) - 10).max(anchor.work_top + 8);
+                let y = ((anchor.bar_top - crate::ui_bridge::GAP_PX).min(anchor.work_bottom) - (r.bottom - r.top)).max(anchor.work_top + 8);
                 let _ = SetWindowPos(w, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
                 if crate::desktop::visible(h) { wins::front(h); }
             }

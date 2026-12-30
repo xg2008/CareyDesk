@@ -49,7 +49,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::DeskAi => (420.0, (PAD * 2.0 + 36.0 + 3.0 * 74.0 + 16.0)),
             Island::DeskIme => (340.0, 232.0),
             Island::Apps => {
-                let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
+                let n = super::bar::tasks(st, ctx.monitor).len().saturating_sub(ctx.apps).max(1);
                 (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0))
             }
             _ => (300.0, 200.0),
@@ -642,6 +642,10 @@ fn app_windows(ui: &mut Ui, id: &str) {
     let (st, c) = (ui.st, ui.c);
     let list = st.windows_on(id, ui.ctx.monitor);
     let mut area = ui.p.area();
+    // Keep live previews and playback controls. Their footer is the same dock tooltip.
+    let text = super::dock_tip::application(st, id);
+    let (width, height) = super::dock_tip::size(ui.p.shared(), &text, ui.ctx.w - 2. * crate::layout::MARGIN);
+    super::dock_tip::draw(ui, &text, area.cut_bottom(height).center(width, height));
     let player = preview_player(st, id);
     if let Some(p) = player {
         let keys = area.cut_bottom(TRANSPORT).offset(0.0, -10.0);
@@ -650,10 +654,11 @@ fn app_windows(ui: &mut Ui, id: &str) {
         super::home::transport_keys(ui, keys, p.playing, p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next)));
     }
     let cols = preview_columns(ui.ctx);
+    let left = ((area.w - list.len().min(cols) as f32 * 236.) * 0.5 + 3.).max(0.);
     let rows = list.len().div_ceil(cols).max(1);
     let step = ((area.h - 20.0) / rows as f32).min(176.0);
     for (n, w) in list.iter().enumerate() {
-        let r = rect(13.0 + (n % cols) as f32 * 236.0, 13.0 + (n / cols) as f32 * step, PREVIEW.0, step - 6.0);
+        let r = rect(left + (n % cols) as f32 * 236.0, 13.0 + (n / cols) as f32 * step, PREVIEW.0, step - 6.0);
         let on = w.hwnd == st.active;
         if on {
             ui.p.fill(r, 15.0, c.accent.alpha(0.18));

@@ -120,7 +120,10 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.push(bad(g::STOP, "完全退出", Act::EndTask(id.clone())));
             v
         }
-        Menu::Clash => vec![bad(g::STOP, "完全退出", Act::EndTask(crate::careydesk::ICON_CLASH.into()))],
+        Menu::Clash => vec![
+            i(g::WINDOW, "打开/收起 CareyClash", Act::CareyClash),
+            bad(g::STOP, "完全退出 CareyClash", Act::EndTask(crate::careydesk::ICON_CLASH.into())),
+        ],
         Menu::DrawerTile(id) => {
             let key = id.clone();
             vec![
@@ -255,6 +258,14 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         q.cut_left(12.0);
         ui.text(&i.label, q, 13.0, 400, col);
     }
+}
+
+#[test]
+fn clash_menu_toggles_or_exits_only_the_desktop_app() {
+    let st = crate::render::demo(true, None, None);
+    let menu = items(&st, 1, &Menu::Clash);
+    let actions = menu.iter().flatten().map(|item| &item.act).collect::<Vec<_>>();
+    assert!(matches!(actions.as_slice(), [Act::CareyClash, Act::EndTask(id)] if id == crate::careydesk::ICON_CLASH));
 }
 
 #[test]

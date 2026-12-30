@@ -133,6 +133,9 @@ impl App {
             }
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
+                if matches!(m, Menu::Clash) {
+                    self.bridge.publish(&self.st, &self.screens, Some(at.monitor), None);
+                }
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
                     self.close(false);
@@ -167,7 +170,7 @@ impl App {
             }
             Act::Close => self.close(true),
 
-            Act::App(id) if self.is_clash(&id) => self.clash(at, front, down),
+            Act::App(id) if crate::careydesk::is_clash(&self.st, &id) => self.clash(at, front, down),
             Act::App(id) => self.app(&id, at.monitor, front),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), source.or(Some(at.from))),
             Act::Launch(id) => self.launch(id, false),
@@ -428,7 +431,7 @@ impl App {
             }
 
             Act::Tray(i) => {
-                if self.st.tray.get(i).is_some_and(|t| t.tip.to_lowercase().contains("careyclash") || t.pin_key.to_lowercase().contains("careyclash")) {
+                if self.st.tray.get(i).is_some_and(crate::careydesk::clash_tray) {
                     return self.clash(at, front, down);
                 }
                 if let Some(t) = self.st.tray.get(i) {
@@ -785,14 +788,12 @@ impl App {
     fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
-    fn is_clash(&self, id: &str) -> bool {
-        crate::careydesk::clash_exe(id)
-            || self.st.app(id).is_some_and(|a| crate::careydesk::clash_exe(&a.target))
-            || self.st.wins.iter().any(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id) && crate::careydesk::clash_exe(&w.exe))
-    }
     fn clash(&mut self, at: At, front: isize, down: Instant) {
         self.close(false);
-        crate::careydesk::toggle_clash(self.anchor_px(at), crate::careydesk::find_careyclash_tray(&self.st), crate::careydesk::find_careyclash_app_id(&self.st), down, front);
+        let icon = crate::careydesk::find_careyclash_tray(&self.st);
+        let app = crate::careydesk::find_careyclash_app_id(&self.st);
+        let toggle = move |anchor| crate::careydesk::toggle_clash(anchor, icon, app, down, front);
+        self.bridge.publish(&self.st, &self.screens, Some(at.monitor), Some(Box::new(toggle)));
     }
     fn app(&mut self, id: &str, monitor: isize, front: isize) {
         let mut handles = self.windows_of(id, monitor);

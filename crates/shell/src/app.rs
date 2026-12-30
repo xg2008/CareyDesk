@@ -175,6 +175,7 @@ pub struct App {
     host: isize,
     pub to: Services,
     pub screens: Vec<Overlay>,
+    pub bridge: crate::ui_bridge::Bridge,
     pub widgets: crate::desktop_widgets::DesktopWidgets,
     pub shown: Shown,
     pub dirty: u32,
@@ -336,6 +337,7 @@ impl App {
             host,
             to,
             screens: vec![],
+            bridge: crate::ui_bridge::Bridge::new(),
             widgets: Default::default(),
             drag_inputs: vec![],
             folder_scan: false,
@@ -552,6 +554,7 @@ impl App {
                 let _ = s.refresh(&self.st, self.motion, &self.shown, topic::ALL);
             }
         }
+        self.bridge.publish(&self.st, &self.screens, None, None);
         let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
         if std::mem::take(&mut self.reveal) {
             if let Some((n, slot)) = self.front() {

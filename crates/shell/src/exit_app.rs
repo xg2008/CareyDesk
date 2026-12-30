@@ -18,7 +18,7 @@ fn protected(path: &str) -> bool {
     matches!(basename(path).as_str(), "" | "explorer.exe" | "careydesk.exe" | "smooth-shell.exe" |
         "applicationframehost.exe" | "sihost.exe" | "shellexperiencehost.exe" | "startmenuexperiencehost.exe" |
         "dwm.exe" | "winlogon.exe" | "csrss.exe" | "svchost.exe" | "runtimebroker.exe" | "taskhostw.exe" |
-        "careyclashservice.exe")
+        "careyclashservice.exe" | "mihomo.exe")
 }
 
 fn close_folders() {
@@ -129,7 +129,9 @@ fn terminate(paths: HashSet<String>) -> Option<()> {
     }
     // A stale parent PID is not evidence of descent if the child is older than its alleged parent.
     let mut index = 0;
-    while index < tree.len() {
+    // The proxy core has its own lifecycle. Only close matching desktop executables,
+    // even when a launcher made a service or network helper a child of CareyClash.
+    while !names.contains("careyclash.exe") && index < tree.len() {
         let (parent, born) = (tree[index].pid, tree[index].born);
         for &(pid, ppid, _) in &rows {
             if ppid != parent || !visited.insert(pid) { continue; }
@@ -171,7 +173,7 @@ fn exit(paths: HashSet<String>, link: Link) {
 
 #[test]
 fn explorer_and_self_are_never_tree_targets() {
-    for s in [r"C:\Windows\EXPLORER.exe", "CareyDesk.exe", "CareyClashService.exe", "ApplicationFrameHost.exe"] {
+    for s in [r"C:\Windows\EXPLORER.exe", "CareyDesk.exe", "CareyClashService.exe", "mihomo.exe", "ApplicationFrameHost.exe"] {
         assert!(protected(s));
     }
     assert!(!protected("CareyClash.exe"));

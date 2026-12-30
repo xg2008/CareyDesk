@@ -1084,7 +1084,7 @@ impl Config {
         self.widgets.items.extend(DesktopWidgetKind::ALL.iter().filter(|k| !kinds.contains(k)).map(|&kind| DesktopWidgetPlacement { kind, ..Default::default() }));
         // Migrate legacy v2.0-v2.3.0 flat bar or standalone IME/AI islands to v2.3.1 categorized glass boxes
         self.bar.order.retain(|i| !matches!(i, Island::DeskFolders | Island::DeskIme | Island::Ai));
-        // Remove auto-pinned CareyClash from tray_pins since CareyClash now lives in DeskWork
+        // CareyClash owns a dedicated status button beside Sound.
         self.bar.tray_pins.retain(|k| !k.to_lowercase().contains("careyclash"));
         if !self.bar.order.contains(&Island::DeskWork) || self.bar.order.starts_with(&[Island::Pill, Island::DeskAi, Island::DeskWork]) {
             let extras: Vec<Island> = self

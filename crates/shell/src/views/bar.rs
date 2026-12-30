@@ -70,6 +70,9 @@ pub fn draw(ui: &mut Ui, i: Island) {
     if i == Island::Apps {
         ui.c = tactile3d::palette(st.material());
         dock(st, sh, ctx, Some(ui));
+        for spot in &mut ui.out.spots {
+            super::dock_tip::bind(st, spot);
+        }
         return;
     }
     if let Some(whole) = whole(st, i) {
@@ -229,7 +232,7 @@ pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
 }
 
 fn pinned_tray(st: &State) -> impl Iterator<Item = usize> + '_ {
-    st.cfg.bar.tray_pins.iter().filter_map(|key| st.tray.iter().position(|t| t.available() && t.pin_key == *key))
+    st.cfg.bar.tray_pins.iter().filter_map(|key| st.tray.iter().position(|t| t.available() && t.pin_key == *key && !crate::careydesk::clash_tray(t)))
 }
 
 fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
@@ -314,6 +317,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let status_sub = c.accent.mix(c.text, 0.52).alpha(0.88);
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
+                let clash = matches!(act, Act::CareyClash);
+                let status_icon = clash || matches!(act, Act::Toggle(What::Quick(Quick::Wifi | Quick::Sound)));
                 let from = f.x;
                 let pad = if compact { 4.0 } else { 8.0 };
                 if f.h == PILL_H && (st.cfg.bar.icon_style == IconStyle::Tactile3D || (st.cfg.bar.icon_style == IconStyle::Jelly3D && label != "工具与剪贴板")) {
@@ -321,7 +326,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         let mut measure = Flow { ui: None, sh: f.sh, c, x: 0., h: f.h };
                         draw(&mut measure);
                         let w = measure.x + pad * 2.;
-                        button_finish(ui, rect(from, 0., w, f.h).center(w - 3., 26.));
+                        let cell = rect(from, 0., w, f.h);
+                        if status_icon && st.cfg.bar.icon_style == IconStyle::Tactile3D {
+                            // The network slot can also contain microphone/camera indicators.
+                            let d = (17. + 2. * pad - 1.).min(26.);
+                            tactile3d::draw_recessed_well(ui.p, cell.center(d, d).offset((measure.x - 17.) * 0.5, 0.), st.material());
+                        } else {
+                            button_finish(ui, cell.center(w - 3., 26.));
+                        }
                     }
                 }
                 f.gap(pad);
@@ -330,10 +342,30 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 let r = rect(from, 4.0, f.x - from, f.h - 8.0);
                 if let Some(ui) = &mut f.ui {
                     let s = ui.spot(r, label, 8.0, act);
-                    s.alt = Act::Open(What::Menu(Menu::Bar));
+                    s.alt = Act::Open(What::Menu(if clash { Menu::Clash } else { Menu::Bar }));
                     s.detail = detail;
                 }
             };
+            if let Some(w) = &st.weather {
+                chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
+                    f.text(sky_glyph(w.sky, w.day), 14.0, 400, status_fg);
+                    if compact {
+                        return;
+                    }
+                    f.gap(5.0);
+                    f.text(&degrees(st, w.temp), 13.0, 600, status_fg);
+                });
+            }
+            if let Some(b) = &st.battery {
+                chunk(f, tr("Power"), format!("{}%", b.percent), Act::Toggle(What::Quick(Quick::Power)), &mut |f| {
+                    f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { status_fg });
+                    f.gap(3.0);
+                    if compact {
+                        return;
+                    }
+                    f.sized(&format!("{}%", b.percent), "88%", 12.5, 500, status_sub);
+                });
+            }
             // Quick settings hosts the full tray even when no icons have been pinned.
             {
                 chunk(f, tr("In the background"), tr("Quick settings").into(), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
@@ -358,16 +390,6 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text("大写", 10.5, 700, status_fg);
                 }
             });
-            if let Some(w) = &st.weather {
-                chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
-                    f.text(sky_glyph(w.sky, w.day), 14.0, 400, status_fg);
-                    if compact {
-                        return;
-                    }
-                    f.gap(5.0);
-                    f.text(&degrees(st, w.temp), 13.0, 600, status_fg);
-                });
-            }
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
             chunk(f, tr("Network"), now, Act::Toggle(What::Quick(Quick::Wifi)), &mut |f| {
                 if !st.in_use.microphone.is_empty() {
@@ -380,19 +402,21 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
                 f.icon(net_glyph(st), 15.0, if st.net.online { status_fg } else { status_sub });
             });
+            chunk(f, "CareyClash", "打开/收起 CareyClash".into(), Act::CareyClash, &mut |f| {
+                f.add(17., |ui, r| {
+                    // A crisp open C with the logo's warm and cool strokes, at the same cap height as Sound.
+                    let badge = r.center(15., 15.);
+                    ui.out.clash_icon = Some(badge);
+                    let (x, y) = (badge.cx(), badge.cy());
+                    ui.p.arc(x, y, 5.7, 3.4, 0.36, 1.14, c.text);
+                    for (from, to, color) in [(0.36, 0.59, 0x398bea), (0.59, 0.79, 0xe95346), (0.79, 1., 0xf9b732), (1., 1.14, 0x24b881)] {
+                        ui.p.arc(x, y, 5.7, 1.9, from, to, smooth_core::color::rgb(color));
+                    }
+                });
+            });
             chunk(f, tr("Sound"), percent(st.sound.volume), Act::Toggle(What::Quick(Quick::Sound)), &mut |f| {
                 f.icon(volume_glyph(st), 15.0, if st.sound.muted { status_sub } else { status_fg });
             });
-            if let Some(b) = &st.battery {
-                chunk(f, tr("Power"), format!("{}%", b.percent), Act::Toggle(What::Quick(Quick::Power)), &mut |f| {
-                    f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { status_fg });
-                    f.gap(3.0);
-                    if compact {
-                        return;
-                    }
-                    f.sized(&format!("{}%", b.percent), "88%", 12.5, 500, status_sub);
-                });
-            }
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             // Clicking Date & Clock restores Smooth's original Calendar/Schedule/Focus/Stash/Notifications panel!
             chunk(f, "工具与剪贴板", now, Act::Toggle(What::Home), &mut |f| {
@@ -554,6 +578,9 @@ fn grouped(st: &State, monitor: isize) -> Vec<(smooth_core::tasks::Task, usize)>
     let mut rows = Vec::new();
     let mut t3 = None;
     for task in st.tasks_on(monitor) {
+        if crate::careydesk::is_clash(st, &task.id) {
+            continue;
+        }
         let Some(auto) = drawer::identity(st, &task.id) else { continue };
         let k = if st.cfg.bar.group_apps {
             let Some(key) = drawer::placement(st, &names, &task.id, auto) else { continue };
@@ -640,7 +667,6 @@ fn player(ui: &mut Ui, r: Rect) {
     let label = greeting(st);
     let button = ui.spot(r, &label, 12.0, Act::Music);
     button.alt = Act::Open(What::Menu(Menu::Music));
-    button.tip = Some("打开默认音乐播放器".into());
     if let Some(t) = st.toast.as_ref().filter(|t| t.until > std::time::Instant::now() && (!st.cfg.alerts_in_top_island() || t.note.id == 0)) {
         if let To::Output(path) = &t.to {
             button.act = Act::Url(path.clone());
@@ -654,7 +680,6 @@ fn player(ui: &mut Ui, r: Rect) {
         ui.center(&format!("{}  {}", tr("Volume"), percent(v)), r, 13.0, 600, c.text);
     } else if let Some(code) = st.code.as_ref().filter(|k| !st.cfg.alerts_in_top_island() && k.until > std::time::Instant::now()) {
         button.act = Act::CopyCode;
-        button.tip = Some(tr("Copy").into());
         ui.center(&spaced(&code.digits), r, 15.0, 600, c.text);
     } else if let Some(t) = st.track.as_ref().filter(|t| t.playing || st.dock_paused) {
         let line = st.current_lyric_line().map(|l| l.text.as_str()).filter(|s| !s.is_empty()).unwrap_or(&t.title);
@@ -693,7 +718,6 @@ fn player(ui: &mut Ui, r: Rect) {
             }
             let s = ui.spot(a, title, 6.0, Act::Media(command));
             s.alt = Act::Open(What::Menu(Menu::Music));
-            s.tip = Some(title.into());
             if tactile {
                 s.pic = Some(MEDIA_KEY.into());
             }
@@ -756,7 +780,6 @@ fn dock(st: &State, sh: &Shared, ctx: Ctx, ui: Option<&mut Ui>) -> f32 {
             let a = r.inset(1.0, 7.0);
             let s = ui.spot(a, label, 9.0, act);
             s.alt = Act::Open(What::Menu(menu));
-            s.tip = Some(if label == "回收站" { format!("回收站 · {} 项 · {}", st.bin.count, bytes(st.bin.bytes)) } else { label.into() });
             if st.cfg.bar.icon_style == IconStyle::Tactile3D {
                 let kind = match label {
                     "App 抽屉" => Sculpture::CubeMatrix3x3,
@@ -822,7 +845,7 @@ fn dock(st: &State, sh: &Shared, ctx: Ctx, ui: Option<&mut Ui>) -> f32 {
         });
     }
     let rows = grouped(st, ctx.monitor);
-    if !rows.is_empty() {
+    if ctx.apps > 0 && !rows.is_empty() {
         split(&mut f);
     }
     icon_row(&mut f, st, ctx, Island::Apps, &rows);
@@ -838,8 +861,7 @@ fn dock(st: &State, sh: &Shared, ctx: Ctx, ui: Option<&mut Ui>) -> f32 {
     }
     island(&mut f, st, ctx, Island::Status);
     f.add(30.0, |ui, r| {
-        let s = ui.spot(r.inset(0.0, 6.0), "回桌面", 9.0, Act::ReturnDesktop);
-        s.tip = Some(if st.cfg.general.desktop_enabled { format!("回桌面 ({})", st.cfg.general.desktop_key) } else { st.desktop.label().into() });
+        ui.spot(r.inset(0.0, 6.0), "回桌面", 9.0, Act::ReturnDesktop);
         button_finish(ui, r.center(27., 26.));
         ui.p.icon(g::SCREEN, r, 15.0, ui.c.text);
     });
@@ -883,11 +905,10 @@ fn icon_row(f: &mut Flow, st: &State, ctx: Ctx, kind: Island, tasks: &[(smooth_c
                     let wins = st.windows_on(&id, ctx.monitor);
                     let on = wins.iter().any(|w| w.hwnd == st.active);
                     let alert = wins.iter().any(|w| st.attention.contains(&w.hwnd));
-                    let is_ai = crate::careydesk::is_ai_app_id(st, &id);
                     let hit_r = r.center(r.w + 8., (icon + 6.).max(34.));
                     let s = ui.spot(hit_r, &name, 7.0, Act::App(id.clone()));
                     s.alt = Act::Open(What::Menu(Menu::App(id.clone())));
-                    s.tip = Some(if is_ai { format!("{name}（右键查看项目与对话）") } else { name.clone() });
+                    s.tip = Some(super::dock_tip::application(st, &id));
                     s.drag = (kind == Island::Apps).then(|| id.clone());
                     s.pic = Some(id.clone());
                     let ir = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
@@ -933,21 +954,6 @@ fn icon_row(f: &mut Flow, st: &State, ctx: Ctx, kind: Island, tasks: &[(smooth_c
                         };
                         ui.out.sprites.push(Sprite { key: format!("dot:{id}"), r: rect(r.cx() - w / 2.0, r.bottom() - 5.5, w, 3.0), draw: Drawn::Dot(col), magnify: false });
                     }
-                });
-            }
-            crate::careydesk::DockItem::CareyClash => {
-                f.add(icon, |ui, r| {
-                    let hit_r = rect(r.x - 4.0, (r.h - 34.0) / 2.0, r.w + 8.0, 34.0);
-                    let s = ui.spot(hit_r, "CareyClash", 7.0, Act::CareyClash);
-                    s.alt = Act::Open(What::Menu(Menu::Clash));
-                    s.tip = Some("CareyClash（左键打开/收起）".into());
-                    s.pic = Some(crate::careydesk::ICON_CLASH.into());
-                    let ir = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
-                    let draw = match ui.st.icon(crate::careydesk::ICON_CLASH) {
-                        Some(b) => Drawn::Icon(b, 1.0),
-                        None => Drawn::Letter("C".into()),
-                    };
-                    ui.out.sprites.push(Sprite { key: crate::careydesk::ICON_CLASH.into(), r: ir, draw, magnify: true });
                 });
             }
             crate::careydesk::DockItem::AiUsage => {

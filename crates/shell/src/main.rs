@@ -39,6 +39,7 @@ mod sync;
 mod tactile3d;
 mod take;
 mod ui;
+mod ui_bridge;
 mod uia;
 mod update;
 mod views;

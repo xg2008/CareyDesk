@@ -214,6 +214,7 @@ fn clear_profile(dir: &Path) {
         "crash.txt",
         "ai-folders.json",
         "clash-anchor.json",
+        "ui-bridge.json",
     ] {
         let _ = std::fs::remove_file(dir.join(file));
     }

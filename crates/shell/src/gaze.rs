@@ -10,6 +10,7 @@ use windows_numerics::{Matrix4x4 as Mat, Vector3};
 type Point = [f32; 2];
 #[derive(Clone, Copy, serde::Deserialize, Debug, PartialEq)]
 pub struct Marks {
+    #[serde(alias = "face_center")]
     face: Point,
     nose: Point,
     chin: Point,
@@ -23,8 +24,8 @@ impl Marks {
         }
         let (key, defaults) = match theme {
             Theme::MatteObsidian => return None,
-            Theme::PorcelainWhite => ("whitegold", Self { face: [0.50, 0.429], nose: [0.50, 0.493], chin: [0.50, 0.585], left_eye: [0.454, 0.384], right_eye: [0.546, 0.384] }),
-            Theme::TranslucentFrost => ("shadow", Self { face: [0.50, 0.436], nose: [0.50, 0.506], chin: [0.50, 0.602], left_eye: [0.452, 0.393], right_eye: [0.548, 0.393] }),
+            Theme::PorcelainWhite => ("whitegold", Self { face: [0.5000, 0.4550], nose: [0.5000, 0.5500], chin: [0.5000, 0.6160], left_eye: [0.4355, 0.3830], right_eye: [0.5645, 0.3830] }),
+            Theme::TranslucentFrost => ("shadow", Self { face: [0.5000, 0.4550], nose: [0.5000, 0.5500], chin: [0.5000, 0.6160], left_eye: [0.4355, 0.3830], right_eye: [0.5640, 0.3830] }),
         };
         let sidecar = path.with_file_name("wallpaper-landmarks.json");
         let custom = sidecar

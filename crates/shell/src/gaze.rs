@@ -18,6 +18,9 @@ pub struct Marks {
     right_eye: Point,
 }
 impl Marks {
+    pub(crate) fn parse(json: &serde_json::Value, key: &str) -> Option<Self> {
+        serde_json::from_value::<Self>(json.get(key)?.clone()).ok().filter(Self::valid)
+    }
     pub fn load(theme: Theme, enabled: bool, path: &Path) -> Option<Self> {
         if !enabled {
             return None;
@@ -34,8 +37,15 @@ impl Marks {
             .filter(|f| f.is_file() && f.len() <= 65536)
             .and_then(|_| std::fs::read(sidecar).ok())
             .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-            .and_then(|json| serde_json::from_value::<Self>(json.get(key)?.clone()).ok())
-            .filter(Self::valid);
+            .and_then(|json| {
+                let exact = path.file_stem()?.to_str()?.to_ascii_lowercase();
+                if exact.starts_with(&format!("{key}_")) {
+                    if let Some(marks) = Self::parse(&json, &exact) {
+                        return Some(marks);
+                    }
+                }
+                Self::parse(&json, key)
+            });
         Some(custom.unwrap_or(defaults))
     }
     fn valid(&self) -> bool {
@@ -206,6 +216,23 @@ mod tests {
         assert_eq!(Marks::load(Theme::MatteObsidian, true, &image), None);
         std::fs::remove_file(file).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+    #[test]
+    fn exact_ratio_then_legacy_even_on_invalid_coordinates() {
+        let root = std::env::temp_dir().join(format!("carey-gaze-ratio-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("whitegold_32x9.png");
+        let file = root.join("wallpaper-landmarks.json");
+        let legacy = serde_json::json!({"face_center":[0.52,0.5],"nose":[0.51,0.55],"chin":[0.51,0.64],"left_eye":[0.45,0.43],"right_eye":[0.57,0.43]});
+        let mut json = serde_json::json!({"whitegold":legacy,"whitegold_32x9":legacy});
+        for (x, want) in [(0.49, 0.49), (-1., 0.52)] {
+            json["whitegold_32x9"]["face_center"][0] = x.into();
+            std::fs::write(&file, json.to_string()).unwrap();
+            assert_eq!(Marks::load(Theme::PorcelainWhite, true, &path).unwrap().face[0], want);
+            assert_eq!(Marks::load(Theme::PorcelainWhite, true, &root.join("whitegold_4x3.mp4")).unwrap().face[0], 0.52);
+            assert_eq!(Marks::load(Theme::PorcelainWhite, false, &path), None);
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn heavy_critical_response() {

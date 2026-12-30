@@ -450,25 +450,21 @@ fn rows(l: &mut List, p: Page) {
                     .map(|(s, v)| (s.to_owned(), v == wall, Act::Set(Rc::new(move |c| c.bar.wallpaper = v))));
                 l.ui.segments(row.inset(0., 4.), &items);
             }
+            l.toggle("播放动态壁纸", "关闭后仅使用静态图片", cfg.bar.wallpaper_video, |c| c.bar.wallpaper_video ^= true);
             l.toggle("白羊目光与下巴缓慢跟随鼠标（白金/半透版）", "", cfg.bar.gaze, |c| c.bar.gaze ^= true);
             if !l.dry {
-                let ready = crate::backdrop::resolve(slot).is_some();
+                let ready = crate::backdrop::resolve(slot, cfg.bar.wallpaper_video).is_some();
                 let label = match slot {
                     MatteObsidian => "黑金",
                     PorcelainWhite => "白金",
                     TranslucentFrost => "暗影",
                 };
                 let state = if ready { "已就绪" } else { "未安装，保留系统壁纸" };
-                l.button(&format!("壁纸包 · {label} · {state}"), "视频优先，支持 MP4、JPG、PNG 和 WebP", "导入本地壁纸", Act::Browse(crate::pick::Purpose::Wallpaper(slot)));
+                l.button(&format!("壁纸包 · {label} · {state}"), "支持 MP4、JPG、PNG 和 WebP", "导入本地壁纸", Act::Browse(crate::pick::Purpose::Wallpaper(slot)));
             } else {
                 l.a.cut_top(62.);
             }
-            l.button(
-                "CareyDesk-wallpapers.zip",
-                "可选资源包，解压至 CareyDesk 的 wallpapers 文件夹",
-                "从 Release 按需下载",
-                Act::Url(format!("https://github.com/{}/releases/latest", smooth_core::release::REPO)),
-            );
+            l.button("CareyDesk-wallpapers.zip", l.ui.st.pack_status, "从 Release 按需下载", Act::DownloadWallpapers);
             l.section("配套金属光标");
             let row = l.a.cut_top(44.);
             if !l.dry {

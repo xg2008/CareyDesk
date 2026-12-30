@@ -86,29 +86,48 @@ pub struct Release {
     pub page: String,
 }
 
+pub const WALLPAPERS: &str = "CareyDesk-wallpapers.zip";
+pub const WALL_LIMIT: u64 = 500_000_000;
+
+fn text(v: &Value, k: &str) -> String {
+    v.get(k).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+fn asset(file: &Value, limit: u64) -> Option<Asset> {
+    let asset = Asset {
+        name: text(file, "name"),
+        url: text(file, "browser_download_url"),
+        api: text(file, "url"),
+        size: file.get("size")?.as_u64()?,
+        sum: text(file, "digest").to_ascii_lowercase().strip_prefix("sha256:")?.into(),
+    };
+    let ours = asset.url.starts_with(&format!("https://github.com/{REPO}/releases/download/")) && asset.api.starts_with(&format!("https://api.github.com/repos/{REPO}/releases/assets/"));
+    let whole = asset.sum.len() == 64 && asset.sum.bytes().all(|b| b.is_ascii_hexdigit()) && (1..=limit).contains(&asset.size);
+    (ours && whole).then_some(asset)
+}
+
+// An optional pack may never relax the executable limit or prevent a shell update.
+pub fn wallpaper_assets(json: &str) -> Option<(Asset, Asset)> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let files = v.get("assets")?.as_array()?;
+    let find = |name: &str, limit| {
+        let mut matching = files.iter().filter(|a| a["name"] == name);
+        let result = asset(matching.next()?, limit)?;
+        matching.next().is_none().then_some(result)
+    };
+    Some((find(WALLPAPERS, WALL_LIMIT)?, find("SHA256SUMS.txt", 65536)?))
+}
+
 /// The answer of `/repos/…/releases/latest`. A release that lacks anything needed to check the file is none.
 pub fn read(json: &str) -> Option<Release> {
     let v: Value = serde_json::from_str(json).ok()?;
-    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     if ["draft", "prerelease"].iter().any(|k| v.get(k).and_then(Value::as_bool).unwrap_or(false)) {
         return None;
     }
     let files = v.get("assets")?.as_array()?;
-    let asset = |file: &Value| {
-        let asset = Asset {
-            name: text(file, "name"),
-            url: text(file, "browser_download_url"),
-            api: text(file, "url"),
-            size: file.get("size")?.as_u64()?,
-            sum: text(file, "digest").to_ascii_lowercase().strip_prefix("sha256:")?.into(),
-        };
-        let ours = asset.url.starts_with(&format!("https://github.com/{REPO}/releases/download/")) && asset.api.starts_with(&format!("https://api.github.com/repos/{REPO}/releases/assets/"));
-        let whole = asset.sum.len() == 64 && asset.sum.bytes().all(|b| b.is_ascii_hexdigit()) && (1..=LARGEST).contains(&asset.size);
-        (ours && whole).then_some(asset)
-    };
-    let file = asset(files.iter().find(|a| a["name"] == FILE)?)?;
+    let file = asset(files.iter().find(|a| a["name"] == FILE)?, LARGEST)?;
     let tools = match files.iter().find(|a| a["name"] == "CareyDesk-tools.zip") {
-        Some(a) => Some(asset(a)?),
+        Some(a) => Some(asset(a, LARGEST)?),
         None => None,
     };
     let page = text(&v, "html_url");
@@ -210,6 +229,25 @@ mod tests {
         read(&v.to_string())
     }
 
+    #[test]
+    fn optional_wallpapers_have_separate_limits_and_require_both_digests() {
+        let mut assets = vec![];
+        for (name, size) in [(WALLPAPERS, 250_000_000), ("SHA256SUMS.txt", 400)] {
+            assets.push(serde_json::json!({"name":name,"size":size,"digest":format!("sha256:{}","f".repeat(64)),
+                "url": format!("https://api.github.com/repos/{REPO}/releases/assets/1"),
+                "browser_download_url":format!("https://github.com/{REPO}/releases/download/v2.4.0/{name}")}));
+        }
+        let mut v = serde_json::json!({"assets":assets});
+        assert!(wallpaper_assets(&v.to_string()).is_some());
+        assert!(asset(&v["assets"][0], LARGEST).is_none());
+        for (index, field, bad) in [(0, "size", serde_json::json!(WALL_LIMIT + 1)), (1, "size", serde_json::json!(65537)), (0, "url", "https://invalid".into()), (1, "digest", "".into())] {
+            let mut broken = v.clone();
+            broken["assets"][index][field] = bad;
+            assert!(wallpaper_assets(&broken.to_string()).is_none());
+        }
+        v["assets"].as_array_mut().unwrap().pop();
+        assert!(wallpaper_assets(&v.to_string()).is_none());
+    }
     #[test]
     fn public_version() {
         let Version(major, minor, patch) = Version::own();

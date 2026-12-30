@@ -1599,6 +1599,11 @@ mod tests {
                                     assert_eq!(cfg.bar.wallpaper, *mode);
                                 }
                                 assert!(buttons.iter().any(|s| matches!(s.act, Act::Browse(crate::pick::Purpose::Wallpaper(_)))));
+                                assert!(buttons.iter().any(|s| matches!(s.act, Act::DownloadWallpapers)));
+                                let Act::Set(set) = &buttons.iter().find(|s| s.label == "播放动态壁纸").unwrap().act else { panic!() };
+                                let video = cfg.bar.wallpaper_video;
+                                set(&mut cfg);
+                                assert_ne!(cfg.bar.wallpaper_video, video);
                                 use smooth_core::config::{CursorMode, TrailStrength};
                                 for (name, mode) in ["跟随材质", "固定黑金", "固定白金", "固定透明", "关闭"].into_iter().zip(CursorMode::ALL) {
                                     let Act::Set(set) = &buttons.iter().rev().find(|s| s.label == name).unwrap().act else { panic!() };

@@ -37,6 +37,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
             "secondary_full",
             "desktop_scope",
             "wallpaper",
+            "wallpaper_video",
             "gaze",
             "prefer_frost",
             "group_apps",
@@ -106,8 +107,8 @@ fn copy(from: &Value, to: &mut Value) -> Result<(), Failure> {
                 ("general", "name", None)
                 | (
                     "bar",
-                    "screen_plans" | "wallpaper_fit" | "secondary_full" | "desktop_scope" | "material_mode" | "prefer_frost" | "cursor" | "cursor_trail" | "trail_strength" | "wallpaper" | "gaze"
-                    | "app_order",
+                    "screen_plans" | "wallpaper_fit" | "secondary_full" | "desktop_scope" | "material_mode" | "prefer_frost" | "cursor" | "cursor_trail" | "trail_strength" | "wallpaper"
+                    | "wallpaper_video" | "gaze" | "app_order",
                     None,
                 ) => continue,
                 ("bar", "icon_style", None) => from[section].get("jelly_icons").ok_or(INVALID)?.clone(),

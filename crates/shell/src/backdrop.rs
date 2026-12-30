@@ -40,16 +40,59 @@ fn stem(m: Theme) -> &'static str {
 const TYPES: [&str; 5] = ["mp4", "jpg", "png", "webp", "jpeg"];
 fn roots() -> Vec<PathBuf> {
     let mut r = vec![crate::app::file("wallpapers")];
+    if let Some(pack) = crate::wallpack::active(&r[0]) {
+        r.push(pack);
+    }
     if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_owned)) {
         r.push(dir.join("wallpapers"));
     }
     r
 }
-fn candidates(m: Theme, dirs: &[PathBuf]) -> Vec<PathBuf> {
-    dirs.iter().flat_map(|d| TYPES.map(|ext| d.join(format!("{}.{ext}", stem(m))))).filter(|p| p.metadata().is_ok_and(|f| f.is_file() && f.len() > 0)).collect()
+const BUCKETS: [(&str, f64, f64); 6] = [("32x9", 2.80, 32. / 9.), ("21x9", 2.05, 21. / 9.), ("16x9", 1.68, 16. / 9.), ("16x10", 1.48, 16. / 10.), ("4x3", 1., 4. / 3.), ("9x16", 0., 9. / 16.)];
+
+fn bucket(ratio: f64) -> &'static str {
+    BUCKETS.iter().find(|(_, min, _)| ratio >= *min).unwrap().0
 }
-pub fn resolve(m: Theme) -> Option<PathBuf> {
-    candidates(m, &roots()).into_iter().next()
+
+// A local import takes precedence over managed and portable packs. Within
+// each directory exhaust the video ladder before trying stills.
+fn candidates(m: Theme, dirs: &[PathBuf], w: i32, h: i32, video: bool) -> Vec<PathBuf> {
+    let ratio = f64::from(w.max(1)) / f64::from(h.max(1));
+    let exact = bucket(ratio);
+    let mut rest = BUCKETS;
+    rest.sort_by(|a, b| (ratio / a.2).ln().abs().total_cmp(&(ratio / b.2).ln().abs()));
+    let name = stem(m);
+    let mut keys = vec![format!("{name}_{exact}"), name.to_owned()];
+    for (key, _, aspect) in rest {
+        if key != exact && aspect >= 1. {
+            keys.push(format!("{name}_{key}"));
+        }
+    }
+    let mut paths = Vec::new();
+    for dir in dirs {
+        // Enumerate once instead of probing dozens of absent paths per tick.
+        let Ok(entries) = fs::read_dir(dir) else { continue };
+        let present: std::collections::HashSet<_> = entries.flatten().filter_map(|e| e.file_name().into_string().ok()).map(|s| s.to_ascii_lowercase()).collect();
+        for extensions in [&TYPES[..usize::from(video)], &TYPES[1..]] {
+            for key in &keys {
+                for ext in extensions {
+                    let file = format!("{key}.{ext}");
+                    if present.contains(&file) {
+                        let p = dir.join(file);
+                        if p.metadata().is_ok_and(|f| f.is_file() && f.len() > 0) {
+                            paths.push(p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    paths
+}
+
+pub fn resolve(m: Theme, video: bool) -> Option<PathBuf> {
+    let dirs = roots();
+    util::monitors().iter().find_map(|mon| candidates(m, &dirs, mon.w, mon.h, video).into_iter().next())
 }
 
 // Run on the picker thread. Stage on the same volume, keep the old file and
@@ -360,7 +403,7 @@ impl Engine {
         }
         let monitors = util::monitors();
         self.displays.retain(|id, _| monitors.iter().any(|m| m.id == *id));
-        monitors.iter().map(|m| self.displays.entry(m.id).or_default().tick(gfx, bar.wallpaper, theme, visible && !covered.contains(&m.id), bar.gaze, m, bar.wallpaper_fit)).min().unwrap_or(1000)
+        monitors.iter().map(|m| self.displays.entry(m.id).or_default().tick(gfx, bar, theme, visible && !covered.contains(&m.id), m)).min().unwrap_or(1000)
     }
 }
 
@@ -369,7 +412,7 @@ pub fn content_size(w: f32, h: f32, aspect: f32, fit: WallpaperFit) -> Option<(f
     if !aspect.is_finite() || aspect <= 0. {
         return None;
     }
-    let wide = w / h > 2. && (aspect - 16. / 9.).abs() < 0.025;
+    let wide = w / h >= 2.05 && (aspect - 16. / 9.).abs() < 0.025;
     if fit == WallpaperFit::Contain || (fit == WallpaperFit::SmartUltrawide && wide) {
         Some((w.min(h * aspect), h.min(w / aspect)))
     } else {
@@ -475,13 +518,14 @@ impl Playback {
         }
         moving
     }
-    fn tick(&mut self, gfx: &Rc<Gfx>, mode: Mode, theme: Theme, visible: bool, gaze: bool, monitor: &util::Monitor, fit: WallpaperFit) -> u64 {
+    fn tick(&mut self, gfx: &Rc<Gfx>, bar: &smooth_core::config::Bar, theme: Theme, visible: bool, monitor: &util::Monitor) -> u64 {
+        let (mode, gaze, fit) = (bar.wallpaper, bar.gaze, bar.wallpaper_fit);
         let theme = slot(mode, theme);
         let gaze = gaze && theme != Theme::MatteObsidian;
         let files: Vec<_> = if mode == Mode::Off {
             vec![]
         } else {
-            candidates(theme, &roots())
+            candidates(theme, &roots(), monitor.w, monitor.h, bar.wallpaper_video)
                 .into_iter()
                 .map(|p| {
                     let modified = p.metadata().and_then(|m| m.modified()).ok();
@@ -550,7 +594,7 @@ impl Playback {
                                 for s in &mut scene.screens {
                                     s.rig = crate::gaze::Rig::build(gfx, &s.base, &scene.source, marks, aspect)
                                         .and_then(|mut rig| {
-                                            if self.content.is_some() {
+                                            if self.content.is_some() || (fit == WallpaperFit::SmartUltrawide && aspect >= 2.05) {
                                                 rig.fit_exactly()?;
                                             }
                                             Ok(rig)
@@ -582,6 +626,127 @@ impl Playback {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bucket_boundaries_and_unusual_displays() {
+        for (w, h, key) in [
+            (5120, 1440, "32x9"),
+            (3840, 1080, "32x9"),
+            (3440, 1440, "21x9"),
+            (2560, 1080, "21x9"),
+            (3840, 2160, "16x9"),
+            (2560, 1600, "16x10"),
+            (2560, 1920, "4x3"),
+            (1080, 1920, "9x16"),
+            (2160, 3840, "9x16"),
+            (3, 2, "16x10"),
+            (5, 4, "4x3"),
+            (280, 100, "32x9"),
+            (279, 100, "21x9"),
+            (205, 100, "21x9"),
+            (204, 100, "16x9"),
+            (168, 100, "16x9"),
+            (167, 100, "16x10"),
+            (148, 100, "16x10"),
+            (147, 100, "4x3"),
+            (100, 100, "4x3"),
+            (99, 100, "9x16"),
+        ] {
+            assert_eq!(bucket(w as f64 / h as f64), key);
+        }
+    }
+
+    #[test]
+    fn per_monitor_video_and_still_ladders() {
+        let root = std::env::temp_dir().join(format!("carey-ratios-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let files =
+            ["shadow_32x9.mp4", "shadow.mp4", "shadow_21x9.mp4", "shadow_16x9.mp4", "shadow_4x3.mp4", "shadow_32x9.jpg", "shadow_32x9.png", "shadow.jpeg", "shadow_16x10.webp", "shadow_9x16.mp4"];
+        for name in files {
+            fs::write(root.join(name), [1]).unwrap();
+        }
+        fs::write(root.join("shadow_16x10.mp4"), []).unwrap();
+        let order = |w, h, video| candidates(Theme::TranslucentFrost, std::slice::from_ref(&root), w, h, video);
+        assert_eq!(order(5120, 1440, true), files[..9].iter().map(|n| root.join(n)).collect::<Vec<_>>());
+        assert_eq!(order(5120, 1440, false), files[5..9].iter().map(|n| root.join(n)).collect::<Vec<_>>());
+        assert_eq!(order(1920, 1080, true)[0], root.join("shadow_16x9.mp4"));
+        assert_eq!(&order(1080, 1920, true)[..3], &["shadow_9x16.mp4", "shadow.mp4", "shadow_4x3.mp4"].map(|n| root.join(n)));
+        assert_eq!(order(1920, 1200, true)[1], root.join("shadow_16x9.mp4"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn native_ultrawide_is_never_extended() {
+        for aspect in [32. / 9., 3440. / 1440., 2560. / 1080.] {
+            assert_eq!(content_size(5120., 1440., aspect, WallpaperFit::SmartUltrawide), None);
+            assert_eq!(content_size(3440., 1440., aspect, WallpaperFit::SmartUltrawide), None);
+        }
+        assert!(content_size(3440., 1440., 16. / 9., WallpaperFit::SmartUltrawide).is_some());
+    }
+
+    #[test]
+    fn scheme_b_real_surfaces_and_loops() -> Result<()> {
+        let Some(dir) = std::env::var_os("CAREY_WALL_B") else { return Ok(()) };
+        let dir = PathBuf::from(dir);
+        use windows::Win32::System::WinRT::*;
+        unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED)?;
+        }
+        let _queue =
+            unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
+        let gfx = Gfx::new()?;
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("wallpaper-landmarks.json")).unwrap()).unwrap();
+        for theme in [Theme::MatteObsidian, Theme::PorcelainWhite, Theme::TranslucentFrost] {
+            for (w, h, vw, vh) in [(5120, 1440, 3840, 1080), (3440, 1440, 3440, 1440), (3840, 2160, 3840, 2160), (2560, 1600, 2560, 1600), (2560, 1920, 2560, 1920), (2160, 3840, 1080, 1920)] {
+                let key = format!("{}_{}", stem(theme), bucket(w as f64 / h as f64));
+                for video in [false, true] {
+                    let path = candidates(theme, std::slice::from_ref(&dir), w, h, video).remove(0);
+                    assert_eq!(path, dir.join(format!("{key}.{}", if video { "mp4" } else { "png" })));
+                    let marks = crate::gaze::Marks::load(theme, true, &path);
+                    assert_eq!(marks, crate::gaze::Marks::parse(&json, &key));
+                    assert_eq!(marks.is_some(), theme != Theme::MatteObsidian);
+                    let mut scene = Scene::open(&gfx, &path)?;
+                    scene.update(true)?;
+                    if video {
+                        let movie = scene.movie.as_ref().unwrap();
+                        assert!(movie.player.IsMuted()? && movie.player.IsLoopingEnabled()?);
+                        let session = movie.player.PlaybackSession()?;
+                        let mut last = 0;
+                        let start = Instant::now();
+                        loop {
+                            unsafe {
+                                let mut msg = MSG::default();
+                                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                                    DispatchMessageW(&msg);
+                                }
+                            }
+                            scene.update(true)?;
+                            let pos = session.Position()?.Duration;
+                            if last > 70_000_000 && pos < 10_000_000 {
+                                break;
+                            }
+                            assert!(start.elapsed() < Duration::from_secs(20), "{key} loop stalled at {pos}");
+                            last = pos;
+                            std::thread::sleep(Duration::from_millis(20));
+                        }
+                        assert_eq!((session.NaturalVideoWidth()?, session.NaturalVideoHeight()?), (vw, vh));
+                        assert!(scene.shown);
+                        eprintln!("MF loop OK {key} {vw}x{vh}");
+                    }
+                    let aspect = scene.aspect.unwrap();
+                    assert!((aspect - w as f32 / h as f32).abs() < 0.001);
+                    if let Some(marks) = marks {
+                        let base = gfx.compositor.CreateSpriteVisual()?;
+                        base.SetSize(Vector2 { X: w as f32, Y: h as f32 })?;
+                        base.SetBrush(&scene.source)?;
+                        let _rig = crate::gaze::Rig::build(&gfx, &base, &scene.source, marks, aspect)?;
+                    }
+                    scene.update(false)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn offscreen_gaze_surfaces() -> Result<()> {
         use windows::Win32::System::WinRT::*;
@@ -660,13 +825,13 @@ mod tests {
         for (theme, fixed, name) in [(Theme::MatteObsidian, Mode::BlackGold, "blackgold"), (Theme::PorcelainWhite, Mode::WhiteGold, "whitegold"), (Theme::TranslucentFrost, Mode::Shadow, "shadow")] {
             assert_eq!(slot(Mode::default(), theme), theme);
             assert_eq!(slot(fixed, Theme::TranslucentFrost), theme);
-            assert!(candidates(theme, &dirs).is_empty());
+            assert!(candidates(theme, &dirs, 1920, 1080, true).is_empty());
             for (dir, ext) in [(1, "jpg"), (1, "mp4"), (0, "webp"), (0, "mp4")] {
                 let p = dirs[dir].join(format!("{name}.{ext}"));
                 fs::write(&p, [1]).unwrap();
-                assert_eq!(candidates(theme, &dirs)[0], p);
+                assert_eq!(candidates(theme, &dirs, 1920, 1080, true)[0], p);
             }
-            for p in candidates(theme, &dirs) {
+            for p in candidates(theme, &dirs, 1920, 1080, true) {
                 fs::remove_file(p).unwrap();
             }
         }
@@ -728,7 +893,7 @@ fn native_hidden_target_and_loop() -> Result<()> {
             let start = Instant::now();
             let mut last = 0;
             let mut loops = 0;
-            while start.elapsed() < Duration::from_secs(6) && loops < 2 {
+            while start.elapsed() < Duration::from_secs(20) && loops < 2 {
                 unsafe {
                     let mut msg = MSG::default();
                     while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {

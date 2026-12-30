@@ -44,6 +44,7 @@ mod ui_bridge;
 mod uia;
 mod update;
 mod views;
+mod wallpack;
 mod win;
 
 use smooth_platform::{taskbar, util};
@@ -143,6 +144,11 @@ fn main() {
             // Come back only when it is gone, so that whatever follows can start a new one.
             if let Some(pid) = win::call(win::Call::Quit) {
                 guard::ended(pid, Duration::from_secs(10));
+            }
+        }
+        "--install-wallpapers" => {
+            if wallpack::local(std::path::Path::new(arg(1)), arg(2)).is_err() {
+                std::process::exit(1);
             }
         }
         "--install" => end(install::install()),

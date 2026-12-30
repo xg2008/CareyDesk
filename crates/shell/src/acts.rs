@@ -106,6 +106,11 @@ impl App {
                 self.dirty |= topic::TIMER;
             }
             Act::StartCountdown => self.submit(Field::Timer),
+            Act::DownloadWallpapers => {
+                self.st.pack_status = "正在下载并校验壁纸包…";
+                self.dirty |= topic::VIEW;
+                crate::update::download_wallpapers(&self.link);
+            }
             Act::Browse(purpose) => {
                 if matches!(purpose, crate::pick::Purpose::SyncFolder) {
                     self.st.sync.choosing_folder = true;

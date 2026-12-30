@@ -87,11 +87,15 @@ try {
     # Compile the native setup against this exact payload. A regular workspace
     # build contains no payload and cannot be used to install anything.
     $savedZip = $env:CAREY_SETUP_ZIP
+    $savedWall = $env:CAREY_WALL_SHA
+    $wall = Join-Path $ReleaseDir 'CareyDesk-wallpapers.zip'
+    $hasWall = Test-Path -LiteralPath $wall -PathType Leaf
     try {
+        $env:CAREY_WALL_SHA = if ($hasWall) { (Get-FileHash -LiteralPath $wall).Hash.ToLowerInvariant() } else { $null }
         $env:CAREY_SETUP_ZIP = $zipPath
         & cargo build --manifest-path (Join-Path $RustDir 'Cargo.toml') -p careydesk-setup --release --locked --offline --target-dir $TargetDir
         if ($LASTEXITCODE -ne 0) { throw 'Rust setup build failed' }
-    } finally { $env:CAREY_SETUP_ZIP = $savedZip }
+    } finally { $env:CAREY_SETUP_ZIP = $savedZip; $env:CAREY_WALL_SHA = $savedWall }
     $outExe = Join-Path $work $SetupName
     Copy-Item -LiteralPath (Join-Path $TargetDir 'release\careydesk-setup.exe') -Destination $outExe
     # Keep stdout redirected for GUI-subsystem executables on Windows PowerShell.
@@ -109,10 +113,11 @@ try {
     if ((Get-Item $outExe).VersionInfo.FileVersion -ne "$PackageVersion.0") { throw 'Setup version mismatch' }
     $assets = @($outExe, $appCopy, $bundle)
     $checksums = Join-Path $work 'SHA256SUMS.txt'
+    if ($hasWall) { $assets += $wall }
     $assets | ForEach-Object {
         (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash + '  ' + [IO.Path]::GetFileName($_)
     } | Set-Content -LiteralPath $checksums -Encoding Ascii
-    foreach ($file in $assets + $checksums) {
+    foreach ($file in @($outExe, $appCopy, $bundle, $checksums)) {
         $dest = Join-Path $ReleaseDir ([IO.Path]::GetFileName($file))
         Copy-Item -LiteralPath $file -Destination $dest -Force
         if ((Get-FileHash -LiteralPath $dest).Hash -ne (Get-FileHash -LiteralPath $file).Hash) { throw "Copy failed: $dest" }

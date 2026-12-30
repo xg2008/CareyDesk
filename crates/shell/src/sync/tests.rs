@@ -203,14 +203,16 @@ fn old_snapshot_upgrades_icons_and_keeps_local_material() {
     cfg.bar.app_order = vec![r"X:\local\app.exe".into()];
     old["general"].as_object_mut().unwrap().remove("name");
     let bar = old["bar"].as_object_mut().unwrap();
-    for key in ["material_mode", "prefer_frost", "icon_style", "cursor", "cursor_trail", "trail_strength", "wallpaper", "gaze", "app_order"] {
+    for key in ["material_mode", "prefer_frost", "icon_style", "cursor", "cursor_trail", "trail_strength", "wallpaper", "wallpaper_video", "gaze", "app_order"] {
         bar.remove(key);
     }
+    cfg.bar.wallpaper_video = false;
     old["bar"]["jelly_icons"] = false.into();
     let restored = snapshot::merge(&cfg, &serde_json::to_vec(&old).unwrap()).unwrap();
     assert_eq!(restored.fences.zones[0].display_names, cfg.fences.zones[0].display_names);
     assert_eq!(restored.general.name, "receiver");
     assert_eq!(restored.bar.app_order, cfg.bar.app_order);
+    assert!(!restored.bar.wallpaper_video);
     assert_eq!(restored.bar.icon_style, IconStyle::Classic);
     assert_eq!(restored.bar.material_mode, cfg.bar.material_mode);
     assert!(restored.bar.prefer_frost);

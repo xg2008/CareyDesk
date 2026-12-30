@@ -25,6 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 pub enum Msg {
     Picker(crate::app_picker::Event),
     Bin(Option<crate::dock::Bin>),
+    PackReady(bool),
     WallImported(std::io::Result<()>),
     Selected(crate::pick::Purpose, Vec<String>),
     Converted(String, String, Option<String>),

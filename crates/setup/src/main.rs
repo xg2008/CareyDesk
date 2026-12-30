@@ -204,6 +204,13 @@ impl Setup {
             util::reg_set_u32(USER, REMOVE, key, 1)?;
         }
         run_helper(Command::new(&exe).arg("--sync-photo"))?;
+        // Optional offline sidecar. Only accept bytes pinned by this setup build.
+        if let (Some(sum), Ok(setup)) = (option_env!("CAREY_WALL_SHA"), std::env::current_exe()) {
+            let archive = setup.with_file_name(smooth_core::release::WALLPAPERS);
+            if archive.is_file() {
+                run_helper(Command::new(&exe).arg("--install-wallpapers").arg(archive).arg(sum))?;
+            }
+        }
         if self.launch {
             Command::new(exe).arg("--background").current_dir(&self.target).spawn()?;
         }

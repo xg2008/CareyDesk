@@ -1176,11 +1176,16 @@ impl App {
                 self.after(Tick::Bin, 2000);
             }
             Msg::ExitFailed => self.say("未能完全退出", "Windows 拒绝操作或无法安全识别进程"),
+            Msg::PackReady(ok) => {
+                self.st.pack_status = if ok { "已校验并安装" } else { "下载或校验失败，保留原壁纸" };
+                self.dirty |= topic::VIEW;
+                self.after(Tick::Backdrop, 0);
+            }
             Msg::WallImported(result) => match result {
                 Ok(()) => {
                     self.after(Tick::Backdrop, 0);
                     self.dirty |= topic::VIEW;
-                    self.say("壁纸已导入", "当前槽位优先使用 MP4");
+                    self.say("壁纸已导入", "已保存到当前壁纸槽位");
                 }
                 Err(e) => self.say("导入壁纸失败", &e.to_string()),
             },
@@ -2669,6 +2674,7 @@ impl App {
             self.after(Tick::Cursors, 0);
         }
         if was.bar.wallpaper_fit != now.bar.wallpaper_fit
+            || was.bar.wallpaper_video != now.bar.wallpaper_video
             || was.bar.gaze != now.bar.gaze
             || was.bar.wallpaper != now.bar.wallpaper
             || was.bar.material_mode != now.bar.material_mode

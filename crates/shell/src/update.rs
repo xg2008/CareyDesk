@@ -51,19 +51,66 @@ fn gh(args: &[&str]) -> Option<Vec<u8>> {
     out.status.success().then_some(out.stdout)
 }
 
+fn latest() -> windows::core::Result<Option<String>> {
+    let path = format!("repos/{REPO}/releases/latest");
+    match web::get(&format!("https://api.github.com/{path}")) {
+        Err(e) if web::missing(&e) => Ok(gh(&[&path]).map(|b| String::from_utf8_lossy(&b).into_owned())),
+        r => r.map(Some),
+    }
+}
+
 pub fn look(link: &Link) {
     let link = link.clone();
     thread("update", move || {
-        let path = format!("repos/{REPO}/releases/latest");
-        let text = match web::get(&format!("https://api.github.com/{path}")) {
-            Err(e) if web::missing(&e) => Ok(gh(&[&path]).map(|b| String::from_utf8_lossy(&b).into_owned())),
-            r => r.map(Some),
-        };
-        link.send(Msg::Release(match text {
-            Ok(t) => t.and_then(|t| release::read(&t)).map_or(Answer::Nothing, Answer::Newest),
+        let text = latest();
+        let answer = match &text {
+            Ok(t) => t.as_deref().and_then(release::read).map_or(Answer::Nothing, Answer::Newest),
             Err(_) => Answer::Silence,
-        }));
+        };
+        // Only opt-in installations follow the running release. A failed
+        // executable update must not publish the next release's wallpapers.
+        let sync = matches!(&answer, Answer::Newest(r) if r.version == release::Version::own()) && crate::wallpack::active(&crate::app::file("wallpapers")).is_some();
+        link.send(Msg::Release(answer));
+        if sync {
+            if let Ok(Some(json)) = text {
+                // Let the previous version finish its 20-second startup watchdog.
+                if old(&exe()).exists() {
+                    std::thread::sleep(Duration::from_secs(21));
+                }
+                sync_pack(&link, &json, false);
+            }
+        }
     });
+}
+
+pub fn download_wallpapers(link: &Link) {
+    let link = link.clone();
+    thread("wallpapers", move || {
+        if let Ok(Some(json)) = latest() {
+            sync_pack(&link, &json, true);
+        } else {
+            link.send(Msg::PackReady(false));
+        }
+    });
+}
+
+fn sync_pack(link: &Link, json: &str, manual: bool) {
+    static BUSY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let Ok(_guard) = BUSY.try_lock() else { return };
+    let sync = || {
+        release::read(json)?;
+        let (pack, sums) = release::wallpaper_assets(json)?;
+        let root = crate::app::file("wallpapers");
+        if !manual && crate::wallpack::active(&root) == Some(root.join(format!("pack-{}", pack.sum))) {
+            return Some(());
+        }
+        let fetch = |a: &release::Asset| download(&a.url, &a.api, a.size, &a.sum, |_| {}).ok();
+        if !crate::wallpack::listed(&fetch(&sums)?, &pack.sum) {
+            return None;
+        }
+        crate::wallpack::install(&root, &fetch(&pack)?, &pack.sum).ok()
+    };
+    link.send(Msg::PackReady(sync().is_some()));
 }
 
 /// Fetch it and put it in place. When that has worked, this program only has to end.
@@ -91,7 +138,14 @@ fn bytes(link: &Link, url: &str, api: &str, size: u64, sum: &str, offset: u64, t
             link.send(Msg::Fetched(p as f32 / 100.0));
         }
     };
-    let b = match web::fetch(url, size.min(LARGEST) as usize, part) {
+    if size > LARGEST {
+        return Err(tr("What arrived is not what was published").into());
+    }
+    download(url, api, size, sum, part)
+}
+
+fn download(url: &str, api: &str, size: u64, sum: &str, part: impl FnMut(usize)) -> Result<Vec<u8>, String> {
+    let b = match web::fetch(url, size as usize, part) {
         Err(e) if web::missing(&e) => {
             let path = api.strip_prefix("https://api.github.com/").unwrap_or(api);
             gh(&["-H", "Accept: application/octet-stream", path]).ok_or(e.message())?

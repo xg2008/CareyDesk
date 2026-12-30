@@ -12,7 +12,7 @@ const GAP: f32 = 10.0;
 
 /// One carrier for all three zones. Reserve an overflow button only if needed.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx) -> Vec<(Island, Rect)> {
-    let count = st.tasks_on(ctx.monitor).len();
+    let count = bar::tasks(st,ctx.monitor).len();
     ctx.apps = count.min((ctx.w / (bar::icon_width(st) + 12.0)) as usize);
     let available = (ctx.w - MARGIN * 2.0).max(1.0);
     let mut w = bar::size(st, sh, *ctx, Island::Apps).0;

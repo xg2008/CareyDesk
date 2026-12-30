@@ -264,15 +264,15 @@ fn app_submenu_uses_saved_drawer_group() {
     let menu = items(&st, 1, &Menu::App(id.clone()));
     let Some(Act::Open(What::Menu(group))) = menu.iter().flatten().find(|i| i.label == "调整分类 ▸").map(|i| &i.act) else { panic!() };
     let checked = |st: &State| items(st, 1, group).into_iter().flatten().filter(|i| i.glyph == g::CHECK).map(|i| i.label).collect::<Vec<_>>();
-    assert_eq!(checked(&st), ["浏览与沟通"]);
-    let row = items(&st, 1, group).into_iter().flatten().find(|i| i.label == "影音与创作").unwrap();
+    assert_eq!(checked(&st), ["浏览器"]);
+    let row = items(&st, 1, group).into_iter().flatten().find(|i| i.label == "视频与音乐").unwrap();
     let Act::Organize(crate::drawer::Action::Move(key, name)) = row.act else { panic!() };
     st.cfg.bar.drawer_groups.insert(key, name);
     let path = std::env::temp_dir().join(format!("careydesk-group-{}.toml", std::process::id()));
     st.cfg.save(&path).unwrap();
     st.cfg = smooth_core::config::Config::load(&path);
     std::fs::remove_file(path).unwrap();
-    assert_eq!(checked(&st), ["影音与创作"]);
+    assert_eq!(checked(&st), ["视频与音乐"]);
 }
 
 #[test]

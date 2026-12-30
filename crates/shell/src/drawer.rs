@@ -1,8 +1,9 @@
 //! The drawer is a single vertical list. Pins always refer to the dock.
+use crate::careydesk::{chat_client, is_electron_wrapper, is_game_like, is_t3_like, ChatClient};
 use crate::{state::*, ui::*};
+use smooth_core::config::{Bar, Island};
 use smooth_core::{color::rgb, rect, Rect};
 use smooth_platform::apps::App;
-use std::borrow::Cow;
 use std::collections::HashSet;
 
 #[derive(Default)]
@@ -23,43 +24,193 @@ pub enum Action {
     Save,
 }
 
-pub const GROUPS: [&str; 7] = ["AI 与智能体", "浏览与沟通", "办公与文档", "影音与创作", "开发与效率", "CareyDesk 工具箱", "其他应用"];
-fn category(name: &str) -> usize {
-    let n = name.to_lowercase();
-    let keys: [&[&str]; 6] = [
-        &["t3 code", "t3code", "antigravity", "gemini", "codex", "chatgpt", "claude", "kiro", "careydock"],
-        &["chrome", "edge", "firefox", "微信", "weixin", "wechat", "wecom", "飞书", "钉钉", "telegram", "dingtalk", "lark"],
-        &["wps", "word", "excel", "ppt", "powerpoint", "notion", "obsidian", "pdf"],
-        &["汽水", "网易云", "potplayer", "剪映", "photoshop", "figma", "music", "capcut"],
-        &["vs code", "visual studio", "terminal", "终端", "powershell", "careyclash", "google drive", "网盘", "远程", "云端硬盘"],
-        &["careyfiles", "careytaskmgr", "careyphoto", "careydisk", "careyclean"],
-    ];
-    if n == "ps" || n == "ps.exe" {
-        return 3;
+/// Original v1.01 priority within each slot. Match executable basenames, not their parent folders.
+fn automatic(name: &str, id: &str, target: &str) -> (Island, usize) {
+    use Island::*;
+    let leaf = |s: &str| s.rsplit(['\\', '/']).next().unwrap_or_default().to_lowercase();
+    let n = name.trim().to_lowercase();
+    let i = leaf(id);
+    let exe = leaf(target);
+    let has = |s: &str| n.contains(s) || i.contains(s) || exe.contains(s);
+    let priority = |rules: &[&[&str]]| rules.iter().position(|keys| keys.iter().any(|k| has(k)));
+    if is_t3_like(name, id, target) {
+        return (DeskAi, 0);
     }
-    keys.iter().position(|set| set.iter().any(|k| n.contains(k))).unwrap_or(6)
+    if let Some(kind) = chat_client(name, id, target) {
+        return (DeskChat, if kind == ChatClient::Work { 1 } else { 0 });
+    }
+    if is_game_like(name, id, target) || has("epicgameslauncher") || has("riotclient") || has("leagueclient") {
+        let p = priority(&[
+            &["steam"],
+            &["epic games", "epicgameslauncher"],
+            &["wegame"],
+            &["英雄联盟", "league of legends", "leagueclient"],
+            &["云顶之弈", "teamfight tactics"],
+            &["riot client", "riotclient", "拳头客户端"],
+        ]);
+        return (DeskGames, p.unwrap_or(6));
+    }
+    if let Some(p) = priority(&[
+        &["咕噜咕噜", "gulugulu", "哔哩哔哩", "bilibili"],
+        &["优酷", "youku"],
+        &["腾讯视频", "qqlive"],
+        &["爱奇艺", "iqiyi", "qyclient"],
+        &["网易云音乐", "cloudmusic"],
+        &["qq音乐", "qq 音乐", "qqmusic"],
+        &["酷狗", "kugou"],
+        &["汽水音乐", "sodamusic"],
+        &["抖音", "douyin", "tiktok"],
+        &["potplayer"],
+        &["剪映", "capcut", "jianying"],
+    ]) {
+        return (DeskMedia, p);
+    }
+    if let Some(p) = priority(&[&["life115", "115生活", "115网盘", "115浏览器", "115chrome", "115pc", "115.exe"], &["百度网盘", "baidunetdisk"], &["google drive", "googledrivefs", "google 云端硬盘"]])
+    {
+        return (DeskCloud, p);
+    }
+    if n == "115" || i == "115" {
+        return (DeskCloud, 0);
+    }
+    if n == "360" || has("360") && (has("chrome") || has("浏览器") || has("360se")) {
+        return (DeskWeb, 3);
+    }
+    if let Some(p) = priority(&[&["microsoft edge", "msedge"], &["chrome", "谷歌浏览器"], &["firefox", "火狐浏览器"]]) {
+        return (DeskWeb, p);
+    }
+    if n == "edge" || i == "edge" || exe == "edge.exe" {
+        return (DeskWeb, 0);
+    }
+    if let Some(p) = priority(&[&["飞书", "feishu", "lark"], &["钉钉", "dingtalk"], &["telegram"]]) {
+        return (DeskChat, p + 2);
+    }
+    if let Some(p) = priority(&[&["gemini"], &["antigravity"], &["chatgpt"], &["claude"], &["codex"], &["kiro"]]) {
+        return (DeskAi, p + 1);
+    }
+    if let Some(p) = priority(&[&["careyclash"], &["careyfiles"], &["careytaskmgr"], &["careyphoto"], &["careydisk"], &["careyclean"], &["argus"], &["arroxy"], &["carey"]]) {
+        return (DeskWork, p);
+    }
+    (Apps, 0)
 }
+
+fn legacy(name: &str, auto: Island) -> Option<Island> {
+    use Island::*;
+    Some(match name {
+        "AI 与智能体" => DeskAi,
+        "影音与创作" => DeskMedia,
+        "CareyDesk 工具箱" => DeskWork,
+        "浏览与沟通" => {
+            if auto == DeskChat {
+                DeskChat
+            } else {
+                DeskWeb
+            }
+        }
+        "办公与文档" => Apps,
+        "开发与效率" => {
+            if matches!(auto, DeskCloud | DeskWork) {
+                auto
+            } else {
+                Apps
+            }
+        }
+        _ => return None,
+    })
+}
+
 pub fn useful(a: &App) -> bool {
     let name = a.name.to_lowercase();
     let exe = a.target.rsplit(['\\', '/']).next().unwrap_or("").to_lowercase();
-    !name.trim().is_empty() && !["uninstall", "卸载", "帮助", "readme", "read me", "help", "说明文档", "自述文件"].iter().any(|s| name.contains(s)) && !exe.starts_with("unins")
+    !name.trim().is_empty()
+        && !["uninstall", "卸载", "帮助", "readme", "read me", "help", "说明文档", "自述文件"].iter().any(|s| name.contains(s))
+        && !exe.starts_with("unins")
+        && !is_electron_wrapper(&name, &a.target)
+        && !is_electron_wrapper("", &a.id)
 }
+
+/// Expose existing free-form drawer groups in Settings without rewriting the saved mappings.
+pub fn register_groups(b: &mut Bar) {
+    for name in b.drawer_groups.values() {
+        if name.trim().is_empty() || legacy(name, Island::Apps).is_some() || b.categories.iter().any(|c| c.name == *name) {
+            continue;
+        }
+        if let Some(slot) = b.next_free_custom_slot() {
+            b.categories.push(smooth_core::config::CustomCategory { slot, name: name.clone(), ..Default::default() });
+        }
+    }
+}
+
 pub fn groups(st: &State) -> Vec<String> {
-    let mut names: Vec<_> = GROUPS.iter().map(|s| s.to_string()).collect();
-    for s in st.cfg.bar.drawer_groups.values() {
-        if !s.trim().is_empty() && !names.contains(s) {
+    let b = &st.cfg.bar;
+    let mut names: Vec<_> = b.categories.iter().filter(|c| c.enabled).map(|c| c.name.clone()).collect();
+    for s in b.drawer_groups.values() {
+        if !s.trim().is_empty() && legacy(s, Island::Apps).is_none() && !b.categories.iter().any(|c| c.name == *s) && !names.contains(s) {
             names.push(s.clone())
         }
     }
     names
 }
-// Both surfaces use the original app name for automatic classification, even after a display rename.
-fn rank(st: &State, names: &[String], id: &str, name: &str) -> usize {
-    st.cfg.bar.drawer_groups.get(id).and_then(|n| names.iter().position(|s| s == n)).unwrap_or_else(|| category(name))
+
+pub fn identity(st: &State, id: &str) -> Option<(Island, usize)> {
+    let name = st.app_name(id);
+    let target = st
+        .wins
+        .iter()
+        .find(|w| st.owner.get(&w.hwnd).is_some_and(|owner| owner == id))
+        .map(|w| w.exe.as_str())
+        .filter(|s| !s.is_empty())
+        .or_else(|| st.app(id).map(|a| a.target.as_str()))
+        .unwrap_or(id);
+    (!is_electron_wrapper(&name, target) && !is_electron_wrapper("", id)).then(|| automatic(&name, id, target))
 }
 
+type Key = (usize, usize, usize);
+pub fn placement(st: &State, names: &[String], id: &str, (auto, priority): (Island, usize)) -> Option<Key> {
+    let b = &st.cfg.bar;
+    // A T3 shortcut and its live window share manual category and drag preferences.
+    let matches = |x: &String| x == id || (auto, priority) == (Island::DeskAi, 0) && identity(st, x) == Some((auto, priority));
+    let index = |name: &str| names.iter().position(|n| n == name);
+    let slot = |s| b.categories.iter().find(|c| c.slot == s);
+    let assigned = b.categories.iter().find(|c| c.customized && c.apps.iter().any(matches));
+    let rank = if let Some(name) = b.drawer_groups.get(id).or_else(|| b.drawer_groups.iter().find(|(k, _)| matches(k)).map(|(_, v)| v)).filter(|s| !s.trim().is_empty()) {
+        index(name).or_else(|| index(&slot(legacy(name, auto)?)?.name))?
+    } else {
+        let c = assigned.or_else(|| slot(auto).filter(|c| !c.customized)).or_else(|| slot(Island::Apps))?;
+        index(&c.name)?
+    };
+    let manual = b.app_order.iter().position(matches).or_else(|| assigned.filter(|c| c.name == names[rank]).and_then(|c| c.apps.iter().position(matches)));
+    Some((rank, manual.unwrap_or(usize::MAX), priority))
+}
+pub fn key(st: &State, names: &[String], id: &str) -> Option<Key> {
+    placement(st, names, id, identity(st, id)?)
+}
 pub fn group(st: &State, names: &[String], id: &str) -> usize {
-    rank(st, names, id, &st.app_name(id))
+    key(st, names, id).map_or(usize::MAX, |k| k.0)
+}
+
+/// While following Windows pins, supply the original v1.01 launchers even when idle.
+/// This is local to CareyDesk. An explicit pin list always replaces these defaults.
+pub fn default_pins(st: &State) -> Vec<String> {
+    let apps: Vec<_> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+    let ids: Vec<_> = st.shortcuts.iter().map(|s| s.id.clone()).collect();
+    let mut pins = smooth_core::tasks::mend(&ids, &st.shortcuts, &apps);
+    use Island::*;
+    // A T3 launcher with arguments can identify itself as the script host.
+    // Keep the actionable shortcut, never a bare host executable.
+    for id in &mut pins {
+        if let Some(link) = st.shortcuts.iter().find(|s| s.id == *id && s.program.is_empty() && is_t3_like(&smooth_platform::util::file_stem(&s.file), &s.file, "")) {
+            *id = link.file.clone();
+        }
+    }
+    let mut seen: HashSet<_> = pins.iter().filter_map(|id| identity(st, id)).collect();
+    for a in st.apps.iter().filter(|a| useful(a)) {
+        let pair = automatic(&a.name, &a.id, &a.target);
+        let default = matches!(pair, (DeskGames | DeskWeb | DeskCloud, _) | (DeskMedia, 0..=3) | (DeskChat, 0..=1) | (DeskAi, 1..=3));
+        if default && (seen.insert(pair) || pair == (DeskGames, 6)) && !pins.contains(&a.id) {
+            pins.push(a.id.clone());
+        }
+    }
+    pins
 }
 
 pub fn reconcile(removed: &mut std::collections::HashMap<String, Vec<isize>>, tasks: &mut Vec<smooth_core::tasks::Task>) {
@@ -67,22 +218,62 @@ pub fn reconcile(removed: &mut std::collections::HashMap<String, Vec<isize>>, ta
     tasks.retain(|t| !removed.contains_key(&t.id));
 }
 fn list(st: &State, only: bool) -> Vec<(String, Vec<&str>)> {
+    catalogue(st, only, false)
+}
+
+fn catalogue(st: &State, only: bool, settings: bool) -> Vec<(String, Vec<&str>)> {
     let b = &st.cfg.bar;
     let names = groups(st);
     let mut rows: Vec<_> = names.iter().cloned().map(|s| (s, vec![])).collect();
-    let pins: HashSet<_> = st.pins().iter().collect();
     let mut seen = HashSet::new();
-    for (id, name) in
-        st.apps.iter().filter(|a| useful(a)).map(|a| (&a.id, Cow::Borrowed(a.name.as_str()))).chain(st.pins().iter().filter(|id| st.app(id).is_none()).map(|id| (id, Cow::Owned(st.app_name(id)))))
-    {
-        if (only && !pins.contains(id)) || b.drawer_hidden.contains(id) || !seen.insert(id) {
-            continue;
+    let mut entries = Vec::new();
+    let mut t3 = false;
+    let mut add = |id, auto| {
+        if !seen.insert(id) || (!settings && b.drawer_hidden.iter().any(|x| x == id)) {
+            return;
         }
-        let i = rank(st, &names, id, &name);
-        rows[i].1.push(id.as_str());
+        let Some(auto) = auto else { return };
+        if auto == (Island::DeskAi, 0) && std::mem::replace(&mut t3, true) {
+            return;
+        }
+        if let Some(k) = placement(st, &names, id, auto) {
+            entries.push((k, id));
+        }
+    };
+    for id in st.pins() {
+        add(id.as_str(), identity(st, id));
+    }
+    if !only {
+        for a in st.apps.iter().filter(|a| useful(a)) {
+            add(a.id.as_str(), Some(automatic(&a.name, &a.id, &a.target)));
+        }
+    }
+    if settings {
+        for id in st.tasks.iter().map(|t| &t.id).chain(b.categories.iter().flat_map(|c| &c.apps)) {
+            add(id.as_str(), identity(st, id));
+        }
+    }
+    entries.sort_by_key(|r| r.0);
+    for ((i, _, _), id) in entries {
+        rows[i].1.push(id);
     }
     rows.retain(|r| !r.1.is_empty());
     rows
+}
+
+pub fn settings_groups(st: &State) -> Vec<Vec<String>> {
+    let rows = catalogue(st, false, true);
+    st.cfg
+        .bar
+        .categories
+        .iter()
+        .map(|cat| {
+            if !cat.enabled {
+                return cat.apps.clone();
+            }
+            rows.iter().find(|r| r.0 == cat.name).map(|r| r.1.iter().map(|id| id.to_string()).collect()).unwrap_or_default()
+        })
+        .collect()
 }
 fn columns(width: f32, pixels: i32, setting: usize) -> usize {
     let auto = if pixels.max(width as i32) >= 2560 { 10 } else { 8 };
@@ -190,14 +381,119 @@ pub fn edit(ui: &mut Ui, group: bool) {
 mod tests {
     use super::*;
     #[test]
-    fn seven_groups_and_shortcuts() {
-        for (i, name) in ["T3 Code", "企业微信", "WPS", "剪映", "CareyClash", "CareyPhoto", "Quartz"].iter().enumerate() {
-            assert_eq!(category(name), i)
-        }
+    fn default_groups_and_shortcuts() {
+        assert_eq!(groups(&crate::render::demo(true, None, None)), ["游戏", "视频与音乐", "浏览器", "网盘", "聊天", "AI 软件", "Carey 与工具", "其他应用"]);
         for name in ["Uninstall Pro", "卸载", "帮助", "ReadMe.txt", "app Help"] {
             assert!(!useful(&App { name: name.into(), ..Default::default() }))
         }
     }
+    #[test]
+    fn v101_priorities_and_executables() {
+        use Island::*;
+        for (slot, names) in [
+            (DeskGames, &["Steam", "Epic Games", "WeGame", "英雄联盟", "云顶之弈", "Riot Client", "原神"][..]),
+            (DeskMedia, &["Bilibili", "Youku", "QQLive", "iQIYI", "网易云音乐", "QQ 音乐", "酷狗", "SodaMusic", "TikTok", "PotPlayer", "CapCut"]),
+            (DeskWeb, &["Edge", "Chrome", "Firefox", "360 极速浏览器X"]),
+            (DeskCloud, &["115浏览器", "百度网盘", "Google Drive"]),
+            (DeskChat, &["微信", "企业微信", "飞书", "钉钉", "Telegram"]),
+            (DeskAi, &["T3", "Gemini", "Antigravity", "ChatGPT", "Claude", "Codex", "Kiro"]),
+            (DeskWork, &["CareyClash", "CareyFiles", "CareyTaskMgr", "CareyPhoto", "CareyDisk", "CareyClean", "Argus", "Arroxy"]),
+        ] {
+            for (idx, name) in names.iter().enumerate() {
+                assert_eq!(automatic(name, "", ""), (slot, idx), "{name}");
+            }
+        }
+        for (exe, slot, idx) in [
+            ("115chrome.exe", DeskCloud, 0),
+            ("BaiduNetdisk.exe", DeskCloud, 1),
+            ("GoogleDriveFS.exe", DeskCloud, 2),
+            ("360ChromeX.exe", DeskWeb, 3),
+            ("WXWork.exe", DeskChat, 1),
+            ("Weixin.exe", DeskChat, 0),
+            ("WeChat.exe", DeskChat, 0),
+            ("T3 Code (Beta).exe", DeskAi, 0),
+            ("leagueclient.exe", DeskGames, 3),
+        ] {
+            assert_eq!(automatic("app", "", exe), (slot, idx), "{exe}");
+        }
+        assert_eq!(automatic("微信", "", r"C:\Weixin\WeChatAppEx.exe").0, Apps);
+        assert_eq!(automatic("微信开发者工具", "", "").0, Apps);
+        assert_eq!(automatic("卸载微信", "", "Weixin.exe").0, Apps);
+    }
+
+    #[test]
+    fn mixed_pins_and_live_tasks_share_order_and_overrides() {
+        use crate::views::bar::tasks;
+        use smooth_core::tasks::Task;
+        let mut st = crate::render::demo(true, None, None);
+        let ids = ["WPS", "ChatGPT", "企业微信", "Antigravity", "Gemini", "T3 Code", "微信", "T3", "Electron"];
+        st.tasks = ids.into_iter().map(|id| Task { id: id.into(), pinned: id != "T3", windows: if id == "T3" { vec![1234] } else { vec![] } }).collect();
+        st.cfg.bar.pins = Some(ids.into_iter().filter(|s| *s != "T3").map(String::from).collect());
+        let order = |s: &State| tasks(s, 1).into_iter().map(|t| t.id).collect::<Vec<_>>();
+        assert_eq!(order(&st), ["微信", "企业微信", "T3", "Gemini", "Antigravity", "ChatGPT", "WPS"]);
+        assert!(!tasks(&st, 1)[2].pinned);
+        assert_eq!(list(&st, true)[1].1, ["T3 Code", "Gemini", "Antigravity", "ChatGPT"]);
+        st.cfg.bar.drawer_groups.insert("微信".into(), "浏览与沟通".into());
+        st.cfg.bar.drawer_groups.insert("Gemini".into(), "AI 与智能体".into());
+        st.cfg.bar.drawer_groups.insert("WPS".into(), "游戏".into());
+        st.cfg.bar.app_order = vec!["ChatGPT".into(), "T3".into(), "Gemini".into(), "Antigravity".into()];
+        st.cfg.repair();
+        assert_eq!(order(&st), ["WPS", "微信", "企业微信", "ChatGPT", "T3", "Gemini", "Antigravity"]);
+        assert_eq!(list(&st, true)[2].1, ["ChatGPT", "T3 Code", "Gemini", "Antigravity"]);
+        st.cfg.bar.categories[2].customized = true;
+        st.cfg.bar.categories[2].apps = vec!["企业微信".into()];
+        assert_eq!(order(&st)[1], "企业微信");
+        st.cfg.bar.drawer_groups.insert("企业微信".into(), "其他应用".into());
+        assert_eq!(order(&st).last().unwrap(), "企业微信");
+    }
+
+    #[test]
+    fn electron_shortcut_and_window_never_replace_the_running_t3() {
+        use smooth_core::tasks::Task;
+        let mut st = crate::render::demo(true, None, None);
+        st.apps = [
+            ("wrapper", "T3 Code", r"X:\tool\electron\dist\electron.exe"),
+            ("launcher", "T3 Code", "T3 Code.exe"),
+            ("com.t3tools.t3code", "T3 Code (Beta)", "T3 Code (Beta).exe"),
+            ("Gemini", "Gemini", "Gemini.exe"),
+        ]
+        .into_iter()
+        .map(|(id, name, target)| App { id: id.into(), name: name.into(), target: target.into(), ..Default::default() })
+        .collect();
+        st.cfg.bar.pins = Some(vec!["wrapper".into(), "launcher".into(), "Gemini".into()]);
+        st.tasks = st.pins().iter().map(|id| Task { id: id.clone(), pinned: true, ..Default::default() }).collect();
+        for (hwnd, id) in [(901, "electron.exe"), (902, "com.t3tools.t3code")] {
+            st.tasks.push(Task { id: id.into(), pinned: false, windows: vec![hwnd] });
+        }
+        st.cfg.bar.drawer_groups.insert("wrapper".into(), "AI 软件".into());
+        let tasks = crate::views::bar::tasks(&st, 1);
+        assert_eq!(tasks.len(), 2);
+        assert_eq!(tasks[0].id, "com.t3tools.t3code");
+        assert_eq!(tasks[0].windows, [902]);
+        assert_eq!(tasks[1].id, "Gemini");
+        assert_eq!(list(&st, false), [("AI 软件".into(), vec!["launcher", "Gemini"])]);
+        assert!(!is_t3_like("T3", "com.t3tools.t3code", "path/to/Electron.exe"));
+    }
+
+    #[test]
+    fn migrate_six_slots_without_overwriting_customizations() {
+        let mut st = crate::render::demo(true, None, None);
+        st.cfg.bar.categories.truncate(6);
+        st.cfg.bar.categories.swap(0, 1);
+        st.cfg.bar.categories[0].name = "影音".into();
+        st.cfg.bar.drawer_groups.insert("WPS".into(), "工作".into());
+        st.cfg.bar.drawer_groups.insert("Chrome".into(), "影音与创作".into());
+        st.cfg.repair();
+        register_groups(&mut st.cfg.bar);
+        let names = groups(&st);
+        assert_eq!(names, ["影音", "游戏", "浏览器", "网盘", "聊天", "AI 软件", "Carey 与工具", "其他应用", "工作"]);
+        assert_eq!(group(&st, &names, "Chrome"), 0);
+        assert_eq!(group(&st, &names, "WPS"), 8);
+        st.cfg.repair();
+        register_groups(&mut st.cfg.bar);
+        assert_eq!(groups(&st), names);
+    }
+
     #[test]
     fn vertical_grid() {
         assert_eq!(columns(1920., 1920, 0), 8);

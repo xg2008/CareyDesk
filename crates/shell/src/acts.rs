@@ -577,6 +577,9 @@ impl App {
                 }
                 self.set(move |c| {
                     if let Some(cat) = c.bar.categories.get_mut(idx) {
+                        for group in c.bar.drawer_groups.values_mut().filter(|v| **v == cat.name) {
+                            *group = new_name.clone();
+                        }
                         cat.name = new_name;
                     }
                 });
@@ -588,6 +591,7 @@ impl App {
                             cat.slot,
                             smooth_core::config::Island::DeskCustom1 | smooth_core::config::Island::DeskCustom2 | smooth_core::config::Island::DeskCustom3 | smooth_core::config::Island::DeskCustom4
                         ) {
+                            c.bar.drawer_groups.retain(|_, name| *name != cat.name);
                             c.bar.categories.remove(idx);
                             c.bar.sync_category_order();
                         }
@@ -619,14 +623,14 @@ impl App {
                 });
             }
             Act::CatAppAdd(idx, app_id) => {
-                let Some(slot) = self.st.cfg.bar.categories.get(idx).map(|c| c.slot) else { return };
-                let materialized = crate::careydesk::effective_category_apps(&self.st, slot);
+                let Some(materialized) = crate::drawer::settings_groups(&self.st).into_iter().nth(idx) else { return };
                 self.set(move |c| {
                     if let Some(cat) = c.bar.categories.get_mut(idx) {
                         if !cat.customized {
                             cat.apps = materialized;
                             cat.customized = true;
                         }
+                        c.bar.drawer_groups.insert(app_id.clone(), cat.name.clone());
                         if !cat.apps.contains(&app_id) {
                             cat.apps.push(app_id);
                         }
@@ -634,27 +638,25 @@ impl App {
                 });
             }
             Act::CatAppRemove(idx, app_id) => {
-                let Some(slot) = self.st.cfg.bar.categories.get(idx).map(|c| c.slot) else { return };
-                let materialized = crate::careydesk::effective_category_apps(&self.st, slot);
+                let Some(materialized) = crate::drawer::settings_groups(&self.st).into_iter().nth(idx) else { return };
                 self.set(move |c| {
                     if let Some(cat) = c.bar.categories.get_mut(idx) {
                         if !cat.customized {
                             cat.apps = materialized;
                             cat.customized = true;
                         }
+                        c.bar.drawer_groups.remove(&app_id);
                         cat.apps.retain(|x| x != &app_id);
                     }
                 });
             }
             Act::CatAppMove(idx, app_id, delta) => {
-                let Some(slot) = self.st.cfg.bar.categories.get(idx).map(|c| c.slot) else { return };
-                let materialized = crate::careydesk::effective_category_apps(&self.st, slot);
+                let Some(materialized) = crate::drawer::settings_groups(&self.st).into_iter().nth(idx) else { return };
                 self.set(move |c| {
                     if let Some(cat) = c.bar.categories.get_mut(idx) {
-                        if !cat.customized {
-                            cat.apps = materialized;
-                            cat.customized = true;
-                        }
+                        cat.apps = materialized;
+                        cat.customized = true;
+                        c.bar.app_order.retain(|x| !cat.apps.contains(x));
                         if let Some(pos) = cat.apps.iter().position(|x| x == &app_id) {
                             let target = (pos as i32 + delta).clamp(0, cat.apps.len().saturating_sub(1) as i32) as usize;
                             if target != pos {
@@ -667,6 +669,8 @@ impl App {
             }
             Act::CatResetDefaults => {
                 self.set(|c| {
+                    c.bar.drawer_groups.clear();
+                    c.bar.app_order.clear();
                     c.bar.categories = smooth_core::config::Bar::default_categories();
                     c.bar.sync_category_order();
                 });

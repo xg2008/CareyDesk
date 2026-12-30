@@ -162,6 +162,8 @@ impl PartialEq for Drawn {
 /// Everything a view declares besides what it paints.
 #[derive(Default, Clone)]
 pub struct Out {
+    #[cfg(test)]
+    pub group_rules: Vec<Rect>,
     pub spots: Vec<Spot>,
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,

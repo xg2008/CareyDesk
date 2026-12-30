@@ -181,7 +181,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Pill => tr("Pill"),
         Island::Apps => tr("Apps"),
         Island::DeskAi => "AI 软件",
-        Island::DeskWork => "工作台与工具",
+        Island::DeskWork => "Carey 与工具",
         Island::DeskChat => "聊天",
         Island::DeskWeb => "浏览器",
         Island::DeskCloud => "网盘",
@@ -209,7 +209,7 @@ fn icon_controls(l: &mut List) {
     let cfg = &l.ui.st.cfg;
     l.pick("图标风格", "", picks!(cfg.bar.icon_style, bar.icon_style; "3D 触感微雕塑" => IconStyle::Tactile3D, "3D 果冻" => IconStyle::Jelly3D, "原版" => IconStyle::Classic));
     l.toggle("深色时使用半透明冰晶", "材质跟随系统时生效", cfg.bar.prefer_frost, |c| c.bar.prefer_frost ^= true);
-    l.toggle("中间应用按分类竖杠分隔", "沿用 App 抽屉分类，固定应用排在运行应用之前", cfg.bar.group_apps, |c| c.bar.group_apps ^= true);
+    l.toggle("中间应用按分类竖杠分隔", "沿用 App 抽屉的分类顺序，同类应用可拖动排序", cfg.bar.group_apps, |c| c.bar.group_apps ^= true);
 }
 
 fn rows(l: &mut List, p: Page) {
@@ -564,14 +564,15 @@ fn rows(l: &mut List, p: Page) {
                 l.ui.field(field_r, Field::CategoryNew, "例如：设计工具 / 剪辑", None, 13.0);
                 l.ui.button(add_r, None, "新增分类", Kind::Primary, Act::CatAdd);
             }
-            l.button("恢复 CareyDesk 默认分类与排序", "重置为「游戏 / 视频音乐 / 浏览器 / 网盘 / 聊天 / AI」并恢复自动识别", "恢复默认", Act::CatResetDefaults);
+            l.button("恢复 CareyDesk 默认分类与排序", "恢复从游戏到其他应用的八个默认分类及组内顺序", "恢复默认", Act::CatResetDefaults);
 
             l.section("分类列表（点击分类进行编辑，支持左右排序与显示开关）");
+            let groups = crate::drawer::settings_groups(st);
             let total_cats = cfg.bar.categories.len();
             let sel = st.cat_selected.min(total_cats.saturating_sub(1));
             for (idx, cat) in cfg.bar.categories.iter().enumerate() {
                 let is_sel = idx == sel;
-                let count = crate::careydesk::effective_category_apps(st, cat.slot).len();
+                let count = groups[idx].len();
                 let is_custom = matches!(cat.slot, Island::DeskCustom1 | Island::DeskCustom2 | Island::DeskCustom3 | Island::DeskCustom4);
                 let mode_tag = if cat.customized { "自定义图标" } else { "智能识别" };
                 let sub = format!("{} 个图标 · {} · {}", count, mode_tag, if cat.enabled { "已显示" } else { "已隐藏" });
@@ -612,7 +613,7 @@ fn rows(l: &mut List, p: Page) {
                     l.ui.button(save_r, None, "保存名称", Kind::Primary, Act::CatRename(sel));
                 }
 
-                let current_apps = crate::careydesk::effective_category_apps(st, cat.slot);
+                let current_apps = &groups[sel];
                 l.section(&format!("分类内图标（{} 个）", current_apps.len()));
                 if current_apps.is_empty() {
                     l.note("该分类暂无图标，请从下方「添加软件到本分类」归入。");
@@ -938,7 +939,7 @@ fn rows(l: &mut List, p: Page) {
             l.section("每日备份");
             l.switch("每日定时自动备份", "按本机时间，错过后在当日启动时补备份", s.daily, Act::Sync(Cmd::Toggle));
             l.field("备份时间", "24 小时制，格式 HH:MM", Field::SyncTime, "22:00");
-            l.note("只同步分类、固定项、布局、项目分区、快捷键与偏好。剪贴板记录和本机凭据不会上传。执行备份或还原也会保存同步设置。");
+            l.note("同步称呼、外观、分类、固定项、布局、分区及快捷键。剪贴板、本机路径与凭据仅保存在本机。执行备份或还原也会保存同步设置。");
             if st.sync.busy {
                 l.note("正在处理，请稍候…");
             } else {

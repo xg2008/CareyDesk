@@ -583,7 +583,8 @@ pub struct State {
 }
 
 impl State {
-    pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
+    pub fn new(mut cfg: Config, look: os::util::SystemLook) -> State {
+        crate::drawer::register_groups(&mut cfg.bar);
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
         State {

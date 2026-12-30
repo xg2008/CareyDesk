@@ -40,7 +40,7 @@ fn auto_prefers_folder_and_manual_modes_never_fall_back() {
 #[test]
 fn allowlist_excludes_clipboard_credentials_and_local_state_in_both_directions() {
     let mut c = Config::default();
-    c.general.name = "local-only".into();
+    c.general.name = "demo-user".into();
     c.feeds.clipboard = true;
     c.bar.pins = Some(vec!["pinned".into()]);
     c.general.music_player = "player".into();
@@ -55,11 +55,12 @@ fn allowlist_excludes_clipboard_credentials_and_local_state_in_both_directions()
     }
     let mut data: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     data["feeds"] = serde_json::json!({"clipboard":true});
-    data["general"]["name"] = "injected".into();
+    data["general"]["token"] = "local-only".into();
+    data["bar"]["pins"].as_array_mut().unwrap().push(r"X:\private\app.exe".into());
     let mut local = Config::default();
     local.feeds.clipboard = false;
     let merged = snapshot::merge(&local, &serde_json::to_vec(&data).unwrap()).unwrap();
-    assert_eq!(merged.general.name, local.general.name);
+    assert_eq!(merged.general.name, "demo-user");
     assert!(!merged.feeds.clipboard);
     assert_eq!(merged.general.music_player, "player");
     assert_eq!(merged.bar.pins, c.bar.pins);
@@ -176,13 +177,92 @@ fn old_snapshot_upgrades_icons_and_keeps_local_material() {
     cfg.bar.material_mode = MaterialMode::Manual(MaterialTheme::PorcelainWhite);
     cfg.bar.prefer_frost = true;
     let mut old: serde_json::Value = serde_json::from_slice(&snapshot::export(&cfg).unwrap()).unwrap();
+    cfg.general.name = "receiver".into();
+    cfg.bar.app_order = vec![r"X:\local\app.exe".into()];
+    old["general"].as_object_mut().unwrap().remove("name");
     let bar = old["bar"].as_object_mut().unwrap();
-    for key in ["material_mode", "prefer_frost", "icon_style"] {
+    for key in ["material_mode", "prefer_frost", "icon_style", "cursor", "cursor_trail", "trail_strength", "wallpaper", "gaze", "app_order"] {
         bar.remove(key);
     }
     old["bar"]["jelly_icons"] = false.into();
     let restored = snapshot::merge(&cfg, &serde_json::to_vec(&old).unwrap()).unwrap();
+    assert_eq!(restored.general.name, "receiver");
+    assert_eq!(restored.bar.app_order, cfg.bar.app_order);
     assert_eq!(restored.bar.icon_style, IconStyle::Classic);
     assert_eq!(restored.bar.material_mode, cfg.bar.material_mode);
     assert!(restored.bar.prefer_frost);
+}
+
+#[test]
+fn encrypted_v230_preferences_travel_both_ways_without_device_paths() {
+    use smooth_core::config::{CursorMode, IconStyle, LayoutCell, MaterialMode, MaterialTheme, TrailStrength, WallpaperMode};
+    let pass = Passphrase::new("demo-key").unwrap();
+    let profile = pass.name().unwrap();
+    let transfer = |source: &Config, dest: &Config| {
+        let bytes = snapshot::export(source).unwrap();
+        let json = std::str::from_utf8(&bytes).unwrap();
+        for blocked in ["private-dir", "\"desktop_link\"", "github_pat_", "storage_root", "folder_paths", "default_project_fence_root"] {
+            assert!(!json.contains(blocked), "{blocked}");
+        }
+        let sealed = pass.seal(&profile, &bytes).unwrap();
+        assert!(!sealed.windows(9).any(|w| w == b"demo-user"));
+        let decoded = pass.open(&profile, &sealed).unwrap();
+        snapshot::merge(dest, &decoded).unwrap()
+    };
+    let mut a = Config::default();
+    a.general.name = "demo-user".into();
+    a.bar.material_mode = MaterialMode::Manual(MaterialTheme::TranslucentFrost);
+    a.bar.prefer_frost = true;
+    a.bar.icon_style = IconStyle::Jelly3D;
+    a.bar.cursor = CursorMode::Frost;
+    a.bar.cursor_trail = false;
+    a.bar.trail_strength = TrailStrength::Subtle;
+    a.bar.wallpaper = WallpaperMode::Shadow;
+    a.bar.gaze = false;
+    a.bar.group_apps = false;
+    a.bar.app_order = vec!["ChatGPT".into(), "T3".into()];
+    a.bar.drawer_groups.insert("T3".into(), "AI 软件".into());
+    a.bar.drawer_groups.insert(r"X:\private-dir\app.exe".into(), "聊天".into());
+    a.bar.drawer_hidden.push("/Users/private-dir/demo".into());
+    a.bar.pins = Some(vec!["Gemini".into(), r"\\server\private-dir\app.lnk".into()]);
+    a.bar.categories[0].apps.push("X:/private-dir/game.exe".into());
+    a.bar.layouts.insert("layout".into(), vec![LayoutCell { id: "Gemini".into(), exe: r"X:\private-dir\demo.exe".into(), title: "github_pat_demo".into(), ..Default::default() }]);
+    a.fences.default_project_fence_root = Some(std::env::temp_dir().join("private-dir"));
+    let mut zone = crate::fences::new_zone("example");
+    zone.storage_root = a.fences.default_project_fence_root.clone();
+    zone.folder_paths.push("/home/private-dir".into());
+    a.fences.zones.push(zone);
+    let mut local = Config::default();
+    local.bar.pins = Some(vec![r"Y:\private-dir\local.exe".into()]);
+    local.fences.zones.push(crate::fences::new_zone("local"));
+    local.fences.zones[0].id = a.fences.zones[0].id.clone();
+    local.fences.zones[0].storage_root = Some(std::env::temp_dir().join("private-dir").join("local"));
+    let mut b = transfer(&a, &local);
+    assert_eq!(b.general.name, a.general.name);
+    assert_eq!(b.bar.pins.as_ref().unwrap(), &[r"Y:\private-dir\local.exe", "Gemini"]);
+    assert_eq!(b.fences.zones[0].storage_root, local.fences.zones[0].storage_root);
+    assert_eq!(b.bar.material_mode, a.bar.material_mode);
+    assert_eq!(b.bar.icon_style, a.bar.icon_style);
+    assert_eq!(b.bar.cursor, a.bar.cursor);
+    assert_eq!(b.bar.wallpaper, a.bar.wallpaper);
+    assert_eq!(b.bar.trail_strength, a.bar.trail_strength);
+    assert_eq!(b.bar.app_order, a.bar.app_order);
+    assert!(b.bar.prefer_frost && !b.bar.cursor_trail && !b.bar.gaze && !b.bar.group_apps);
+    assert_eq!(b.bar.drawer_groups.len(), 1);
+    assert!(b.bar.layouts["layout"][0].exe.is_empty());
+    b.general.name = "demo-user-2".into();
+    b.bar.material_mode = MaterialMode::Manual(MaterialTheme::PorcelainWhite);
+    b.bar.cursor = CursorMode::WhiteGold;
+    b.bar.wallpaper = WallpaperMode::WhiteGold;
+    b.bar.group_apps = true;
+    b.bar.gaze = true;
+    b.bar.cursor_trail = true;
+    let back = transfer(&b, &a);
+    assert_eq!(back.general.name, b.general.name);
+    assert_eq!(back.bar.material_mode, b.bar.material_mode);
+    assert_eq!(back.bar.cursor, b.bar.cursor);
+    assert_eq!(back.bar.wallpaper, b.bar.wallpaper);
+    assert!(back.bar.gaze && back.bar.group_apps && back.bar.cursor_trail);
+    assert_eq!(back.bar.pins, a.bar.pins);
+    assert_eq!(back.fences.zones[0].storage_root, a.fences.zones[0].storage_root);
 }

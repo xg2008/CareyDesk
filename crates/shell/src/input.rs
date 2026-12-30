@@ -575,12 +575,23 @@ impl App {
             .iter()
             .filter_map(|p| {
                 let app = p.drag.as_ref()?;
-                (self.st.pins().contains(app) == pinned && group(app) == source).then(|| (app.clone(), p.r.cx() + s.rect.x))
+                (group(app) == source && (source.is_some() || self.st.pins().contains(app) == pinned)).then(|| (app.clone(), p.r.cx() + s.rect.x))
             })
             .collect();
         let Some(from) = centres.iter().position(|c| c.0 == id) else { return };
         let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, x);
         if to != from {
+            if source.is_some() {
+                // The visible sequence can differ from both the pin vector and window creation order.
+                let mut ids: Vec<_> = centres.into_iter().map(|c| c.0).collect();
+                move_item(&mut ids, from, to);
+                self.set(|c| {
+                    c.bar.app_order.retain(|old| !ids.contains(old));
+                    c.bar.app_order.extend(ids);
+                });
+                self.dirty |= topic::APPS;
+                return;
+            }
             let place = |st: &State, k: &str| st.order.iter().position(|o| o == k);
             if let (Some(a), Some(b)) = (place(&self.st, &id), place(&self.st, &centres[to].0)) {
                 move_item(&mut self.st.order, a, b);
@@ -591,6 +602,9 @@ impl App {
     fn drop_app(&mut self, n: usize, _id: &str) {
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.held = None);
         self.dirty |= topic::APPS;
+        if self.st.cfg.bar.group_apps {
+            return;
+        }
         let pins: Vec<String> = self.st.order.iter().filter(|o| self.st.pins().contains(o)).cloned().collect();
         if pins != self.st.pins() {
             self.set(|c| c.bar.pins = Some(pins));

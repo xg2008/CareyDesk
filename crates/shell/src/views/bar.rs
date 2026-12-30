@@ -547,19 +547,33 @@ pub fn tasks(st: &State, monitor: isize) -> Vec<smooth_core::tasks::Task> {
     grouped(st, monitor).into_iter().map(|(t, _)| t).collect()
 }
 
-// Stable sorting keeps user order inside each non-empty group. Overflow uses this same sequence.
+// A running T3 owns the button even when its pinned launcher has a different ID.
 fn grouped(st: &State, monitor: isize) -> Vec<(smooth_core::tasks::Task, usize)> {
-    let names = crate::drawer::groups(st);
-    let mut rows: Vec<_> = st
-        .tasks_on(monitor)
-        .into_iter()
-        .map(|t| {
-            let rank = if st.cfg.bar.group_apps { crate::drawer::group(st, &names, &t.id) } else { 0 };
-            (t, rank)
-        })
-        .collect();
-    rows.sort_by_key(|(t, rank)| (!t.pinned, *rank));
-    rows
+    use crate::drawer;
+    let names = drawer::groups(st);
+    let mut rows = Vec::new();
+    let mut t3 = None;
+    for task in st.tasks_on(monitor) {
+        let Some(auto) = drawer::identity(st, &task.id) else { continue };
+        let k = if st.cfg.bar.group_apps {
+            let Some(key) = drawer::placement(st, &names, &task.id, auto) else { continue };
+            key
+        } else {
+            (0, 0, 0)
+        };
+        if auto == (Island::DeskAi, 0) {
+            if let Some((pos, running)) = t3 {
+                if running || task.windows.is_empty() {
+                    continue;
+                }
+                rows.remove(pos);
+            }
+            t3 = Some((rows.len(), !task.windows.is_empty()));
+        }
+        rows.push((task, k));
+    }
+    rows.sort_by_key(|(t, k)| (*k, !t.pinned));
+    rows.into_iter().map(|(t, k)| (t, k.0)).collect()
 }
 
 pub fn icon_width(st: &State) -> f32 {
@@ -706,8 +720,8 @@ fn player(ui: &mut Ui, r: Rect) {
     ui.p.unclip();
 }
 
-fn split(f: &mut Flow, major: bool) {
-    let (gap, width, height, alpha) = if major { (9., 1.4, 32., 0.36) } else { (7., 0.9, 23., 0.24) };
+fn split(f: &mut Flow) {
+    let (gap, width, height, alpha) = (9., 1.4, 32., 0.36);
     f.gap(gap);
     f.add(width, |ui, r| {
         let line = r.center(width, height);
@@ -809,7 +823,7 @@ fn dock(st: &State, sh: &Shared, ctx: Ctx, ui: Option<&mut Ui>) -> f32 {
     }
     let rows = grouped(st, ctx.monitor);
     if !rows.is_empty() {
-        split(&mut f, true);
+        split(&mut f);
     }
     icon_row(&mut f, st, ctx, Island::Apps, &rows);
     if ctx.apps < rows.len() {
@@ -818,7 +832,7 @@ fn dock(st: &State, sh: &Shared, ctx: Ctx, ui: Option<&mut Ui>) -> f32 {
             ui.icon_button(r.center(30.0, 32.0), g::MORE, "更多应用", Act::Toggle(What::Widget(Island::Apps)));
         });
     }
-    split(&mut f, true);
+    split(&mut f);
     if tray_w > 0.0 {
         tray(&mut f, st, ctx);
     }
@@ -850,12 +864,16 @@ fn icon_row(f: &mut Flow, st: &State, ctx: Ctx, kind: Island, tasks: &[(smooth_c
     f.gap(edge_pad);
     for (idx, item) in items.iter().enumerate() {
         if idx > 0 {
-            let boundary = kind == Island::Apps && tasks[idx - 1].0.pinned != tasks[idx].0.pinned;
-            if kind == Island::Apps && st.cfg.bar.group_apps && (boundary || tasks[idx - 1].1 != tasks[idx].1) {
-                split(f, false);
-            } else {
-                f.gap(if boundary { 20. } else { 12. });
-            }
+            // The rule occupies the existing gap, without changing the icon pitch.
+            let boundary = kind == Island::Apps && st.cfg.bar.group_apps && tasks[idx - 1].1 != tasks[idx].1;
+            f.add(12., |ui, gap| {
+                if boundary {
+                    let line = gap.center(1. / ui.p.scale, 23.);
+                    ui.p.fill(line, 0., ui.c.text.alpha(0.54));
+                    #[cfg(test)]
+                    ui.out.group_rules.push(line);
+                }
+            });
         }
         match item {
             crate::careydesk::DockItem::App(id) => {

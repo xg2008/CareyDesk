@@ -1359,7 +1359,6 @@ impl App {
                 self.say(&tr("{} is uninstalled").replace("{}", &name), "");
             }
             Msg::Pins(v) => {
-                st.taskbar_pins = v.iter().map(|p| p.id.clone()).collect();
                 st.shortcuts = v;
                 self.mend_pins();
                 self.windows();
@@ -1686,7 +1685,7 @@ impl App {
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps);
         let (bar, start) = (st.cfg.bar.pins.as_deref().map(mend), st.cfg.bar.drawer_pins.as_deref().map(mend));
-        st.taskbar_pins = mend(&st.taskbar_pins);
+        st.taskbar_pins = crate::drawer::default_pins(st);
         self.set(|c| (c.bar.pins, c.bar.drawer_pins) = (bar, start));
     }
 
@@ -2465,6 +2464,7 @@ impl App {
             self.widgets.remember_locked(&mut self.st.cfg.fences.zones);
         }
         self.st.cfg.repair();
+        crate::drawer::register_groups(&mut self.st.cfg.bar);
         let now = self.st.cfg.clone();
         if was == now {
             return;

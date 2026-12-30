@@ -502,6 +502,8 @@ pub struct Bar {
     pub trail_strength: TrailStrength,
     pub prefer_frost: bool,
     pub group_apps: bool,
+    /// Within-category drag order, independent of pin state.
+    pub app_order: Vec<String>,
     pub drawer_groups: BTreeMap<String, String>,
     pub drawer_names: BTreeMap<String, String>,
     pub drawer_hidden: Vec<String>,
@@ -537,15 +539,18 @@ pub struct Bar {
 }
 
 impl Bar {
+    pub const DEFAULT_GROUPS: [(Island, &'static str); 8] = [
+        (Island::DeskGames, "游戏"),
+        (Island::DeskMedia, "视频与音乐"),
+        (Island::DeskWeb, "浏览器"),
+        (Island::DeskCloud, "网盘"),
+        (Island::DeskChat, "聊天"),
+        (Island::DeskAi, "AI 软件"),
+        (Island::DeskWork, "Carey 与工具"),
+        (Island::Apps, "其他应用"),
+    ];
     pub fn default_categories() -> Vec<CustomCategory> {
-        vec![
-            CustomCategory { slot: Island::DeskGames, name: "游戏".into(), enabled: true, customized: false, apps: vec![] },
-            CustomCategory { slot: Island::DeskMedia, name: "视频与音乐".into(), enabled: true, customized: false, apps: vec![] },
-            CustomCategory { slot: Island::DeskWeb, name: "浏览器".into(), enabled: true, customized: false, apps: vec![] },
-            CustomCategory { slot: Island::DeskCloud, name: "网盘".into(), enabled: true, customized: false, apps: vec![] },
-            CustomCategory { slot: Island::DeskChat, name: "聊天".into(), enabled: true, customized: false, apps: vec![] },
-            CustomCategory { slot: Island::DeskAi, name: "AI 软件".into(), enabled: true, customized: false, apps: vec![] },
-        ]
+        Self::DEFAULT_GROUPS.into_iter().map(|(slot, name)| CustomCategory { slot, name: name.into(), enabled: true, customized: false, apps: vec![] }).collect()
     }
     pub fn next_free_custom_slot(&self) -> Option<Island> {
         [Island::DeskCustom1, Island::DeskCustom2, Island::DeskCustom3, Island::DeskCustom4, Island::DeskGames, Island::DeskMedia, Island::DeskWeb, Island::DeskCloud, Island::DeskChat, Island::DeskAi]
@@ -554,7 +559,7 @@ impl Bar {
     }
     pub fn sync_category_order(&mut self) {
         // Keep user categories grouped right after Pill in their exact `categories` sequence
-        let mut rest: Vec<Island> = self.order.iter().copied().filter(|i| !i.is_user_category()).collect();
+        let mut rest: Vec<Island> = self.order.iter().copied().filter(|i| !i.is_user_category() && !matches!(i, Island::DeskWork | Island::Apps)).collect();
         let insert_at = rest.iter().position(|i| *i == Island::Pill).map(|p| p + 1).unwrap_or(0);
         let cats: Vec<Island> = self.categories.iter().filter(|c| c.enabled).map(|c| c.slot).collect();
         for (offset, slot) in cats.into_iter().enumerate() {
@@ -915,6 +920,7 @@ impl Default for Bar {
             trail_strength: TrailStrength::default(),
             prefer_frost: false,
             group_apps: true,
+            app_order: vec![],
             drawer_groups: Default::default(),
             drawer_names: Default::default(),
             drawer_hidden: vec![],
@@ -1101,8 +1107,11 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
-        if self.bar.categories.is_empty() {
-            self.bar.categories = Bar::default_categories();
+        // v1.01 stored the first six groups. Preserve any reordered, renamed or disabled slots.
+        for cat in Bar::default_categories() {
+            if !self.bar.categories.iter().any(|c| c.slot == cat.slot) {
+                self.bar.categories.push(cat);
+            }
         }
         if !self.bar.order.contains(&Island::DeskHome) {
             self.bar.order.push(Island::DeskHome);
@@ -1351,6 +1360,7 @@ mod tests {
         c.bar.pins = Some(vec!["a".into()]);
         c.bar.muted_badge_apps.push("T3 Code".into());
         c.bar.drawer_groups.insert("T3 Code".into(), "常用".into());
+        c.bar.app_order = vec!["Gemini".into(), "T3 Code".into()];
         c.bar.layouts.insert("办公".into(), vec![LayoutCell { bounds: [0., 0., 0.5, 1.], id: "T3 Code".into(), launch: true, ..Default::default() }]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;

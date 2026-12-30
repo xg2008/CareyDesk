@@ -726,17 +726,15 @@ pub enum DockItem {
     AiUsage,
 }
 
-fn is_electron_wrapper(name: &str, target: &str) -> bool {
-    let low_name = name.trim().to_lowercase();
-    let low_target = target.to_lowercase();
-    low_name == "electron"
-        || low_target.ends_with("\\electron.exe")
-        || low_target == "electron.exe"
-        || low_target.contains("\\electron\\dist\\electron.exe")
+pub(crate) fn is_electron_wrapper(name: &str, target: &str) -> bool {
+    [name, target].iter().any(|s| {
+        let leaf = s.trim().rsplit(['\\', '/']).next().unwrap_or_default();
+        leaf.eq_ignore_ascii_case("electron") || leaf.eq_ignore_ascii_case("electron.exe")
+    })
 }
 
-fn is_t3_like(name: &str, id: &str, target: &str) -> bool {
-    if is_electron_wrapper(name, target) {
+pub(crate) fn is_t3_like(name: &str, id: &str, target: &str) -> bool {
+    if is_electron_wrapper(name, target) || is_electron_wrapper("", id) {
         return false;
     }
     let ln = name.trim().to_lowercase();
@@ -750,6 +748,8 @@ fn is_t3_like(name: &str, id: &str, target: &str) -> bool {
         || ln.contains("t3 code")
         || ln.contains("t3code")
         || li == "com.t3tools.t3code"
+        || matches!(li.rsplit(['\\', '/']).next(), Some("t3" | "t3.exe" | "t3 code" | "t3 code.exe" | "t3 code (beta).exe"))
+        || lt == "t3.exe"
         || lt.ends_with("t3 code (beta).exe")
         || lt.ends_with("t3 code.exe")
         || lt.ends_with("\\t3.exe")
@@ -791,9 +791,9 @@ pub fn discover_t3_on_disk() -> Option<String> {
                         if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")) {
                             let n = e.file_name().to_string_lossy().to_lowercase();
                             if (n.contains("t3 code") || n.starts_with("t3 ")) && !n.contains("uninstall") && !n.contains("卸载") {
-                                if let Some((target, has_args)) = resolve_lnk_with_args(&p) {
+                                if let Some(target) = resolve_lnk(&p) {
                                     let lt = target.to_string_lossy().to_lowercase();
-                                    if !lt.ends_with("\\electron.exe") || has_args {
+                                    if !is_electron_wrapper("", &lt) {
                                         return Some(p.to_string_lossy().into_owned());
                                     }
                                 }
@@ -807,7 +807,7 @@ pub fn discover_t3_on_disk() -> Option<String> {
         .clone()
 }
 
-fn is_game_like(name: &str, id: &str, target: &str) -> bool {
+pub(crate) fn is_game_like(name: &str, id: &str, target: &str) -> bool {
     let ln = name.to_lowercase();
     let li = id.to_lowercase();
     let lt = target.to_lowercase();
@@ -944,13 +944,13 @@ fn pick_canonical_t3(st: &State, monitor: isize, seen: &mut HashSet<String>) -> 
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum ChatClient {
+pub(crate) enum ChatClient {
     Weixin,
     WeChat,
     Work,
 }
 
-fn chat_client(name: &str, id: &str, target: &str) -> Option<ChatClient> {
+pub(crate) fn chat_client(name: &str, id: &str, target: &str) -> Option<ChatClient> {
     // Match the executable itself, never a parent directory shared with helpers.
     fn client(s: &str) -> Option<ChatClient> {
         let s = s.trim().to_ascii_lowercase();
@@ -964,7 +964,7 @@ fn chat_client(name: &str, id: &str, target: &str) -> Option<ChatClient> {
     let file = |s: &str| s.rsplit(['\\', '/']).next().and_then(client);
     if [name, id, target].into_iter().any(|s| {
         let s = s.rsplit(['\\', '/']).next().unwrap_or_default().to_ascii_lowercase();
-        ["卸载", "unins", "开发者工具", "devtools", "developer tools"].iter().any(|k| s.contains(k))
+        ["卸载", "unins", "开发者工具", "devtools", "developer tools", "wechatappex"].iter().any(|k| s.contains(k))
     }) {
         return None;
     }
@@ -1089,7 +1089,8 @@ fn auto_items_for_slot(st: &State, monitor: isize, slot: Island, seen: &mut Hash
     }
 }
 
-/// Returns the effective app IDs currently shown in a user category (used by Settings -> 分类与图标).
+/// Legacy island regression checks.
+#[cfg(test)]
 pub fn effective_category_apps(st: &State, slot: Island) -> Vec<String> {
     island_items(st, st.monitor, slot)
         .into_iter()
@@ -1218,7 +1219,7 @@ pub fn island_items(st: &State, monitor: isize, kind: Island) -> Vec<DockItem> {
 // =========================================================================
 // Shell Link Resolver & Recently Visited Folders
 // =========================================================================
-fn resolve_lnk_with_args(lnk: &Path) -> Option<(PathBuf, bool)> {
+fn resolve_lnk(lnk: &Path) -> Option<PathBuf> {
     unsafe {
         use windows::core::{Interface, HSTRING};
         use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ};
@@ -1239,9 +1240,7 @@ fn resolve_lnk_with_args(lnk: &Path) -> Option<(PathBuf, bool)> {
         if !p.exists() {
             return None;
         }
-        let mut abuf = [0u16; 520];
-        let has_args = link.GetArguments(&mut abuf).is_ok() && abuf.iter().take_while(|&&c| c != 0).any(|&c| c > 32);
-        Some((p, has_args))
+        Some(p)
     }
 }
 

@@ -113,7 +113,7 @@ pub fn run(args: &[String]) -> Result<()> {
             for (i, rank) in [5, 2, 2, 3, 4, 1, 0, 6].into_iter().enumerate() {
                 let task = &mut st.tasks[i];
                 task.pinned = i < 7;
-                st.cfg.bar.drawer_groups.insert(task.id.clone(), crate::drawer::GROUPS[rank].into());
+                st.cfg.bar.drawer_groups.insert(task.id.clone(), smooth_core::config::Bar::DEFAULT_GROUPS[rank].1.into());
             }
             st.cfg.bar.icons.insert("Notes".into(), crate::careydesk::ICON_CROWN.into());
             for name in ["CareyFiles", "CareyPhoto", "CareyDisk"] {
@@ -294,6 +294,19 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             crate::search::merge_files(st, "wx", vec![], docs.to_vec());
             st.selected = st.results.iter().position(|h| h.kind == crate::search::DOCUMENT).unwrap_or(0);
             What::Search
+        }
+        "drawer-pins" => {
+            // Opt-in local preview of the same pins and categories as the running shell.
+            st.cfg = crate::app::load_config();
+            st.apps = os::apps::installed();
+            st.shortcuts = os::apps::taskbar_pins();
+            st.tasks.clear();
+            st.wins.clear();
+            st.owner.clear();
+            st.taskbar_pins = crate::drawer::default_pins(st);
+            st.drawer.only = true;
+            st.drawer.pixels = 3840;
+            What::Drawer
         }
         "drawer" => {
             for name in [
@@ -1092,40 +1105,44 @@ mod tests {
         let mut st = demo(true, None, None);
         let mut ctx = Ctx { apps: 0, monitor: 1, w: 1920., h: 1080. };
         // Empty groups, reversed categories, manual override and a pin/run boundary in the same category.
-        st.tasks = ["WPS", "T3 Code", "Excel", "Gemini", "Word", "Chrome"].into_iter().enumerate().map(|(i, id)| Task { id: id.into(), pinned: i < 4, ..Default::default() }).collect();
+        st.tasks = ["WPS", "ChatGPT", "Excel", "Gemini", "T3", "Chrome"].into_iter().enumerate().map(|(i, id)| Task { id: id.into(), pinned: i < 4, ..Default::default() }).collect();
         st.cfg.bar.drawer_groups.insert("Chrome".into(), "办公与文档".into());
         for grouped in [true, false] {
             st.cfg.bar.group_apps = grouped;
             let bar = layout::islands(&st, &gfx.shared, &mut ctx)[0].1;
             st.ime.cn_punct ^= true;
             assert_eq!(bar, layout::islands(&st, &gfx.shared, &mut ctx)[0].1);
-            gfx.offscreen(bar.w as u32, bar.h as u32, 1., |p| {
-                let out = view(p, &st, ctx, &What::Island(Island::Apps), p.area());
-                let buttons: Vec<_> = out.spots.iter().filter(|s| s.drag.is_some()).collect();
-                let ids = buttons.iter().map(|s| s.drag.as_deref().unwrap()).collect::<Vec<_>>();
-                assert_eq!(ids, if grouped { ["T3 Code", "Gemini", "WPS", "Excel", "Word", "Chrome"] } else { ["WPS", "T3 Code", "Excel", "Gemini", "Word", "Chrome"] });
-                for (index, button) in buttons.iter().enumerate() {
-                    let sprite = out.sprites.iter().find(|s| s.key == ids[index]).unwrap();
-                    assert!(button.r.contains(sprite.r.cx(), sprite.r.cy()));
-                    assert_eq!(button.r.cx(), sprite.r.cx());
-                    assert!(button.tip.is_some());
-                    let pop = layout::popover(&st, ctx, button.r.offset(bar.x, bar.y), (240., 300.));
-                    assert!((pop.cx() - bar.x - sprite.r.cx()).abs() < 0.001 && pop.bottom() < bar.y);
-                    if index > 0 {
-                        let gap = button.r.cx() - buttons[index - 1].r.cx() - views::bar::icon_width(&st);
-                        let expected = if grouped && matches!(index, 2 | 4) {
-                            14.9
-                        } else if !grouped && index == 4 {
-                            20.
-                        } else {
-                            12.
-                        };
-                        assert!((gap - expected).abs() < 0.001);
-                        let x = (buttons[index - 1].r.right() + button.r.x) / 2.;
-                        assert!(!buttons.iter().any(|s| s.r.contains(x, button.r.cy())));
+            for scale in [1., 1.25, 1.5, 1.75, 2., 2.25, 2.5, 2.75, 3.] {
+                gfx.offscreen((bar.w * scale).ceil() as u32, (bar.h * scale).ceil() as u32, scale, |p| {
+                    let out = view(p, &st, ctx, &What::Island(Island::Apps), p.area());
+                    let buttons: Vec<_> = out.spots.iter().filter(|s| s.drag.is_some()).collect();
+                    let ids = buttons.iter().map(|s| s.drag.as_deref().unwrap()).collect::<Vec<_>>();
+                    assert_eq!(ids, if grouped { ["T3", "Gemini", "ChatGPT", "WPS", "Excel", "Chrome"] } else { ["WPS", "ChatGPT", "Excel", "Gemini", "T3", "Chrome"] });
+                    assert_eq!(out.group_rules.len(), usize::from(grouped));
+                    if grouped {
+                        let line = out.group_rules[0];
+                        let midpoint = (buttons[2].r.cx() + buttons[3].r.cx()) / 2.;
+                        assert!((line.cx() - midpoint).abs() * scale < 0.001);
+                        assert!((line.w * scale - 1.).abs() < 0.001);
                     }
-                }
-            })?;
+                    let pitch = buttons[1].r.cx() - buttons[0].r.cx();
+                    for (index, button) in buttons.iter().enumerate() {
+                        let sprite = out.sprites.iter().find(|s| s.key == ids[index]).unwrap();
+                        assert!(button.r.contains(sprite.r.cx(), sprite.r.cy()));
+                        assert_eq!(button.r.cx(), sprite.r.cx());
+                        assert!(button.tip.is_some());
+                        let pop = layout::popover(&st, ctx, button.r.offset(bar.x, bar.y), (240., 300.));
+                        assert!((pop.cx() - bar.x - sprite.r.cx()).abs() < 0.001 && pop.bottom() < bar.y);
+                        if index > 0 {
+                            let gap = button.r.cx() - buttons[index - 1].r.cx() - views::bar::icon_width(&st);
+                            assert!((gap - 12.).abs() < 0.001);
+                            assert!((button.r.cx() - buttons[index - 1].r.cx() - pitch).abs() * scale <= 0.5);
+                            let x = (buttons[index - 1].r.right() + button.r.x) / 2.;
+                            assert!(!buttons.iter().any(|s| s.r.contains(x, button.r.cy())));
+                        }
+                    }
+                })?;
+            }
         }
         Ok(())
     }
@@ -1551,7 +1568,7 @@ fn tactile_gallery(gfx: &Gfx, st: &mut State, name: &str, path: &str) -> Result<
     for (i, rank) in [5, 2, 2, 3, 4, 1, 0, 6].into_iter().enumerate() {
         let task = &mut st.tasks[i];
         task.pinned = i < 7;
-        st.cfg.bar.drawer_groups.insert(task.id.clone(), crate::drawer::GROUPS[rank].into());
+        st.cfg.bar.drawer_groups.insert(task.id.clone(), smooth_core::config::Bar::DEFAULT_GROUPS[rank].1.into());
         let key = if task.id == "Notes" { crate::careydesk::ICON_CROWN } else { &task.id };
         let bitmap = crate::icons::load(key).map(|px| Bitmap::new(px.w, px.h, px.bgra));
         st.icons.borrow_mut().insert(task.id.clone(), bitmap);

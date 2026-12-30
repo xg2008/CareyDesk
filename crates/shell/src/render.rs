@@ -1190,6 +1190,8 @@ mod tests {
 
     #[test]
     fn bottom_home_and_menu_have_unique_reachable_actions() -> Result<()> {
+        use crate::tactile3d::{Content, Tile, CAPTION_GAP, CAPTION_MARK};
+        use smooth_core::config::{MaterialMode, MaterialTheme::*};
         unsafe {
             RoInitialize(RO_INIT_SINGLETHREADED)?;
         }
@@ -1199,7 +1201,20 @@ mod tests {
         let mut st = demo(true, None, None);
         pick(&mut st, "home").unwrap();
         st.files_available = true;
-        for scale in [1.0f32, 1.25, 1.5, 2.0, 2.5, 3.0] {
+        st.now = st.day.at(9 * 60);
+        for step in 0..=8 {
+            let scale = 1.0 + step as f32 * 0.25;
+            let material = [MatteObsidian, PorcelainWhite, TranslucentFrost][step % 3];
+            st.cfg.bar.material_mode = MaterialMode::Manual(material);
+            let name = ["五字测试名", "小朋友", "示例用户", "小明"][step % 4];
+            if step % 2 == 0 {
+                st.field = None;
+                st.cfg.general.name = name.into();
+            } else {
+                st.field = Some(Field::Name);
+                st.drafts.insert(Field::Name, TextBox::new(name));
+            }
+            let expected = format!("早上好，{name}");
             let mut ctx = Ctx { apps: 0, monitor: 1, w: 1920.0 / scale, h: 1080.0 / scale };
             let mut idle = vec![];
             for playing in [false, true] {
@@ -1232,6 +1247,12 @@ mod tests {
                     assert!(slots.iter().any(|s| matches!(s.act, Act::Toggle(What::Home))));
                     assert!(coords.iter().all(|r| r.x >= 0.0 && r.right() <= w && r.y >= 0.0 && r.bottom() <= h), "{coords:?}, {w}");
                     if !playing {
+                        assert_eq!(slots[0].label, expected);
+                        let sprite = out.sprites.iter().find(|s| s.key == "dock:caption").unwrap();
+                        let Drawn::Tactile(Tile(m, Content::Caption { text, size, .. })) = &sprite.draw else { panic!("missing greeting") };
+                        assert_eq!((*m, text), (material, &expected));
+                        assert!(sprite.r.x >= coords[0].x && sprite.r.right() <= coords[0].right());
+                        assert!(p.measure(text, *size, 600) + CAPTION_MARK + CAPTION_GAP <= sprite.r.w);
                         idle = coords;
                         return;
                     }
@@ -1280,6 +1301,10 @@ mod tests {
                             assert!(out.body.is_none());
                             assert!(matches!(&out.spots[0].act, Act::Url(u) if u=="ms-settings:signinoptions"));
                             assert_eq!(out.spots[0].tip.as_deref(), Some("打开账户登录选项"));
+                            assert_eq!(out.spots[0].label, expected);
+                            let title = out.sprites.iter().find(|s| s.key == "greeting").unwrap();
+                            assert!(matches!(&title.draw, Drawn::Tactile(Tile(m, Content::Greeting(t))) if *m == material && t == &expected));
+                            assert!(p.measure(&expected, 16., 600) <= title.r.w);
                             let power = &out.spots[10..14];
                             assert!(power.iter().all(|s| matches!(s.act, Act::Energy(_)) && s.r.bottom() <= size.1));
                             assert!(power.windows(2).all(|s| s[0].r.right() < s[1].r.x));

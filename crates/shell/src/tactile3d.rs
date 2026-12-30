@@ -150,6 +150,9 @@ impl PartialEq for AppIcon {
         }
     }
 }
+pub const CAPTION_MARK: f32 = 34.;
+pub const CAPTION_GAP: f32 = 3.;
+
 #[derive(Clone, PartialEq)]
 pub enum Content {
     Greeting(String),
@@ -170,12 +173,12 @@ impl Tile {
         match &self.1 {
             Content::Greeting(s) => draw_shimmer_text(p, s, r, 16., c.text, frame),
             Content::Caption { kind, text, size, fade, .. } => {
-                let d = r.w.min(r.h - 1.).min(34.);
+                let d = r.w.min(r.h - 1.).min(CAPTION_MARK);
                 if d >= 25. {
                     let a = r.cut_left(d).center(d, d);
                     draw_recessed_well(p, a, m);
                     draw_sculpture(p, a.inset(1., 1.), *kind, frame.phase, true);
-                    r.cut_left(3.);
+                    r.cut_left(CAPTION_GAP);
                 }
                 if r.w > 6. {
                     draw_shimmer_text(p, text, r, *size, c.text.alpha(*fade), frame);

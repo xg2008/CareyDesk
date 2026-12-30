@@ -360,7 +360,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Basics"));
             l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "中文" => Lang::Zh, "English" => Lang::En, "Polski" => Lang::Pl));
             l.button("默认音乐播放器", &cfg.general.music_player, "选择应用", Act::Browse(crate::pick::Purpose::Music));
-            l.field(tr("What to call you"), "", Field::Name, "你的称呼");
+            l.field(tr("What to call you"), &super::bar::greeting(st), Field::Name, "你的称呼");
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);

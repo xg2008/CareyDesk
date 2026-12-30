@@ -688,8 +688,12 @@ fn player(ui: &mut Ui, r: Rect) {
         let fade = st.greeting_since.map_or(1., |t| (t.elapsed().as_secs_f32() / 0.18).min(1.));
         if tactile {
             button.pic = Some(MEDIA_KEY.into());
-            let w = if st.sync.busy || st.timer.is_some() || st.video_progress.is_some() { r.w.min(140.) } else { (ui.p.measure(&label, 14., 600) + 42.).min(r.w - 4.) };
-            caption(ui, r.center(w, 38.), &label, 14., fade, false);
+            let pad = tactile3d::CAPTION_MARK + tactile3d::CAPTION_GAP + 5.;
+            let room = r.w - 4. - pad;
+            let width = ui.p.measure(&label, 14., 600).ceil();
+            let size = (14. * room / width.max(1.)).clamp(11., 14.);
+            let w = if st.sync.busy || st.timer.as_ref().is_some_and(|t| t.paused.is_none()) || st.video_progress.is_some() { 140. } else { width.min(room) + pad };
+            caption(ui, r.center(w, 38.), &label, size, fade, false);
         } else {
             let mut line = r;
             if st.cfg.bar.icon_style == IconStyle::Jelly3D && r.w > 120. {
@@ -721,7 +725,10 @@ fn dock(st: &State, sh: &Shared, ctx: Ctx, ui: Option<&mut Ui>) -> f32 {
     let compact = ctx.w < 900.0;
     let side = if compact { 28.0 } else { 36.0 };
     let fixed = 10.0 + 6.0 + side * 5.0 + 39.0 + tray_w + status + 38.0;
-    let slot = (ctx.w - fixed - 110.0).clamp(if ctx.w < 650.0 { 94.0 } else { 132.0 }, 278.0);
+    // Nine full-width glyphs, the recessed mark and padding. Reserve the same
+    // space for playback so a track change never moves the drawer.
+    let minimum = (ctx.w - fixed - 32.0 - 2.0 * crate::layout::MARGIN).clamp(148.0, 172.0);
+    let slot = (ctx.w - fixed - 110.0).clamp(minimum, 278.0);
     f.add(slot, player);
     f.gap(6.0);
     for (label, act, menu) in [
@@ -966,12 +973,19 @@ pub fn doing(p: Phase) -> &'static str {
     }
 }
 pub fn greeting(st: &State) -> String {
-    let hello = match minutes(st.now) / 60 {
+    let name = if st.field == Some(Field::Name) { st.draft(Field::Name) } else { &st.cfg.general.name };
+    greeting_at(st.now, name)
+}
+
+fn greeting_at(now: i64, name: &str) -> String {
+    let hello = match minutes(now) / 60 {
+        0..=4 if smooth_core::i18n::chinese() => "凌晨好",
         5..=11 => tr("Good morning"),
         12..=17 => tr("Good afternoon"),
         _ => tr("Good evening"),
     };
-    let name = &st.cfg.general.name;
+    // An empty local preference must not expose the Windows account name.
+    let name = name.trim();
     if name.is_empty() {
         hello.into()
     } else if smooth_core::i18n::chinese() {
@@ -1154,6 +1168,16 @@ pub fn code(ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn greetings_use_only_the_supplied_name() {
+        for (hour, hello) in [(0, "凌晨好"), (4, "凌晨好"), (5, "早上好"), (11, "早上好"), (12, "下午好"), (17, "下午好"), (18, "晚上好"), (23, "晚上好")] {
+            assert_eq!(super::greeting_at(hour * 3600, " 小明 "), format!("{hello}，小明"));
+            for blank in ["", " 　"] {
+                assert_eq!(super::greeting_at(hour * 3600, blank), hello);
+            }
+        }
+    }
+
     #[test]
     fn codes_are_split_in_half() {
         assert_eq!(super::spaced("482913"), "482 913");

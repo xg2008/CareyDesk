@@ -740,7 +740,7 @@ impl App {
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
-            Field::CategoryAppFilter => self.dirty |= topic::VIEW,
+            Field::Name | Field::CategoryAppFilter => self.dirty |= topic::VIEW,
             _ => {}
         }
     }

@@ -246,7 +246,7 @@ impl App {
         let title = "CareyTaskMgr";
         let w = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
         let h = self.win.handle.hwnd().unwrap_or(std::ptr::null_mut());
-        let to_tray = match unsafe { MessageBoxW(h, w(text).as_ptr(), w(title).as_ptr(), MB_YESNOCANCEL | MB_ICONQUESTION) } {
+        let to_tray = match unsafe { winrust_common::native::message(h.cast(), w(text).as_ptr(), w(title).as_ptr(), MB_YESNOCANCEL | MB_ICONQUESTION) } {
             IDYES => true,
             IDNO => false,
             _ => return None,

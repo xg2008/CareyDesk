@@ -137,3 +137,30 @@ pub fn toggle_topmost() -> &'static str {
         }
     }
 }
+
+/// A synthetic window owner, never a path accepted by ShellExecute.
+pub const FOLDERS: &str = "careydesk:folder-windows";
+pub fn file_id(id: &str) -> bool {
+    let name = id.rsplit(['\\', '/']).next().unwrap_or(id);
+    [FOLDERS, smooth_core::tasks::EXPLORER, "explorer.exe", "CareyFiles.exe", "CareyFiles"].iter().any(|s| name.eq_ignore_ascii_case(s))
+}
+pub fn file_task(st: &crate::state::State, id: &str) -> bool {
+    file_id(id) || st.app(id).is_some_and(|a| file_id(&a.target))
+}
+pub fn folder_window(exe: &str, class: &str) -> bool {
+    matches!(class, "CabinetWClass" | "ExploreWClass") || exe.rsplit('\\').next().is_some_and(|name| name.eq_ignore_ascii_case("CareyFiles.exe"))
+}
+pub fn has_folders(st: &crate::state::State) -> bool {
+    st.owner.values().any(|id| id == FOLDERS)
+}
+#[test]
+fn folder_pins_classes_and_non_folder_explorer_dialogs() {
+    for id in [r"C:\Windows\explorer.exe", "Explorer.EXE", "Microsoft.Windows.Explorer", r"D:\apps\CareyFiles.exe", FOLDERS] {
+        assert!(file_id(id));
+    }
+    assert!(!file_id("other-explorer.exe"));
+    assert!(!folder_window("explorer.exe", "#32770"));
+    assert!(folder_window("", "CabinetWClass"));
+    assert!(folder_window("", "ExploreWClass"));
+    assert!(folder_window(r"D:\tools\CareyFiles.exe", "Files"));
+}

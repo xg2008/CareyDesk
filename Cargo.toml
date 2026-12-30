@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/*"]
+members = ["crates/*", "native-ui"]
 exclude = ["companion"]
 
 [workspace.package]

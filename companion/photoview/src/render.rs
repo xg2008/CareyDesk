@@ -1,5 +1,5 @@
 use crate::{
-    APP, App, BG, FULL_SCALE_MAX_PIXELS, HQ_DELAY_MS, SCALE_GEN, TIMER_HQ, WM_SCALED,
+    APP, App, FULL_SCALE_MAX_PIXELS, HQ_DELAY_MS, SCALE_GEN, TIMER_HQ, WM_SCALED,
     anim::MOVING, buttons, cache, decode, view, wide,
 };
 use std::{
@@ -224,7 +224,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             EndPaint(hwnd, &ps);
             return;
         }
-        let b = CreateSolidBrush(BG[2] as u32 | (BG[1] as u32) << 8 | (BG[0] as u32) << 16);
+        let b = CreateSolidBrush(winrust_common::style::pal().bg);
         FillRect(mem, &rc, b);
         DeleteObject(b as _);
         let mut start_hq: Option<(Arc<decode::Img>, cache::ScaleKey)> = None;

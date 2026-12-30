@@ -12,6 +12,10 @@ use windows_sys::Win32::{
 pub(super) const FIRST_ID: i32 = 101; // clear of the dialog's own IDs (e.g. IDCANCEL)
 
 pub(super) fn choose(owner: HWND, title: &str, heading: &str, content: &str, labels: &[&str], verify: Option<&str>, callback: PFTASKDIALOGCALLBACK) -> Result<(i32, bool), String> {
+    if let ([skip,replace],Some(check),None)=(labels,verify,callback) {
+        let body=format!("{heading}\r\n{content}");
+        return Ok(unsafe{winrust_common::native::conflict(owner,title,&body,skip,replace,check)});
+    }
     let (title, heading, content, verify) = (w(title), w(heading), (!content.is_empty()).then(|| w(content)), verify.map(w));
     let texts: Vec<_> = labels.iter().map(|s| w(s)).collect();
     let buttons: Vec<_> = texts.iter().zip(FIRST_ID..).map(|(s, id)| TASKDIALOG_BUTTON { nButtonID: id, pszButtonText: s.as_ptr() }).collect();

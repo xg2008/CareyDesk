@@ -122,10 +122,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.push(bad(g::STOP, "完全退出", Act::EndTask(id.clone())));
             v
         }
-        Menu::Clash => vec![
-            i(g::WINDOW, "打开/收起 CareyClash", Act::CareyClash),
-            bad(g::STOP, "完全退出 CareyClash", Act::EndTask(crate::careydesk::ICON_CLASH.into())),
-        ],
+        Menu::Clash => vec![i(g::WINDOW, "打开/收起 CareyClash", Act::CareyClash), bad(g::STOP, "完全退出 CareyClash", Act::EndTask(crate::careydesk::ICON_CLASH.into()))],
         Menu::DrawerTile(id) => {
             let key = id.clone();
             vec![
@@ -164,9 +161,10 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 .map(|(label, mode)| i(if st.cfg.bar.material_mode == mode { g::CHECK } else { g::BRUSH }, label, Act::Set(std::rc::Rc::new(move |c| c.bar.material_mode = mode))))
                 .collect()
         }
+        Menu::Players | Menu::InstallMusic(_) => vec![],
         Menu::Music | Menu::Bar => vec![
             i(g::BRUSH, "外观材质 ▸", Act::Open(What::Menu(Menu::Material))),
-            i(g::HEADPHONES, "选择默认音乐播放器", Act::Browse(crate::pick::Purpose::Music)),
+            i(g::HEADPHONES, "选择默认音乐播放器", Act::Open(What::Menu(Menu::Players))),
             i(g::SETTINGS, "CareyDesk 设置", Act::Open(What::Settings(Page::General))),
             i(g::WINDOW, "System 设置", Act::Url("ms-settings:".into())),
             None,
@@ -175,7 +173,16 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             bad(g::POWER, "完全退出", Act::Quit),
         ],
         Menu::Files => {
-            vec![i(g::WINDOW, "用系统资源管理器打开", Act::Url("explorer.exe".into())), i(g::DISK, "磁盘分析（CareyDisk）", Act::DiskAnalyzer), i(g::BRUSH, "磁盘维护（CareyClean）", Act::DiskCleaner)]
+            let mut rows = vec![
+                i(g::FOLDER, "打开 CareyFiles", Act::Files),
+                i(g::WINDOW, "打开系统资源管理器", Act::Url("explorer.exe".into())),
+                i(g::DISK, "磁盘分析（CareyDisk）", Act::DiskAnalyzer),
+                i(g::BRUSH, "磁盘维护（CareyClean）", Act::DiskCleaner),
+            ];
+            if crate::dock::has_folders(st) {
+                rows.push(bad(g::CLOSE, "关闭全部文件夹窗口", Act::CloseApp(crate::dock::FOLDERS.into())));
+            }
+            rows
         }
         Menu::Bin => {
             vec![i(g::FOLDER, "打开回收站", Act::Url("shell:RecycleBinFolder".into())), bad(g::DELETE, "清空回收站…", Act::EmptyBin), i(g::BRUSH, "打开磁盘维护（CareyClean）", Act::DiskCleaner)]
@@ -230,6 +237,9 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
+    if let Some(size) = crate::music::size(st, m) {
+        return size;
+    }
     let v = items(st, ctx.monitor, m);
     if matches!(m, Menu::Bind(_)) {
         return (386., v.len() as f32 * ROW + 14.);
@@ -240,6 +250,9 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
+    if crate::music::draw(ui, m) {
+        return;
+    }
     let c = ui.c;
     let mut a = ui.p.area().inset(7.0, 7.0);
     for i in items(ui.st, ui.ctx.monitor, m) {
@@ -260,6 +273,26 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         q.cut_left(12.0);
         ui.text(&i.label, q, 13.0, 400, col);
     }
+}
+
+#[test]
+fn file_slot_owns_running_and_pinned_windows() {
+    use crate::dock::*;
+    let mut st = crate::render::demo(false, None, None);
+    st.wins.clear();
+    st.owner.clear();
+    assert!(!has_folders(&st));
+    assert_eq!(items(&st, 1, &Menu::Files).len(), 4);
+    for h in [101, 102] {
+        st.wins.push(smooth_platform::wins::Win { hwnd: h, monitor: 1, title: "folder".into(), exe: "explorer.exe".into(), aumid: String::new(), pid: 0, minimized: false });
+        st.owner.insert(h, FOLDERS.into());
+    }
+    st.tasks = [FOLDERS, "explorer.exe", "CareyFiles.exe", "Microsoft.Windows.Explorer"].map(|id| smooth_core::tasks::Task { id: id.into(), windows: vec![101], pinned: true }).to_vec();
+    assert!(super::bar::tasks(&st, 1).is_empty());
+    assert!(has_folders(&st));
+    assert_eq!(st.windows_on(FOLDERS, 1).len(), 2);
+    assert_eq!(super::dock_tip::application(&st, FOLDERS).lines().count(), 3);
+    assert!(matches!(&items(&st,1,&Menu::Files)[4].as_ref().unwrap().act,Act::CloseApp(id) if id==FOLDERS));
 }
 
 #[test]

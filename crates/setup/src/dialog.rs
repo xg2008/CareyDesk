@@ -28,6 +28,7 @@ unsafe fn browse(h: HWND) -> windows::core::Result<PathBuf> {
 }
 
 unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> isize {
+    if let Some(result) = carey_native::skin(h.0,msg,w.0,l.0) {return result;}
     if msg == WM_INITDIALOG {
         SetWindowLongPtrW(h, GWLP_USERDATA, l.0);
         let s = &*(l.0 as *const Setup);
@@ -117,7 +118,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> isize
                 } else {
                     w!("确认卸载并还原任务栏、看图器关联和快捷方式？个人数据将保留。")
                 };
-                if MessageBoxW(Some(h), prompt, w!("CareyDesk"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES {
+                if carey_native::message(h.0,prompt.0,w!("CareyDesk").0, MB_YESNO.0) != IDYES.0 {
                     return 1;
                 }
             }

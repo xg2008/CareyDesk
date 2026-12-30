@@ -52,7 +52,7 @@ pub(crate) fn file(hwnd: HWND, act: KeyAction) {
     if act == KeyAction::Reveal {
         winrust_common::reveal(&path);
     } else if let Err(e) = background(&path) {
-        unsafe { MessageBoxW(hwnd, wide(&e.to_string()).as_ptr(), wide("WinRust").as_ptr(), MB_OK | MB_ICONWARNING) };
+        unsafe { winrust_common::native::message(hwnd, wide(&e.to_string()).as_ptr(), wide("WinRust").as_ptr(), MB_OK | MB_ICONWARNING) };
     }
 }
 

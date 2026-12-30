@@ -53,7 +53,7 @@ fn permanent_question(paths: &[PathBuf]) -> String {
 /// the shell need not ask again for each file; Some(false) = nothing was asked. Not while ST is borrowed.
 pub(super) fn confirm(h: HWND, paths: &[PathBuf]) -> Option<bool> {
     if !on() { return Some(false); }
-    let yes = unsafe { MessageBoxW(h, w(&question(paths)).as_ptr(), w(delete_title()).as_ptr(), MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) } == IDYES;
+    let yes = unsafe { winrust_common::native::message(h, w(&question(paths)).as_ptr(), w(delete_title()).as_ptr(), MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) } == IDYES;
     yes.then_some(true)
 }
 
@@ -141,7 +141,7 @@ pub(super) fn permanently_deletes(paths: &[PathBuf]) -> bool {
 /// Always asks before a permanent deletion (Shift+Delete, or items where the Recycle Bin is unavailable).
 pub(super) fn confirm_permanent(h: HWND, paths: &[PathBuf]) -> bool {
     let flags = permanent_flags(permanent_default_yes());
-    unsafe { MessageBoxW(h, w(&permanent_question(paths)).as_ptr(), w(delete_title()).as_ptr(), flags) == IDYES }
+    unsafe { winrust_common::native::message(h, w(&permanent_question(paths)).as_ptr(), w(delete_title()).as_ptr(), flags) == IDYES }
 }
 
 #[cfg(test)]

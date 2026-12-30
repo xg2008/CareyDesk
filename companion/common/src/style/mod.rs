@@ -184,6 +184,7 @@ fn store(s: Style) {
 
 /// Re-read every cached value on the next call (invoked when another program broadcasts a look change).
 pub fn reload() {
+    if let Ok(mut cache)=BRIDGE.lock(){cache.0=0;}
     atmos::reload();
     invalidate_bar();
     invalidate_glass();
@@ -209,7 +210,16 @@ fn reload_manual_style() {
 }
 
 /// The style this program shows: the shared one, unless it has its own (`set_own_style`).
+static BRIDGE:std::sync::Mutex<(u64,Option<carey_native::Theme>)>=std::sync::Mutex::new((0,None));
+pub fn bridge()->Option<carey_native::Theme>{
+    let mut cache=BRIDGE.lock().ok()?;
+    if cache.0==0 || stale(cache.0){
+        *cache=(now_ms().max(1),carey_native::read());
+    }
+    cache.1
+}
 pub fn style() -> Style {
+    if let Some(t)=bridge(){return if t.dark{Style::Win11Dark}else{Style::Win11Light};}
     own::active().unwrap_or_else(bar_style)
 }
 

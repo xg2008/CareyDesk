@@ -215,7 +215,7 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                     Ok(()) => go(h, p),
                     Err(e) if e.raw_os_error() == Some(ERROR_CANCELLED as i32) => (),
                     Err(e) => {
-                        if MessageBoxW(h, w(&not_opened_text(&p, &e.to_string())).as_ptr(), w("CareyFiles").as_ptr(), MB_RETRYCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) == IDRETRY && wm::NETWORK_NAV.is_live(request) {
+                        if winrust_common::native::message(h, w(&not_opened_text(&p, &e.to_string())).as_ptr(), w("CareyFiles").as_ptr(), MB_RETRYCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) == IDRETRY && wm::NETWORK_NAV.is_live(request) {
                             open_path(h, p);
                         }
                     }
@@ -234,9 +234,9 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                 ui::status_dirty(h);
                 if let Some(s) = done.notice {
                     after_job(h);
-                    MessageBoxW(h, w(&s).as_ptr(), w("CareyFiles").as_ptr(), MB_ICONINFORMATION);
+                    winrust_common::native::message(h, w(&s).as_ptr(), w("CareyFiles").as_ptr(), MB_ICONINFORMATION);
                 }
-                if let Some(e) = done.err { MessageBoxW(h, w(&e).as_ptr(), w("CareyFiles").as_ptr(), MB_ICONWARNING); }
+                if let Some(e) = done.err { winrust_common::native::message(h, w(&e).as_ptr(), w("CareyFiles").as_ptr(), MB_ICONWARNING); }
                 if let Some(seq) = done.cut { actions::cut_arrived(seq); }
                 if let Some((files, open)) = done.taken { actions::taken(h, files, open); }
                 actions::drain_queued(h); // a paste that waited for this job

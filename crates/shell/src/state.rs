@@ -73,6 +73,8 @@ pub enum Quick {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
+    Players,
+    InstallMusic(usize),
     Material,
     Layout,
     Bind(usize),
@@ -219,6 +221,8 @@ pub type Change = Rc<dyn Fn(&mut Config)>;
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
+    SelectMusic(usize),
+    InstallMusic(usize),
     Organize(crate::drawer::Action),
     Arrange(crate::arrange::Action),
     Energy(crate::energy::Action),
@@ -483,6 +487,7 @@ pub struct State {
     pub now: i64,
     pub user: String,
 
+    pub music: crate::music::Library,
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
     /// Window → app id.
@@ -604,6 +609,7 @@ impl State {
             accent,
             now,
             user: String::new(),
+            music: Default::default(),
             apps: vec![],
             wins: vec![],
             owner: Default::default(),

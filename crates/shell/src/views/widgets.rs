@@ -692,7 +692,11 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
                 return;
             }
         }
-        ui.picture(&IconRef::App(id.clone()), shot.center(40.0, 40.0));
+        if id == crate::dock::FOLDERS {
+            ui.picture(&IconRef::File(w.exe.clone()), shot.center(40.,40.));
+        }else{
+            ui.picture(&IconRef::App(id.clone()), shot.center(40.0, 40.0));
+        }
     }
 }
 

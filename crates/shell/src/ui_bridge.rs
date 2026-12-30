@@ -203,6 +203,7 @@ impl Bridge {
         util::thread("ui-bridge", move || {
             let local = util::data_dir();
             let roaming = std::env::var_os("APPDATA").filter(|_| std::env::var_os("SMOOTH_HOME").is_none()).map(|dir| std::path::PathBuf::from(dir).join(smooth_core::APP));
+            let mut last_theme = None;
             for (snap, after) in rx {
                 let ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
                 let mut written = false;
@@ -215,6 +216,16 @@ impl Bridge {
                             if let Ok(event) = OpenEventW(EVENT_MODIFY_STATE, false, w!("Local\\CareyDeskUiBridgeChanged")) {
                                 let _ = SetEvent(event);
                                 let _ = CloseHandle(event);
+                            }
+                        }
+                        // Notify native consumers only once the matching tokens are readable.
+                        if last_theme.replace(snap.theme).is_some_and(|m| m != snap.theme) {
+                            unsafe {
+                                use windows::Win32::UI::WindowsAndMessaging::*;
+                                let msg = RegisterWindowMessageW(w!("WinRustStyleChanged"));
+                                if msg != 0 {
+                                    let _ = PostMessageW(Some(HWND_BROADCAST), msg, Default::default(), Default::default());
+                                }
                             }
                         }
                         written = true;

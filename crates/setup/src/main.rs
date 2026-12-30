@@ -53,7 +53,7 @@ fn main() {
     if let Err(e) = result {
         if how == Mode::Interactive {
             unsafe {
-                MessageBoxW(None, &HSTRING::from(e.to_string()), w!("CareyDesk"), MB_ICONERROR);
+                carey_native::message(std::ptr::null_mut(), HSTRING::from(e.to_string()).as_ptr(), w!("CareyDesk").0, MB_OK.0);
             }
         }
         std::process::exit(1);
@@ -88,7 +88,7 @@ fn run(silent: bool) -> Result<()> {
     if !silent {
         let msg = if action == dialog::REMOVE_APP { w!("已卸载并还原。") } else { w!("安装完成。") };
         unsafe {
-            MessageBoxW(None, msg, w!("CareyDesk"), MB_OK);
+            carey_native::message(std::ptr::null_mut(), msg.0, w!("CareyDesk").0, MB_OK.0);
         }
     }
     Ok(())

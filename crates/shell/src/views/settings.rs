@@ -359,7 +359,7 @@ fn rows(l: &mut List, p: Page) {
         Page::General => {
             l.section(tr("Basics"));
             l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "中文" => Lang::Zh, "English" => Lang::En, "Polski" => Lang::Pl));
-            l.button("默认音乐播放器", &cfg.general.music_player, "选择应用", Act::Browse(crate::pick::Purpose::Music));
+            l.button("默认音乐播放器", crate::music::default_player(st), "选择应用", Act::Open(What::Menu(Menu::Players)));
             l.field(tr("What to call you"), &super::bar::greeting(st), Field::Name, "你的称呼");
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
@@ -383,7 +383,7 @@ fn rows(l: &mut List, p: Page) {
                 let options = presets.map(|(label, preset)| (label.to_owned(), cfg.look.preset == preset, Act::Set(Rc::new(move |c| c.look.preset = preset))));
                 l.ui.segments(row.inset(0.0, 5.0), &options);
             }
-            l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
+            l.button("材质主题", "底栏、浮层和伴生工具共用所选材质", "选择材质", Act::Open(What::Menu(Menu::Material)));
             l.pick(
                 tr("Background"),
                 tr("Live blurs what is behind; wallpaper costs less"),
@@ -1005,7 +1005,8 @@ fn accent(l: &mut List) {
         let col = own.or(smooth_core::color::Color::parse(hex)).unwrap_or(st.accent);
         l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
         if !letter.is_empty() {
-            l.ui.center(letter, r, 11.0, 600, smooth_core::color::rgb(0x101014));
+            let ink=if col.contrast(smooth_core::color::Color::WHITE)>col.contrast(smooth_core::color::Color::BLACK){smooth_core::color::Color::WHITE}else{smooth_core::color::Color::BLACK};
+            l.ui.center(letter,r,11.,600,ink);
         }
         if *hex == cur {
             l.ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);

@@ -109,12 +109,12 @@ impl App {
 }
 pub fn draw(ui: &mut Ui) {
     let mut r = ui.p.area().inset(20., 18.);
-    ui.p.fill(ui.p.area(), 18., smooth_core::color::rgb(0x1D2230));
+    ui.p.fill(ui.p.area(), 18., ui.c.solid);
     let pct = ui.st.video_progress.unwrap_or_default();
-    ui.text(if ui.st.downloading_argus { "正在下载 Argus 便携版" } else { "正在下载 Arroxy 便携版" }, r.cut_top(36.), 15., 600, smooth_core::color::rgb(0xffffff));
-    ui.text(&format!("GitHub 官方发布     {pct}%"), r.cut_top(28.), 12., 400, smooth_core::color::rgb(0xc1d4ef));
+    ui.text(if ui.st.downloading_argus { "正在下载 Argus 便携版" } else { "正在下载 Arroxy 便携版" }, r.cut_top(36.), 15., 600, ui.c.text);
+    ui.text(&format!("GitHub 官方发布     {pct}%"), r.cut_top(28.), 12., 400, ui.c.dim);
     let mut line = r.cut_bottom(5.);
-    ui.p.fill(line, 2., smooth_core::color::rgb(0x435068));
+    ui.p.fill(line, 2., ui.c.track);
     line.w *= pct as f32 / 100.;
     ui.p.fill(line, 2., ui.c.accent);
 }

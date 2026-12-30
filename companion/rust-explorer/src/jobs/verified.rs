@@ -236,7 +236,7 @@ pub fn save_space(h: isize, paths: &[PathBuf]) {
         path.display()
     );
     if unsafe {
-        MessageBoxW(
+        winrust_common::native::message(
             h as _,
             crate::w(&message).as_ptr(),
             crate::w("原地省空间解压").as_ptr(),

@@ -17,6 +17,9 @@ fn lines(title: &str, left: &str, right: &str) -> String {
 }
 
 pub(super) fn application(st: &State, id: &str) -> String {
+    if id == crate::dock::FOLDERS {
+        return lines("文件 · CareyFiles", "切换或收起文件夹窗口", "打开系统资源管理器、磁盘工具或关闭全部文件夹窗口");
+    }
     let right = if crate::careydesk::is_ai_app_id(st, id) {
         "调整分类、固定/取消固定、开关未读红点、查看项目与对话或退出"
     } else {
@@ -43,6 +46,7 @@ pub(super) fn bind(st: &State, spot: &mut Spot) {
     let label = spot.label.as_str();
     let title;
     let (name, left) = match &spot.act {
+        Act::Open(What::Menu(Menu::Players)) => ("切换默认音乐播放器", "选择播放器或安装新应用"),
         Act::Music => ("音乐播放器", "打开或选择默认音乐播放器"),
         Act::CopyCode => ("验证码", "复制验证码"),
         Act::Toggle(What::Player { .. }) => ("音乐播放器", "打开或收起歌词和播放控制"),
@@ -50,6 +54,10 @@ pub(super) fn bind(st: &State, spot: &mut Spot) {
         Act::Drawer => ("应用抽屉", "展开或收起全部分类应用"),
         Act::Arrange(_) => ("一键布局", "应用或还原预设窗口布局"),
         Act::Toggle(What::Search) => ("全局搜索", "按名称、拼音或文档正文搜索"),
+        Act::Files if crate::dock::has_folders(st) => {
+            spot.tip = Some(application(st, crate::dock::FOLDERS));
+            return;
+        }
         Act::Files => ("文件管理 · CareyFiles", "打开 CareyFiles"),
         Act::Url(url) if url == "shell:RecycleBinFolder" => {
             title = format!("回收站 · {} 项 · {}", st.bin.count, crate::ui::bytes(st.bin.bytes));
@@ -69,7 +77,13 @@ pub(super) fn bind(st: &State, spot: &mut Spot) {
         }
         Act::Toggle(What::Quick(Quick::Power)) => {
             let Some(b) = st.battery else { return };
-            let state = if b.charging { "正在充电" } else if b.plugged { "已接通电源" } else { "使用电池" };
+            let state = if b.charging {
+                "正在充电"
+            } else if b.plugged {
+                "已接通电源"
+            } else {
+                "使用电池"
+            };
             title = format!("电池 · {}% · {state}", b.percent);
             (title.as_str(), "查看电量和电源模式")
         }

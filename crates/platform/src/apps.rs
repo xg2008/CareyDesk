@@ -140,7 +140,7 @@ const LISTS: [(HKEY, &str); 3] = [
     (HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
 ];
 /// What "Installed apps" in the settings of Windows lists, except packages.
-fn entries() -> Vec<Entry> {
+pub fn entries() -> Vec<Entry> {
     let mut out = vec![];
     for (n, (root, list)) in LISTS.into_iter().enumerate() {
         for k in reg_keys(root, list) {

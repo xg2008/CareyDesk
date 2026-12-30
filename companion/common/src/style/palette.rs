@@ -55,7 +55,18 @@ pub const GOOD: u32 = rgb(48, 209, 88);
 pub const WARN: u32 = rgb(255, 214, 10);
 pub const BAD: u32 = rgb(255, 69, 58);
 
+fn from_bridge(t:carey_native::Theme)->Pal {
+    Pal{bg:t.bg,line:t.edge,hover:mix(t.bg,t.accent,0.10),active:mix(t.well,t.accent,0.18),accent:t.accent,text:t.text,dim:t.dim}
+}
+pub fn shell_palette()->Option<&'static Pal>{
+    use std::sync::OnceLock;
+    static PALETTES:[OnceLock<Pal>;3]=[const {OnceLock::new()};3];
+    let t=super::bridge()?;
+    let i=if !t.dark {0} else if t.frost {2} else {1};
+    Some(PALETTES[i].get_or_init(||from_bridge(t)))
+}
 pub fn pal() -> &'static Pal {
+    if let Some(p)=shell_palette(){return p;}
     if let Some(t) = super::atmos::current() { return &t.pal; }
     let base = if style() == Style::Mac && mac_light() { &MAC_LIGHT } else { &PALS[ALL.iter().position(|&s| s == style()).unwrap_or(0)] };
     let mut o = custom_colors().unwrap_or([u32::MAX; 8]);

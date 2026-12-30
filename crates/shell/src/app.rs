@@ -10,8 +10,7 @@ use crate::views::topic;
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -1319,6 +1318,7 @@ impl App {
                 st.icons.borrow_mut().insert(k, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
                 self.dirty |= topic::ICONS;
             }
+            Msg::Music(event) => self.music_event(event),
             Msg::Apps(v, classes) => {
                 if st.apps == v && st.drawer.installed == classes {
                     return;
@@ -1497,16 +1497,6 @@ impl App {
     pub fn look(&mut self) {
         let (cfg, sys) = (&self.st.cfg, self.st.look);
         smooth_core::i18n::set_lang(cfg.general.language, sys.polish);
-        let dark = match cfg.look.theme {
-            Theme::Dark => true,
-            Theme::Light => false,
-            Theme::Auto => sys.dark,
-        };
-        let accent = match cfg.look.accent.as_str() {
-            "windows" => sys.accent.map(|c| smooth_core::color::readable(smooth_core::color::rgb(c))),
-            c => Color::parse(c),
-        };
-        let accent = accent.unwrap_or(self.st.accent);
         self.motion = Motion {
             style: if cfg.look.style == MotionStyle::Calm { Style::Calm } else { Style::Springy },
             speed: match cfg.look.speed {
@@ -1516,7 +1506,7 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        self.st.pal = Palette::with_preset(dark, accent, cfg.look.tint, cfg.look.preset);
+        self.st.pal = crate::tactile3d::palette(self.st.material());
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -1702,6 +1692,10 @@ impl App {
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let mut owner = HashMap::new();
         for w in &list {
+            if crate::dock::folder_window(&w.exe, &wins::class(util::hwnd(w.hwnd))) {
+                owner.insert(w.hwnd, crate::dock::FOLDERS.to_owned());
+                continue;
+            }
             let own = smooth_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps).map(str::to_string);
             let app = || smooth_core::tasks::match_app(&w.aumid, &w.exe, &apps).map(|i| st.apps[i].id.clone());
             let id = own.or_else(app).unwrap_or_else(|| {
@@ -1954,6 +1948,7 @@ impl App {
                 Act::Music => matches!(what, What::IslandMedia | What::Code | What::Update | What::Player { .. }),
                 Act::Drawer => matches!(what, What::Drawer | What::DrawerEdit(_, _)),
                 Act::Arrange(_) => what == What::LayoutEditor,
+                Act::Files => matches!(&what, What::Windows(other) if other == crate::dock::FOLDERS),
                 Act::App(id) => matches!(&what, What::Windows(other) if id == other),
                 _ => false,
             });
@@ -2486,7 +2481,7 @@ impl App {
         } else {
             self.after(Tick::Save, 400);
         }
-        if was.look.theme != now.look.theme || was.look.accent != now.look.accent {
+        if was.look.theme != now.look.theme || was.look.accent != now.look.accent || was.bar.material_mode != now.bar.material_mode || was.bar.prefer_frost != now.bar.prefer_frost {
             if self.unsaved.config {
                 self.save();
             }
@@ -2499,7 +2494,7 @@ impl App {
                 }
             }
         }
-        if was.look != now.look || was.general.language != now.general.language {
+        if was.look != now.look || was.bar.material_mode != now.bar.material_mode || was.bar.prefer_frost != now.bar.prefer_frost || was.general.language != now.general.language {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);
             }

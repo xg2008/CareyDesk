@@ -74,6 +74,13 @@ pub fn theme_fixed_note() -> &'static str {
 
 /// What the window wears.
 pub fn current_theme(dark: bool) -> Theme {
+    if let Some(t)=winrust_common::style::bridge(){
+        let p=winrust_common::style::pal();
+        let rgb=|v:u32| Rgb(v as u8,(v>>8) as u8,(v>>16) as u8);
+        let bg=rgb(t.bg);
+        let accent=rgb(t.accent);
+        return Theme{bg,nav:rgb(t.well),panel:rgb(p.hover),text:rgb(t.text),dim:rgb(t.dim),border:rgb(t.edge),accent,sel:rgb(p.active),hover:rgb(p.hover),heat0:bg.lerp(accent,0.05),heat1:bg.lerp(accent,0.32),..theme(t.dark)};
+    }
     if theme_fixed() { win98_theme() } else { theme(dark) }
 }
 

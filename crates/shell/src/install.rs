@@ -286,7 +286,7 @@ pub fn uninstall(ask: bool, clean: bool) -> Done {
     }
     if ask {
         let message = w!("确认卸载 CareyDesk 吗？\n\n将退出主程序和伴生工具，恢复 Windows 原生任务栏及看图器关联，移除自启、快捷方式和安装文件。\n\n保留个人配置、待办与剪贴板数据。");
-        if unsafe { MessageBoxW(None, message, w!("卸载 CareyDesk"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND) } != IDYES {
+        if unsafe { carey_native::message(std::ptr::null_mut(),message.0,w!("卸载 CareyDesk").0,MB_YESNO.0) } != IDYES.0 {
             return Ok(());
         }
     }
@@ -355,7 +355,7 @@ pub fn failed(e: &Error) {
         return eprintln!("{e}");
     }
     unsafe {
-        MessageBoxW(None, &HSTRING::from(e.message()), w!("CareyDesk"), MB_OK | MB_ICONERROR);
+        carey_native::message(std::ptr::null_mut(), HSTRING::from(e.message()).as_ptr(), w!("CareyDesk").0, MB_OK.0);
     }
 }
 

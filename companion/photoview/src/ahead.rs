@@ -1,6 +1,6 @@
 //! The picture that is probably asked for next is decoded while the user looks at this one. Nothing waits for it: another
 //! picture is decoded as if this did not exist.
-use crate::{APP, BG, decode, slides};
+use crate::{APP, canvas, decode, slides};
 use std::{
     cell::{Cell, RefCell},
     os::windows::{fs::{MetadataExt, OpenOptionsExt}, io::AsRawHandle},
@@ -81,7 +81,7 @@ fn decoded(path: &Path, most: u64) -> Option<(Stamp, Picture)> {
     let _com = decode::com_guard();
     std::fs::metadata(path).ok().filter(|m| m.file_attributes() & IN_CLOUD == 0)?;
     let seen = stamp(path)?;
-    Some((seen, decode::decode_with_alpha(&path.to_string_lossy(), BG, most).ok()?))
+    Some((seen, decode::decode_with_alpha(&path.to_string_lossy(), canvas(), most).ok()?))
 }
 
 /// The work done for `path`, finished or not. Work for another picture is forgotten.

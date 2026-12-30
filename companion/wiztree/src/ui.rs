@@ -58,6 +58,10 @@ pub(crate) fn rescan(hwnd: HWND, drive: char) {
 
 /// A dark caption on the dark styles (#301).
 pub(crate) unsafe fn title_bar(hwnd: HWND) {
+    if let Some(t)=winrust_common::style::bridge(){
+        unsafe{winrust_common::native::frame(hwnd,t);}
+        return;
+    }
     let dark = !winrust_common::style::style().light() as i32;
     unsafe { DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, &dark as *const _ as _, 4) };
 }

@@ -27,6 +27,7 @@ mod jelly;
 mod jobs;
 mod layout;
 mod migration;
+mod music;
 mod overlay;
 mod pick;
 mod profile;

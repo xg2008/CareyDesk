@@ -12,6 +12,7 @@ name = "CareyDesk"
 path = "src/main.rs"
 
 [dependencies]
+carey-native = { path = "../../native-ui" }
 smooth-core.workspace = true
 smooth-motion.workspace = true
 smooth-compose.workspace = true

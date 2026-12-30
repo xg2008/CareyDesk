@@ -167,7 +167,7 @@ unsafe fn free_dialog(pd: &mut PRINTDLGW) {
 fn show_error(hwnd: HWND) {
     let title = t!("Просмотр фото", "Photo viewer", ar: "عارض الصور", ja: "フォト ビューアー", pt: "Visualizador de fotos", zh: "图片查看器", cs: "Prohlížeč fotografií", es: "Visor de fotos", de: "Fotoanzeige", fr: "Visionneuse de photos", tr: "Fotoğraf görüntüleyici", tw: "相片檢視器", ko: "사진 뷰어", uk: "Перегляд фото", pl: "Przeglądarka zdjęć");
     let msg = t!("Не удалось распечатать изображение.", "Could not print the picture.", ar: "تعذّرت طباعة الصورة.", ja: "画像を印刷できませんでした。", pt: "Não foi possível imprimir a imagem.", zh: "无法打印图片。", cs: "Obrázek se nepodařilo vytisknout.", es: "No se pudo imprimir la imagen.", de: "Das Bild konnte nicht gedruckt werden.", fr: "Impossible d’imprimer l’image.", tr: "Resim yazdırılamadı.", tw: "無法列印圖片。", ko: "이미지를 인쇄할 수 없습니다.", uk: "Не вдалося надрукувати зображення.", pl: "Nie udało się wydrukować obrazu.");
-    unsafe { MessageBoxW(hwnd, wide(msg).as_ptr(), wide(title).as_ptr(), MB_OK | MB_ICONERROR) };
+    unsafe { winrust_common::native::message(hwnd, wide(msg).as_ptr(), wide(title).as_ptr(), MB_OK | MB_ICONERROR) };
 }
 
 unsafe fn spool_job(dc: HDC, doc_name: &str, img: &decode::Img, copies: u16) -> bool {

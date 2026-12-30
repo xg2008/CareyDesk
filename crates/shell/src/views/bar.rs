@@ -598,7 +598,7 @@ fn grouped(st: &State, monitor: isize) -> Vec<(smooth_core::tasks::Task, usize)>
     let mut rows = Vec::new();
     let mut t3 = None;
     for task in st.tasks_on(monitor) {
-        if crate::careydesk::is_clash(st, &task.id) || drawer::tray_only(st, &task.id) {
+        if crate::dock::file_task(st, &task.id) || crate::careydesk::is_clash(st, &task.id) || drawer::tray_only(st, &task.id) {
             continue;
         }
         let Some(auto) = drawer::identity(st, &task.id) else { continue };
@@ -682,8 +682,10 @@ fn player(ui: &mut Ui, r: Rect) {
     use smooth_platform::media::Cmd;
     let (st, c) = (ui.st, ui.c);
     let tactile = st.cfg.bar.icon_style == IconStyle::Tactile3D;
+    ui.p.clip(r);
+    let mut r = r;
+    let note = r.cut_right(28.).inset(1., 11.);
     let mut slot = PlayerSlot::new(r);
-    ui.p.clip(slot.area);
     let label = greeting(st);
     let button = ui.spot(r, &label, 12.0, Act::Music);
     button.alt = Act::Open(What::Menu(Menu::Music));
@@ -749,7 +751,7 @@ fn player(ui: &mut Ui, r: Rect) {
             let pad = tactile3d::CAPTION_MARK + tactile3d::CAPTION_GAP + 5.;
             let room = r.w - 4. - pad;
             let width = ui.p.measure(&label, 14., 600).ceil();
-            let size = (14. * room / width.max(1.)).clamp(11., 14.);
+            let size = (14. * room / width.max(1.)).clamp(8., 14.);
             let w = if st.sync.busy || st.timer.as_ref().is_some_and(|t| t.paused.is_none()) || st.video_progress.is_some() { 140. } else { width.min(room) + pad };
             caption(ui, r.center(w, 38.), &label, size, fade, false);
         } else {
@@ -761,6 +763,9 @@ fn player(ui: &mut Ui, r: Rect) {
             ui.center(&label, line, 14.0, 600, c.text.alpha(fade));
         }
     }
+    button_finish(ui, note.center(26.,26.));
+    ui.p.icon('\u{E8D6}',note,15.,c.accent);
+    ui.spot(note,"切换默认音乐播放器",12.,Act::Open(What::Menu(Menu::Players))).alt=Act::Open(What::Menu(Menu::Music));
     ui.p.unclip();
 }
 
@@ -785,7 +790,7 @@ fn dock(st: &State, sh: &Shared, ctx: Ctx, ui: Option<&mut Ui>) -> f32 {
     let compact = ctx.w < 900.0;
     let side = if compact { 28.0 } else { 36.0 };
     let fixed = 10.0 + side * 5.0 + 3. * SPLIT + tray_w + status + 38.0;
-    // Nine full-width glyphs, the recessed mark and padding. Reserve the same
+    // Nine full-width glyphs, recessed mark, note and padding. Reserve the same
     // space for playback so a track change never moves the drawer.
     let minimum = (ctx.w - fixed - 32.0 - 2.0 * crate::layout::MARGIN).clamp(148.0, 172.0);
     let slot = (ctx.w - fixed - 110.0).clamp(minimum, 278.0);
@@ -800,6 +805,9 @@ fn dock(st: &State, sh: &Shared, ctx: Ctx, ui: Option<&mut Ui>) -> f32 {
     ] {
         f.add(side, |ui, r| {
             let a = r.inset(1.0, 7.0);
+            if matches!(act, Act::Files) && crate::dock::has_folders(st) {
+                ui.p.circle(r.cx(), r.bottom() - 4., 2.4, ui.c.accent);
+            }
             let s = ui.spot(a, label, 9.0, act);
             s.alt = Act::Open(What::Menu(menu));
             if st.cfg.bar.icon_style == IconStyle::Tactile3D {

@@ -106,7 +106,7 @@ impl Dialog {
 unsafe extern "system" fn on_event(h: HWND, event: u32, button: WPARAM, _: LPARAM, dialog: isize) -> i32 {
     let dialog = &*(dialog as *const Dialog);
     match event as i32 {
-        TDN_CREATED => { SetForegroundWindow(h); }
+        TDN_CREATED => { if let Some(t)=winrust_common::style::bridge(){winrust_common::native::frame(h,t);} SetForegroundWindow(h); }
         TDN_TIMER => dialog.tick(h),
         TDN_BUTTON_CLICKED if button == FIRST_ID as usize => if let Some(Err(e)) = dialog.hash.get().map(|hash| sh::clip_text(h, hash)) {
             warn(h, &e.message());

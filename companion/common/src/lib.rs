@@ -36,6 +36,7 @@ pub mod wallpaper;
 pub mod window_list;
 pub mod zip_temp;
 pub mod store;
+pub use carey_native as native;
 pub mod carey;
 pub mod panel;
 pub mod maintenance;

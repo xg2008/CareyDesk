@@ -80,12 +80,15 @@ impl App {
                     }
                 }
             }
+            Act::SelectMusic(i) => self.select_music(i),
+            Act::InstallMusic(i) => self.install_music(i, at, source),
             Act::Music => {
-                let path = self.st.cfg.general.music_player.clone();
-                if path.is_empty() || !std::path::Path::new(&path).is_file() {
-                    self.act(Act::Browse(crate::pick::Purpose::Music), at);
+                let path = crate::music::default_player(&self.st).to_owned();
+                if self.st.music.paths.iter().flatten().any(|p| p == &path) || std::path::Path::new(&path).is_file() {
+                    self.close(false);
+                    util::thread("music-launch", move || { apps::launch(&path, false); });
                 } else {
-                    self.act(Act::Url(path), at);
+                    self.act(Act::Open(What::Menu(Menu::Players)), at);
                 }
             }
             Act::Drawer => self.toggle_drawer(at),
@@ -140,7 +143,8 @@ impl App {
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
                     self.close(false);
                 }
-                let nested = matches!(m, Menu::Material | Menu::DrawerTile(_) | Menu::Group(_) | Menu::AppGroup(_) | Menu::Bind(_) | Menu::Plans);
+                if m == Menu::Players { jobs::apps(&self.link); }
+                let nested = matches!(m, Menu::Players | Menu::InstallMusic(_) | Menu::Material | Menu::DrawerTile(_) | Menu::Group(_) | Menu::AppGroup(_) | Menu::Bind(_) | Menu::Plans);
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y);
                 if nested {
                     if let Some(p) = &mut self.shown.menu {
@@ -216,7 +220,10 @@ impl App {
                 c.bar.icons.remove(&id);
             }),
             Act::CloseApp(id) => {
-                for h in self.windows_of(&id, at.monitor) {
+                let handles = if id == crate::dock::FOLDERS {
+                    self.st.wins.iter().filter(|w|self.st.owner.get(&w.hwnd)==Some(&id)).map(|w|w.hwnd).collect()
+                } else {self.windows_of(&id, at.monitor)};
+                for h in handles {
                     wins::close(h);
                 }
             }
@@ -486,6 +493,7 @@ impl App {
             }
             Act::TaskManager if self.st.cfg.tools.use_argus => self.portable(true),
             Act::Url(ref u) if u == "taskmgr.exe" && self.st.cfg.tools.enable_task_manager && self.st.cfg.tools.use_argus => self.portable(true),
+            Act::Files if matches!(at.slot,Slot::Bar(_)) && self.toggle_windows(&self.windows_of(crate::dock::FOLDERS,at.monitor), front,None) => {}
             Act::Files | Act::TaskManager | Act::DiskAnalyzer | Act::DiskCleaner | Act::PhotoViewer => {
                 self.expect();
                 self.close(false);

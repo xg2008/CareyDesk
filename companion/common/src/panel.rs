@@ -66,7 +66,7 @@ impl Panel {
         }
     }
     pub fn confirm(&self, msg: &str) -> bool {
-        unsafe { MessageBoxW(self.hwnd, wide(msg).as_ptr(), w!("CareyDesk · 确认操作"), MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) == IDYES }
+        unsafe { carey_native::message(self.hwnd, wide(msg).as_ptr(), w!("CareyDesk · 确认操作"), MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) == IDYES }
     }
     pub fn selected(&self) -> Option<usize> {
         unsafe { SendMessageW(self.child(LIST), LB_GETCURSEL, 0, 0).try_into().ok() }
@@ -130,7 +130,7 @@ impl Panel {
     fn add(&self, id: usize, class: &str, label: &str, flags: u32) {
         unsafe {
             let h = CreateWindowExW(0, wide(class).as_ptr(), wide(label).as_ptr(), WS_CHILD | WS_VISIBLE | flags, 0, 0, 0, 0, self.hwnd, id as _, GetModuleHandleW(null()), null());
-            SetWindowTheme(h, w!("DarkMode_Explorer"), null());
+            SetWindowTheme(h, if style::style().light(){w!("Explorer")}else{w!("DarkMode_Explorer")}, null());
         }
     }
 }
@@ -177,12 +177,11 @@ struct Colors {
 
 impl Colors {
     fn new() -> Self {
-        let shell = *style::pal();
-        let p = if style::style().light() { Pal { accent: shell.accent, ..style::PALS[style::Style::Win11Dark as usize] } } else { shell };
+        let p = *style::pal();
         unsafe { Self { p, field: CreateSolidBrush(p.hover), bg: CreateSolidBrush(p.bg), font: Cell::new(null_mut()), page: Cell::new(1), hot: Cell::new(null_mut()) } }
     }
     fn apply(&self, h: HWND) {
-        style::set_dark_title_bar(h, true);
+        style::set_dark_title_bar(h, !style::style().light());
         unsafe {
             for (attr, color) in [(DWMWA_CAPTION_COLOR, self.p.bg), (DWMWA_TEXT_COLOR, self.p.text), (DWMWA_BORDER_COLOR, self.p.line)] {
                 DwmSetWindowAttribute(h, attr as u32, (&raw const color).cast(), 4);
@@ -275,7 +274,7 @@ fn button(c: &Colors, item: &DRAWITEMSTRUCT) {
         let disabled = item.itemState & ODS_DISABLED != 0;
         let group = id <= 3;
         let mut fill = if active {
-            primary(p.accent)
+            if style::bridge().is_some() {p.accent} else {primary(p.accent)}
         } else if group {
             p.hover
         } else {
@@ -304,7 +303,7 @@ fn button(c: &Colors, item: &DRAWITEMSTRUCT) {
         let ink = if disabled {
             p.dim
         } else if active {
-            0xffffff
+            if style::bridge().is_some_and(|t|t.dark) {p.bg} else {0xffffff}
         } else {
             p.text
         };

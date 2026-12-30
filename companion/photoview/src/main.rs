@@ -39,7 +39,10 @@ pub(crate) const WM_SCALED: u32 = WM_APP + 2; // lparam = Box<(u32, cache::Scale
 pub(crate) const TIMER_HQ: usize = 1;
 pub(crate) const HQ_DELAY_MS: u32 = 80;
 pub(crate) const FULL_SCALE_MAX_PIXELS: i64 = 4_000_000; // <= 16 MB caches full downscaled copy for instant panning
-pub(crate) const BG: [u8; 3] = [24, 22, 22]; // BGR of rgb(22, 22, 24), the shared graphite
+pub(crate) fn canvas() -> [u8;3] {
+    let [r,g,b,_]=winrust_common::style::pal().bg.to_le_bytes();
+    [b,g,r]
+}
 
 pub(crate) static GEN: AtomicU32 = AtomicU32::new(0); // newest load; older decodes that finish late are dropped
 pub(crate) static DECODING: AtomicU32 = AtomicU32::new(0);
@@ -133,10 +136,10 @@ pub(crate) fn start_decode(hwnd: HWND) {
     std::thread::spawn(move || {
         decode::com_init();
         let (stamp, cached) = ahead::picture(ahead, &path);
-        let r = cached.map_or_else(|| decode::decode_with_alpha(&path.to_string_lossy(), BG, decode::MAX_PIXELS).map_err(|e| e.message()), Ok);
+        let r = cached.map_or_else(|| decode::decode_with_alpha(&path.to_string_lossy(), canvas(), decode::MAX_PIXELS).map_err(|e| e.message()), Ok);
         let loaded: ahead::Loaded = (g, stamp, r);
         unsafe { PostMessageW(h as HWND, WM_IMG, 0, Box::into_raw(Box::new(loaded)) as isize) };
-        anim::play(h, g, &path, BG);
+        anim::play(h, g, &path, canvas());
     });
 }
 

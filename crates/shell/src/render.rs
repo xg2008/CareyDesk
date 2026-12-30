@@ -43,6 +43,10 @@ pub fn run(args: &[String]) -> Result<()> {
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         let name = args.first().map_or("bar", |s| s.as_str());
+        if name=="material-audit" {
+            smooth_core::i18n::set_lang(smooth_core::config::Lang::Zh,false);
+            return material_audit(&gfx,&mut st,args.get(1).map_or("out.png", String::as_str));
+        }
         if name == "tactile-panels" {
             smooth_core::i18n::set_lang(smooth_core::config::Lang::Zh, false);
             return panel_gallery(&gfx, &mut st, args.get(1).map_or("out.png", String::as_str));
@@ -1296,7 +1300,7 @@ mod tests {
                         assert!(popup.x >= 8. && popup.right() <= ctx.w - 7.99);
                         assert!((popup.cx() - trigger.cx().clamp(8. + popup.w / 2., ctx.w - 8. - popup.w / 2.)).abs() * scale < 0.001);
                     }
-                    let slots: Vec<_> = out.spots.iter().filter(|s| !matches!(s.act, Act::Media(_))).collect();
+                    let slots: Vec<_> = out.spots.iter().filter(|s| !matches!(s.act, Act::Media(_) | Act::Open(What::Menu(Menu::Players)))).collect();
                     let k = slots.iter().position(|s| matches!(s.act, Act::CareyClash)).unwrap();
                     assert!(matches!(slots[k - 3].act, Act::Toggle(What::Quick(Quick::Main))));
                     assert!(matches!(slots[k - 2].act, Act::Toggle(What::Widget(Island::DeskIme))));
@@ -1319,7 +1323,10 @@ mod tests {
                     let coords: Vec<_> = slots.iter().map(|s| s.r).collect();
                     assert!(matches!(slots[0].act, Act::Music | Act::Toggle(What::Player { fullscreen: false })));
                     assert!(matches!(slots[1].act, Act::Drawer));
-                    assert_eq!(coords[1].x - coords[0].right(), 13.);
+                    let note = out.spots.iter().find(|s| matches!(s.act, Act::Open(What::Menu(Menu::Players)))).unwrap();
+                    assert!(note.tip.as_ref().unwrap().starts_with("切换默认音乐播放器\n"));
+                    assert!(note.r.x >= coords[0].right() && note.r.right() < coords[1].x);
+                    assert_eq!(coords[1].x - coords[0].right(), 41.);
                     let battery = slots.iter().find(|s| matches!(s.act, Act::Toggle(What::Quick(Quick::Power))));
                     assert_eq!(battery.is_some(), st.battery.is_some());
                     if let Some(spot) = battery {
@@ -1427,7 +1434,7 @@ mod tests {
                             assert!(out.spots.iter().any(|s| matches!(s.act, Act::Open(What::ConfirmUninstall))));
                             assert!(!out.spots.iter().any(|s| matches!(s.act, Act::ConfirmRemoval)));
                         }
-                        What::Menu(Menu::Files) => assert!(matches!(out.spots[1].act, Act::DiskAnalyzer) && matches!(out.spots[2].act, Act::DiskCleaner)),
+                        What::Menu(Menu::Files) => assert!(matches!(out.spots[0].act, Act::Files) && matches!(out.spots[2].act, Act::DiskAnalyzer) && matches!(out.spots[3].act, Act::DiskCleaner)),
                         What::Menu(Menu::Bin) => assert!(matches!(out.spots[1].act, Act::EmptyBin)),
                         _ => unreachable!(),
                     }
@@ -1725,6 +1732,31 @@ fn drawer_icons(st: &mut State) {
             st.cfg.bar.icons.insert(app.id.clone(), key);
         }
     }
+}
+
+fn material_audit(gfx:&Rc<Gfx>,st:&mut State,path:&str)->Result<()>{
+    use smooth_core::config::{MaterialMode,MaterialTheme::*};
+    let ctx=Ctx{apps:0,monitor:1,w:1920.,h:1080.};
+    let (w,h)=(3300,1180);
+    let bgra=gfx.offscreen(w,h,2.,|p|{
+        p.fill_gradient(p.area(),0.,&[(0.,rgb(0xa5b6cd)),(1.,rgb(0x7086a2))],true);
+        for (i,m) in [MatteObsidian,PorcelainWhite,TranslucentFrost].into_iter().enumerate(){
+            let x=15.+545.*i as f32;
+            st.cfg.bar.material_mode=MaterialMode::Manual(m);
+            st.pal=crate::tactile3d::palette(m);
+            let page=What::Settings(Page::Bar);
+            let frame=rect(x,15.,530.,316.);
+            p.clip(frame);
+            view(p,st,ctx,&page,rect(x-216.,15.,746.,620.));
+            p.unclip();
+            let dialog=What::Menu(Menu::InstallMusic(2));
+            view(p,st,ctx,&dialog,rect(x+58.,351.,414.,172.));
+            let tip=What::Tip("Wallpaper Engine".into());
+            let (tw,th)=views::size(st,&gfx.shared,ctx,&tip);
+            view(p,st,ctx,&tip,rect(x+265.-tw/2.,540.,tw,th));
+        }
+    })?;
+    os::image::save_png(std::path::Path::new(path),&Pixels{w,h,bgra})
 }
 
 fn panel_gallery(gfx: &Rc<Gfx>, st: &mut State, path: &str) -> Result<()> {

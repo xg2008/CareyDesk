@@ -129,6 +129,7 @@ pub fn topics(w: &What) -> u32 {
         What::Weather => WEATHER,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
+        What::Menu(Menu::Players | Menu::Files | Menu::InstallMusic(_)) => APPS | VIEW | ICONS,
         What::Menu(Menu::Bind(_)) => APPS | VIEW,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
@@ -241,7 +242,7 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 }
 
 pub fn tactile(w: &What) -> bool {
-    matches!(w, What::Tip(t) if t.contains('\n')) || matches!(w, What::Windows(_) | What::Home | What::Drawer | What::DrawerEdit(..) | What::Settings(_) | What::PowerDialog(_) | What::ConfirmUninstall | What::Menu(_) | What::Clips)
+    !matches!(w, What::Carried(_) | What::Island(_) | What::TopBar | What::TopIsland(_))
 }
 
 fn panel_style(ui: &mut Ui, w: &What) {
@@ -258,10 +259,10 @@ pub fn radius(w: &What, _h: f32) -> f32 {
         What::Island(_) => _h * 0.46,
         What::Menu(_) => 16.,
         What::Tip(t) if t.contains('\n') => 14.,
-        _ if tactile(w) => 24.,
         What::Carried(_) => 8.0,
         What::Tip(_) => 6.0,
         What::Widget(_) | What::Weather | What::Windows(_) => 10.0,
+        _ if tactile(w) => 24.,
         _ => 11.0,
     }
 }

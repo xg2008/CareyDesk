@@ -385,7 +385,14 @@ impl Island {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct Music {
+    pub player: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Config {
+    pub music: Music,
     pub general: General,
     pub look: Look,
     #[serde(default)]
@@ -1037,6 +1044,7 @@ impl Config {
             toml::Value::Table(good).try_into().unwrap_or_default()
         }
         let mut c = Config {
+            music: section(&t, "music"),
             general: section(&t, "general"),
             look: section(&t, "look"),
             tools: section(&t, "tools"),

@@ -155,7 +155,7 @@ pub(super) fn selected() -> Vec<usize> {
 }
 
 pub(super) fn ask(h: HWND, text: &str) -> bool {
-    unsafe { MessageBoxW(h, w(text).as_ptr(), w(title()).as_ptr(), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES }
+    unsafe { winrust_common::native::message(h, w(text).as_ptr(), w(title()).as_ptr(), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES }
 }
 
 /// The items at rows `idx`, by their `$I` file: rows move when a scan ends behind a question.

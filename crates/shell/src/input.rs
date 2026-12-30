@@ -279,6 +279,7 @@ impl App {
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
         let rest = if calling { 1000 } else { 450 };
         let windows = match &spot {
+            Some((Act::Files,_)) if crate::dock::has_folders(&self.st) => Some(crate::dock::FOLDERS.to_owned()),
             Some((Act::App(id), _)) if matches!(hit, Some((_, Slot::Bar(_), _))) => self.st.tasks.iter().find(|t| t.id == *id).filter(|t| !t.windows.is_empty()).map(|t| t.id.clone()),
             _ => None,
         };
@@ -319,6 +320,10 @@ impl App {
         }
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
         let mon = self.screens[n].m.id;
+        if matches!((&s.act,slot),(Act::Files,Slot::Bar(_))) && crate::dock::has_folders(&self.st) && (self.soft || self.shown.panel.is_none()) {
+            self.open_soft(What::Windows(crate::dock::FOLDERS.into()),mon,r);
+            return;
+        }
         if let (Act::App(id), Slot::Bar(_)) = (&s.act, slot) {
             if self.st.tasks.iter().any(|t| t.id == *id && !t.windows.is_empty()) {
                 if self.soft || self.shown.panel.is_none() {

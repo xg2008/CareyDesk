@@ -1084,10 +1084,9 @@ fn compute_all_island_items(st: &State, monitor: isize) -> HashMap<Island, Vec<D
     let mut seen: HashSet<String> = HashSet::new();
     let mut map: HashMap<Island, Vec<DockItem>> = HashMap::new();
 
-    // The idle pill already toggles Explorer when the Files companion is off.
-    if explorer_in_pill(st) {
-        seen.insert(smooth_core::tasks::EXPLORER.into());
-    }
+    // The Files button owns both implementations, including legacy category pins.
+    seen.insert(smooth_core::tasks::EXPLORER.into());
+    seen.extend(st.tasks.iter().map(|t|&t.id).chain(st.apps.iter().map(|a|&a.id)).filter(|id|crate::dock::file_task(st,id)).cloned());
     // Always hide bare Electron wrapper shortcuts
     for a in &st.apps {
         if is_electron_wrapper(&a.name, &a.target) {
@@ -1104,7 +1103,7 @@ fn compute_all_island_items(st: &State, monitor: isize) -> HashMap<Island, Vec<D
         if cat.customized {
             let mut list = Vec::new();
             for id in &cat.apps {
-                if seen.insert(id.clone()) {
+                if !crate::dock::file_task(st,id) && seen.insert(id.clone()) {
                     list.push(DockItem::App(id.clone()));
                 }
             }
@@ -1136,17 +1135,10 @@ fn compute_all_island_items(st: &State, monitor: isize) -> HashMap<Island, Vec<D
     map
 }
 
-fn explorer_in_pill(st: &State) -> bool {
-    !(st.cfg.tools.use_carey_files && st.files_available)
-        && st.cfg.bar.order.contains(&Island::Pill)
-        && matches!(st.pill(), crate::state::Pill::Idle)
-}
-
 fn state_sig(st: &State, monitor: isize) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     monitor.hash(&mut h);
-    explorer_in_pill(st).hash(&mut h);
     st.apps.len().hash(&mut h);
     if let Some(first) = st.apps.first() {
         first.id.hash(&mut h);
@@ -1641,13 +1633,13 @@ mod chat_tests {
     }
 
     #[test]
-    fn explorer_only_needs_a_second_slot_when_the_pill_has_another_action() {
+    fn explorer_always_belongs_to_the_files_button() {
         let mut st = state();
         running(&mut st, smooth_core::tasks::EXPLORER, "explorer.exe");
         st.files_available = false;
         assert!(effective_category_apps(&st, Island::Apps).is_empty());
         st.files_available = true;
-        assert_eq!(effective_category_apps(&st, Island::Apps), [smooth_core::tasks::EXPLORER]);
+        assert!(effective_category_apps(&st, Island::Apps).is_empty());
         st.cfg.tools.use_carey_files = false;
         assert!(effective_category_apps(&st, Island::Apps).is_empty());
     }

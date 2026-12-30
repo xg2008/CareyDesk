@@ -33,8 +33,38 @@ pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
     let s = ui.spot(q, &tip, 11.0, Act::Tray(i));
     s.alt = Act::TrayMenu(i);
     s.tip = Some(tip);
-    ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
+    let key = format!("tray:{i}");
+    if let Some(icon) = ui.st.icon(&key) {
+        // White line-art disappears on porcelain, black line-art on obsidian.
+        // Compare premultiplied channels to alpha, ignoring transparent margins.
+        if needs_contrast(&icon.bgra, ui.c.dark) {
+            ui.p.fill(q.center(24., 24.), 7., ui.c.text.alpha(0.68));
+        }
+        ui.p.image_fit(&icon, q.center(16., 16.), 1.);
+    }
 }
+fn needs_contrast(bgra: &[u8], dark: bool) -> bool {
+    let (mut count, mut faint) = (0, 0);
+    for px in bgra.chunks_exact(4).filter(|p| p[3] > 64) {
+        let l = (px[0] as u32 + px[1] as u32 * 6 + px[2] as u32 * 3) / 10;
+        let low_contrast = if dark { l * 3 < px[3] as u32 } else { l * 4 > px[3] as u32 * 3 };
+        count += 1;
+        if low_contrast {
+            faint += 1;
+        }
+    }
+    faint * 3 > count * 2
+}
+
+#[test]
+fn monochrome_tray_art_gets_a_contrasting_well() {
+    let white = [0, 0, 0, 0, 180, 180, 180, 180];
+    let black = [0, 0, 0, 255];
+    assert!(needs_contrast(&white, false) && !needs_contrast(&white, true));
+    assert!(needs_contrast(&black, true) && !needs_contrast(&black, false));
+    assert!(!needs_contrast(&[0; 8], false));
+}
+
 fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
     st.screens.iter().find(|s| s.monitor == ctx.monitor)
 }

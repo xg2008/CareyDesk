@@ -27,6 +27,7 @@ pub fn palette(m: MaterialTheme) -> Palette {
             ((rgb(0x283950).alpha(0.74), rgb(0x152438).alpha(0.81)), Color::WHITE.alpha(0.57), Color::WHITE)
         }
     };
+    c.on_accent = if c.accent.contrast(Color::WHITE) > c.accent.contrast(rgb(0x101014)) { Color::WHITE } else { rgb(0x101014) };
     c.dim = c.text.mix(c.tint.1, 0.16).alpha(1.);
     c.faint = c.text.mix(c.tint.1, 0.24).alpha(1.);
     c.solid = c.tint.1.alpha(1.);
@@ -315,7 +316,30 @@ fn panel_contrast_across_materials() {
     let mut st = crate::render::demo(false, None, None);
     for &m in MaterialTheme::ALL {
         st.cfg.bar.material_mode = smooth_core::config::MaterialMode::Manual(m);
-        for w in [What::Drawer, What::Settings(Page::Bar), What::Home, What::Clips, What::PowerDialog(crate::energy::Dialog::Off), What::PowerDialog(crate::energy::Dialog::Timer)] {
+        use crate::state::{Menu, Quick};
+        for w in Page::ALL.into_iter().map(What::Settings).chain([
+            What::Quick(Quick::Main),
+            What::Quick(Quick::Tray),
+            What::Quick(Quick::Wifi),
+            What::Quick(Quick::Sound),
+            What::Tip("Wallpaper Engine".into()),
+            What::Tip("文件\n左键\n右键".into()),
+            What::LayoutEditor,
+            What::Search,
+            What::Menu(Menu::Players),
+            What::Menu(Menu::InstallMusic(2)),
+            What::Menu(Menu::Files),
+            What::Menu(Menu::Material),
+            What::Player { fullscreen: true },
+            What::Player { fullscreen: false },
+            What::ConfirmUninstall,
+            What::Drawer,
+            What::Home,
+            What::Clips,
+            What::PowerDialog(crate::energy::Dialog::Warning),
+            What::PowerDialog(crate::energy::Dialog::Off),
+            What::PowerDialog(crate::energy::Dialog::Timer),
+        ]) {
             assert!(crate::views::tactile(&w));
             let c = palette(st.material());
             for bg in [c.tint.0, c.tint.1, c.solid] {

@@ -39,9 +39,11 @@ fn auto_prefers_folder_and_manual_modes_never_fall_back() {
 }
 #[test]
 fn local_load_and_cloud_restore_remove_only_dedicated_pins() {
-    let mut local = Config::parse(r#"[bar]
+    let mut local = Config::parse(
+        r#"[bar]
 pins = ['Steam', 'com.soda.music', '115.Life115.Desktop', 'BaiduNetdisk.exe', 'X:\Apps\cloudmusic.exe', 'X:\Tools\PotPlayerMini64.exe', 'Edge']
-tray_pins = ['app:cloudmusic:1', 'app:vlc:2']"#);
+tray_pins = ['app:cloudmusic:1', 'app:vlc:2']"#,
+    );
     assert_eq!(local.bar.pins.as_ref().unwrap(), &["Steam", r"X:\Tools\PotPlayerMini64.exe", "Edge"]);
     local.bar.toggle_tray_pin("app:sodamusic:1");
     local.bar.toggle_tray_pin("app:onedrive:2");
@@ -293,4 +295,40 @@ fn encrypted_v230_preferences_travel_both_ways_without_device_paths() {
     assert_eq!(back.bar.pins, a.bar.pins);
     assert_eq!(back.fences.zones[0].display_names["/home/private-dir"], "Updated");
     assert_eq!(back.fences.zones[0].storage_root, a.fences.zones[0].storage_root);
+}
+
+#[test]
+fn encrypted_topologies_survive_alternating_writes_and_stale_caches() {
+    use smooth_core::config::LayoutCell;
+    let pass = Passphrase::new("multi-display-test").unwrap();
+    let name = pass.name().unwrap();
+    let round = |cfg: &Config, remote: Option<&[u8]>| {
+        let bytes = snapshot::export_with_remote(cfg, remote).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("private-dir"));
+        pass.open(&name, &pass.seal(&name, &bytes).unwrap()).unwrap()
+    };
+    let mut a = Config::default();
+    let mut z = crate::fences::new_zone("Project");
+    z.x = 40.;
+    z.folder_paths.push(r"X:\private-dir\test".into());
+    a.fences.zones.push(z);
+    a.bar.layouts.insert("work".into(), vec![LayoutCell { bounds: [0., 0., 0.5, 1.], ..Default::default() }]);
+    a.select_display("1x_3840x2160".into());
+    let mut b = a.clone();
+    b.select_display("2x_5120x1440_3440x1440@5120,0".into());
+    b.fences.zones[0].x = 5200.;
+    b.bar.layouts.get_mut("work").unwrap()[0].bounds[2] = 0.65;
+    let first = round(&a, None);
+    let second = round(&b, Some(&first));
+    a.fences.zones[0].x = 50.;
+    let third = round(&a, Some(&second));
+    let fourth = round(&b, Some(&third));
+    for cfg in [&a, &b] {
+        let mut dest = cfg.clone();
+        dest.fences.zones[0].x = 0.;
+        dest.bar.layouts.clear();
+        let restored = snapshot::merge(&dest, &fourth).unwrap();
+        assert_eq!(restored.display_profile(), cfg.display_profile());
+        assert_eq!(restored.profiles.len(), 1);
+    }
 }

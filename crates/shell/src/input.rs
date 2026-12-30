@@ -207,6 +207,15 @@ impl App {
         }
     }
 
+    pub fn peek_target(&self) -> Option<isize> {
+        let (win, slot, Some(place)) = self.hover? else { return None };
+        if !matches!(slot, Slot::Bar(_)) || self.shown.menu.is_some() {
+            return None;
+        }
+        let screen = &self.screens[self.index(win)?];
+        matches!(screen.spot(slot, place)?.0.act, Act::ReturnDesktop).then_some(screen.m.id)
+    }
+
     /// The pointer is at a point of screen `n`, or has left it.
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
         let win = self.screens[n].input;
@@ -230,6 +239,13 @@ impl App {
             }
         }
         let was = std::mem::replace(&mut self.hover, hit);
+        let target = self.peek_target();
+        if self.st.desktop.hover_changed(target) {
+            self.cancel(Tick::Peek);
+            if target.is_some() {
+                self.after(Tick::Peek, 350);
+            }
+        }
         let was_icons = matches!(was, Some((w, Slot::Bar(i), _)) if w == win && i.is_icon_island());
         // Another surface than before: that one loses its highlight.
         if let Some((w, slot, _)) = was.filter(|w| hit.is_none_or(|h| (h.0, h.1) != (w.0, w.1))) {
@@ -279,7 +295,7 @@ impl App {
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
         let rest = if calling { 1000 } else { 450 };
         let windows = match &spot {
-            Some((Act::Files,_)) if crate::dock::has_folders(&self.st) => Some(crate::dock::FOLDERS.to_owned()),
+            Some((Act::Files, _)) if crate::dock::has_folders(&self.st) => Some(crate::dock::FOLDERS.to_owned()),
             Some((Act::App(id), _)) if matches!(hit, Some((_, Slot::Bar(_), _))) => self.st.tasks.iter().find(|t| t.id == *id).filter(|t| !t.windows.is_empty()).map(|t| t.id.clone()),
             _ => None,
         };
@@ -320,8 +336,8 @@ impl App {
         }
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
         let mon = self.screens[n].m.id;
-        if matches!((&s.act,slot),(Act::Files,Slot::Bar(_))) && crate::dock::has_folders(&self.st) && (self.soft || self.shown.panel.is_none()) {
-            self.open_soft(What::Windows(crate::dock::FOLDERS.into()),mon,r);
+        if matches!((&s.act, slot), (Act::Files, Slot::Bar(_))) && crate::dock::has_folders(&self.st) && (self.soft || self.shown.panel.is_none()) {
+            self.open_soft(What::Windows(crate::dock::FOLDERS.into()), mon, r);
             return;
         }
         if let (Act::App(id), Slot::Bar(_)) = (&s.act, slot) {
@@ -343,6 +359,7 @@ impl App {
 
     fn press(&mut self, h: isize, button: Button, x: i32, y: i32) {
         let Some(n) = self.index(h) else { return };
+        self.cancel(Tick::Peek);
         self.st.desktop.press(self.st.active);
         if matches!(self.grab, Grab::Window) {
             // Any other button means "never mind".

@@ -406,6 +406,8 @@ pub struct Config {
     pub widgets: WidgetsCfg,
     #[serde(default)]
     pub fences: FencesCfg,
+    pub topology: String,
+    pub profiles: BTreeMap<String, DisplayProfile>,
     #[serde(default)]
     pub converter: ConverterCfg,
     pub home: Home,
@@ -496,6 +498,11 @@ impl Default for CustomCategory {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
+    pub monitor_policies: BTreeMap<String, DockPolicy>,
+    pub secondary_full: bool,
+    pub screen_plans: BTreeMap<String, String>,
+    pub desktop_scope: DesktopScope,
+    pub wallpaper_fit: WallpaperFit,
     pub follow_mouse: bool,
     pub hide_in_fullscreen: bool,
     pub drawer_columns: usize,
@@ -910,6 +917,11 @@ impl Default for Bar {
     fn default() -> Self {
         use Island::*;
         Self {
+            monitor_policies: BTreeMap::new(),
+            secondary_full: false,
+            screen_plans: Default::default(),
+            desktop_scope: DesktopScope::ActiveMonitor,
+            wallpaper_fit: WallpaperFit::SmartUltrawide,
             edge: Edge::Bottom,
             order: vec![Pill, DeskGames, DeskMedia, DeskWeb, DeskCloud, DeskChat, DeskAi, DeskWork, Apps, Tray, Status, DeskHome],
             all_screens: true,
@@ -1054,6 +1066,8 @@ impl Config {
             toml::Value::Table(good).try_into().unwrap_or_default()
         }
         let mut c = Config {
+            topology: section(&t, "topology"),
+            profiles: section(&t, "profiles"),
             music: section(&t, "music"),
             general: section(&t, "general"),
             look: section(&t, "look"),
@@ -1164,6 +1178,10 @@ impl Config {
         Self::read_profile(path, None)
     }
 
+    pub fn readable(path: &Path) -> bool {
+        crate::store::read(path).is_some_and(|s| Self::decode(&s, None).is_some())
+    }
+
     /// Only the running shell persists the migration. Setup and trial runs remain read-only.
     pub fn load_at_startup(path: &Path, local: &Path) -> Config {
         Self::read_profile(path, Some(local))
@@ -1186,6 +1204,32 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn monitor_policy_defaults_and_overrides() {
+        let mut b = Bar::default();
+        assert_eq!(b.policy("A", true), DockPolicy::AlwaysShow);
+        assert_eq!(b.policy("B", false), DockPolicy::SmartFullscreenAutoHide);
+        assert!(b.hidden_by_fullscreen("A", true));
+        b.hide_in_fullscreen = false;
+        assert!(!b.hidden_by_fullscreen("A", true) && b.hidden_by_fullscreen("B", false));
+        b.monitor_policies.insert("secondary".into(), DockPolicy::Disabled);
+        b.monitor_policies.insert("B".into(), DockPolicy::AlwaysShow);
+        assert_eq!(b.policy("C", false), DockPolicy::Disabled);
+        assert!(!b.hidden_by_fullscreen("B", false));
+    }
+    #[test]
+    fn topology_switch_survives_toml_reload() {
+        let mut c = Config::parse("[[fences.zones]]\nid='one'\nx=40.0\ny=48.0");
+        c.select_display("1x_3840x2160".into());
+        c.select_display("2x_5120x1440_3440x1440@-3440,0".into());
+        c.fences.zones[0].x = -2540.;
+        let mut d = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(d, c);
+        d.select_display("1x_3840x2160".into());
+        assert_eq!(d.fences.zones[0].x, 40.);
+        d.select_display(c.topology.clone());
+        assert_eq!(d.fences.zones[0].x, -2540.);
+    }
     #[test]
     fn old_profiles_get_cursor_defaults_and_keep_opt_outs() {
         let mut bar: Bar = toml::from_str("follow_mouse = false").unwrap();
@@ -1470,4 +1514,75 @@ fn old_bar_enables_tactile_and_grouping_and_preserves_opt_out() {
     b.group_apps = false;
     let restored: Bar = toml::from_str(&toml::to_string(&b).unwrap()).unwrap();
     assert!(restored.icon_style == IconStyle::Classic && !restored.group_apps);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DockPolicy {
+    AlwaysShow,
+    SmartFullscreenAutoHide,
+    Disabled,
+}
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DesktopScope {
+    #[default]
+    ActiveMonitor,
+    AllMonitors,
+}
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WallpaperFit {
+    #[default]
+    SmartUltrawide,
+    Cover,
+    Contain,
+}
+
+impl Bar {
+    pub fn policy(&self, name: &str, primary: bool) -> DockPolicy {
+        self.monitor_policies.get(name).or_else(|| self.monitor_policies.get(if primary { "primary" } else { "secondary" })).copied().unwrap_or(if primary {
+            DockPolicy::AlwaysShow
+        } else {
+            DockPolicy::SmartFullscreenAutoHide
+        })
+    }
+    pub fn hidden_by_fullscreen(&self, name: &str, primary: bool) -> bool {
+        match self.policy(name, primary) {
+            DockPolicy::AlwaysShow => primary && self.hide_in_fullscreen,
+            DockPolicy::SmartFullscreenAutoHide => true,
+            DockPolicy::Disabled => false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DisplayProfile {
+    pub screen_plans: BTreeMap<String, String>,
+    pub zones: Vec<DesktopFenceZone>,
+    pub layouts: BTreeMap<String, Vec<LayoutCell>>,
+    pub current_layout: String,
+}
+
+impl Config {
+    // Keep the active geometry inline so older readers and every editor still see it.
+    pub fn display_profile(&self) -> DisplayProfile {
+        DisplayProfile { screen_plans: self.bar.screen_plans.clone(), zones: self.fences.zones.clone(), layouts: self.bar.layouts.clone(), current_layout: self.bar.current_layout.clone() }
+    }
+    pub fn apply_display(&mut self, profile: DisplayProfile) {
+        self.bar.screen_plans = profile.screen_plans;
+        self.fences.zones = profile.zones;
+        self.bar.layouts = profile.layouts;
+        self.bar.current_layout = profile.current_layout;
+    }
+    pub fn select_display(&mut self, key: String) {
+        if key.is_empty() || key == self.topology {
+            return;
+        }
+        if !self.topology.is_empty() {
+            self.profiles.insert(self.topology.clone(), self.display_profile());
+            if let Some(p) = self.profiles.remove(&key) {
+                self.apply_display(p);
+            }
+        }
+        self.topology = key;
+    }
 }

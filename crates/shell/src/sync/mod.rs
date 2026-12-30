@@ -178,7 +178,11 @@ fn run(s: &mut Settings, action: Command, pass: &str, pat: &str, cfg: &Config, p
             snapshot::merge(cfg, &bytes)?;
             (remote.label(), Some(bytes))
         } else {
-            remote.write(&pass.seal(&name, &snapshot::export(cfg)?)?)?;
+            let bytes = match plain {
+                Some(previous) => snapshot::export_with_remote(cfg, Some(&previous))?,
+                None => snapshot::export(cfg)?,
+            };
+            remote.write(&pass.seal(&name, &bytes)?)?;
             (remote.label(), None)
         }
     };

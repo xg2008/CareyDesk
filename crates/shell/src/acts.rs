@@ -27,20 +27,6 @@ pub struct At {
 impl App {
     pub fn act(&mut self, a: Act, at: At) {
         let (front, full, down) = self.st.desktop.take_focus(self.st.active);
-        // Keep the minimized-window snapshot available until removal is confirmed.
-        if !matches!(
-            a,
-            Act::ReturnDesktop
-                | Act::ToggleShowDesktop
-                | Act::Toggle(What::TopMenu)
-                | Act::Open(What::Settings(_) | What::ConfirmUninstall)
-                | Act::ToggleUninstallData
-                | Act::ConfirmRemoval
-                | Act::Quit
-        ) && self.st.desktop.reset()
-        {
-            self.dirty |= topic::VIEW;
-        }
         // A menu is gone once something was chosen from it.
         let source = self.shown.menu.as_ref().filter(|p| at.slot == Slot::Menu && p.from.w > 0.0).map(|p| p.from);
         if at.slot == Slot::Menu {
@@ -86,7 +72,9 @@ impl App {
                 let path = crate::app_picker::default_player(&self.st).to_owned();
                 if self.st.picker.music_paths().any(|p| p == &path) || std::path::Path::new(&path).is_file() {
                     self.close(false);
-                    util::thread("music-launch", move || { apps::launch(&path, false); });
+                    util::thread("music-launch", move || {
+                        apps::launch(&path, false);
+                    });
                 } else {
                     self.act(Act::Open(What::Menu(Menu::Players)), at);
                 }
@@ -143,12 +131,15 @@ impl App {
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
                     self.close(false);
                 }
-                if matches!(m, Menu::Players | Menu::Cloud) { jobs::apps(&self.link); }
-                let nested = matches!(m, Menu::Players | Menu::Cloud | Menu::InstallCatalogApp(_) | Menu::Material | Menu::DrawerTile(_) | Menu::Group(_) | Menu::AppGroup(_) | Menu::Bind(_) | Menu::Plans);
+                if matches!(m, Menu::Players | Menu::Cloud) {
+                    jobs::apps(&self.link);
+                }
+                let nested =
+                    matches!(m, Menu::Players | Menu::Cloud | Menu::InstallCatalogApp(_) | Menu::Material | Menu::DrawerTile(_) | Menu::Group(_) | Menu::AppGroup(_) | Menu::Bind(_) | Menu::Plans);
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y);
                 if nested {
                     if let Some(p) = &mut self.shown.menu {
-                        p.from = source.or_else(|| self.shown.panel.as_ref().map(|v| v.from)).unwrap_or(at.from);
+                        p.from = source.or_else(|| self.shown.panel.as_ref().filter(|v| v.monitor == at.monitor && !matches!(at.slot, Slot::Bar(_))).map(|v| v.from)).unwrap_or(at.from);
                     }
                 } else if matches!(at.slot, Slot::Bar(_)) {
                     if let Some(p) = &mut self.shown.menu {
@@ -181,7 +172,9 @@ impl App {
             Act::Admin(id) => self.launch(id, true),
             Act::NewWindow(id) => self.launch(id, false),
             Act::Pin(id) => {
-                if crate::drawer::dock_locked(&self.st, &id) { return; }
+                if crate::drawer::dock_locked(&self.st, &id) {
+                    return;
+                }
                 let mut v = self.st.pins().to_vec();
                 if !v.contains(&id) {
                     v.push(id.clone());
@@ -192,7 +185,9 @@ impl App {
                 });
             }
             Act::Unpin(id) => {
-                if crate::drawer::dock_locked(&self.st, &id) { return; }
+                if crate::drawer::dock_locked(&self.st, &id) {
+                    return;
+                }
                 if self.panel() == Some(&What::Drawer) {
                     if let Some(task) = self.st.tasks.iter().find(|t| t.id == id && !t.windows.is_empty()) {
                         self.st.drawer.removed.insert(id.clone(), task.windows.clone());
@@ -221,9 +216,8 @@ impl App {
                 c.bar.icons.remove(&id);
             }),
             Act::CloseApp(id) => {
-                let handles = if id == crate::dock::FOLDERS {
-                    self.st.wins.iter().filter(|w|self.st.owner.get(&w.hwnd)==Some(&id)).map(|w|w.hwnd).collect()
-                } else {self.windows_of(&id, at.monitor)};
+                let handles =
+                    if id == crate::dock::FOLDERS { self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.hwnd).collect() } else { self.windows_of(&id, at.monitor) };
                 for h in handles {
                     wins::close(h);
                 }
@@ -494,7 +488,7 @@ impl App {
             }
             Act::TaskManager if self.st.cfg.tools.use_argus => self.portable(true),
             Act::Url(ref u) if u == "taskmgr.exe" && self.st.cfg.tools.enable_task_manager && self.st.cfg.tools.use_argus => self.portable(true),
-            Act::Files if matches!(at.slot,Slot::Bar(_)) && self.toggle_windows(&self.windows_of(crate::dock::FOLDERS,at.monitor), front,None) => {}
+            Act::Files if matches!(at.slot, Slot::Bar(_)) && self.toggle_windows(&self.windows_of(crate::dock::FOLDERS, at.monitor), front, None) => {}
             Act::Files | Act::TaskManager | Act::DiskAnalyzer | Act::DiskCleaner | Act::PhotoViewer => {
                 self.expect();
                 self.close(false);
@@ -744,7 +738,7 @@ impl App {
             Act::ImportQishuiShare | Act::ImportLrc => self.import_lyrics(None, matches!(a, Act::ImportLrc)),
             Act::ReturnDesktop | Act::ToggleShowDesktop => {
                 self.close(false);
-                self.st.desktop.toggle(front, full);
+                self.st.desktop.toggle(at.monitor, self.st.cfg.bar.desktop_scope, front, full);
                 self.after(Tick::Desktop, 150);
                 self.dirty |= topic::VIEW;
             }
@@ -801,7 +795,14 @@ impl App {
             let k = s.scale;
             let icon_cx = s.m.x + (at.from.cx() * k).round() as i32;
             let bar_top = s.m.y + s.m.h - ((crate::layout::STRIP + 4.0) * k).round() as i32;
-            crate::careydesk::AnchorPx { icon_cx, bar_top, work_left: s.m.x, work_top: s.m.y, work_right: s.m.x + s.m.w, work_bottom: s.m.y + s.m.h }
+            use windows::Win32::Graphics::Gdi::*;
+            let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            let r = if unsafe { GetMonitorInfoW(HMONITOR(at.monitor as _), &mut info) }.as_bool() {
+                info.rcWork
+            } else {
+                windows::Win32::Foundation::RECT { left: s.m.x, top: s.m.y, right: s.m.x + s.m.w, bottom: s.m.y + s.m.h }
+            };
+            crate::careydesk::AnchorPx { icon_cx, bar_top, work_left: r.left, work_top: r.top, work_right: r.right, work_bottom: r.bottom }
         } else {
             crate::careydesk::AnchorPx { icon_cx: 960, bar_top: 1000, work_left: 0, work_top: 0, work_right: 1920, work_bottom: 1080 }
         }

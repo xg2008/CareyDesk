@@ -92,7 +92,7 @@ pub(super) fn bind(st: &State, spot: &mut Spot) {
         Act::Toggle(What::Home) => ("日期与时间", "打开日历、实用工具箱、剪贴板与电源"),
         Act::ReturnDesktop => {
             title = if st.cfg.general.desktop_enabled { format!("回桌面 ({})", st.cfg.general.desktop_key) } else { "回桌面".into() };
-            (title.as_str(), "回到桌面，再点还原窗口")
+            (title.as_str(), "悬停预览当前屏幕，点击回桌面，再点还原")
         }
         _ => return,
     };

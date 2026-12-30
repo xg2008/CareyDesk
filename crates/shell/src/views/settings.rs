@@ -283,6 +283,7 @@ fn rows(l: &mut List, p: Page) {
                 Act::Browse(crate::pick::Purpose::DefaultRoot),
             );
             l.toggle("创建桌面快捷方式", "新建非桌面项目时，生成标准 .lnk", f.desktop_links, |c| c.fences.desktop_links ^= true);
+            l.toggle("双击桌面空白处显隐分区", "只切换鼠标所在屏幕", f.double_click_desktop_hide, |c| c.fences.double_click_desktop_hide ^= true);
             l.toggle("桌面原图标去重", "显示项目分区时隐藏对应的桌面图标", f.dedup_desktop, |c| c.fences.dedup_desktop ^= true);
             l.button("新建项目分区", "创建独立的物理项目目录", "新建", Act::AddFence);
             l.toggle("收纳分区", "双击标题栏卷起，拖动边缘调整大小", f.enabled, crate::fences::toggle);
@@ -487,7 +488,25 @@ fn rows(l: &mut List, p: Page) {
             }
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
-            l.toggle("全屏应用自动隐藏底栏", "", cfg.bar.hide_in_fullscreen, |c| c.bar.hide_in_fullscreen ^= true);
+            l.pick("壁纸适配", "", picks!(cfg.bar.wallpaper_fit,bar.wallpaper_fit;"智能宽屏"=>WallpaperFit::SmartUltrawide,"铺满"=>WallpaperFit::Cover,"完整"=>WallpaperFit::Contain));
+            l.pick("回桌面范围", "悬停预览仅作用当前屏", picks!(cfg.bar.desktop_scope,bar.desktop_scope;"当前屏"=>DesktopScope::ActiveMonitor,"所有屏幕"=>DesktopScope::AllMonitors));
+            l.toggle("副屏完整栏", "关闭后只显示本屏应用、日期时间与回桌面", cfg.bar.secondary_full, |c| c.bar.secondary_full ^= true);
+            for m in smooth_platform::util::monitors() {
+                let here = cfg.bar.policy(&m.name, m.primary);
+                let choices = [("常显", DockPolicy::AlwaysShow), ("全屏隐藏", DockPolicy::SmartFullscreenAutoHide), ("禁用", DockPolicy::Disabled)];
+                let items: Vec<Pick> = choices
+                    .into_iter()
+                    .map(|(name, v)| {
+                        let device = m.name.clone();
+                        let set: Change = Rc::new(move |c| {
+                            c.bar.monitor_policies.insert(device.clone(), v);
+                        });
+                        (name, here == v, set)
+                    })
+                    .collect();
+                l.pick(&format!("{} · {}×{}", if m.primary { "主屏" } else { "副屏" }, m.w, m.h), &m.name, &items);
+            }
+            l.toggle("主屏常显时全屏自动隐藏", "", cfg.bar.hide_in_fullscreen, |c| c.bar.hide_in_fullscreen ^= true);
             l.pick(
                 "多屏模式",
                 "",
@@ -1005,8 +1024,8 @@ fn accent(l: &mut List) {
         let col = own.or(smooth_core::color::Color::parse(hex)).unwrap_or(st.accent);
         l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
         if !letter.is_empty() {
-            let ink=if col.contrast(smooth_core::color::Color::WHITE)>col.contrast(smooth_core::color::Color::BLACK){smooth_core::color::Color::WHITE}else{smooth_core::color::Color::BLACK};
-            l.ui.center(letter,r,11.,600,ink);
+            let ink = if col.contrast(smooth_core::color::Color::WHITE) > col.contrast(smooth_core::color::Color::BLACK) { smooth_core::color::Color::WHITE } else { smooth_core::color::Color::BLACK };
+            l.ui.center(letter, r, 11., 600, ink);
         }
         if *hex == cur {
             l.ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);

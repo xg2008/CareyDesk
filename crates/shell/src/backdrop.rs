@@ -1,6 +1,7 @@
 //! A reversible child of Explorer. Never call SPI_SETDESKWALLPAPER or change
 //! Explorer styles: destroying our targets reveals even slideshows and per-display pictures.
 use smooth_compose::{Bitmap, Gfx, Layer};
+use smooth_core::config::WallpaperFit;
 use smooth_core::config::{MaterialTheme as Theme, WallpaperMode as Mode};
 use smooth_platform::{util, wallpaper, wins};
 use std::{
@@ -126,6 +127,7 @@ fn worker() -> Result<HWND> {
 }
 
 struct Coverage {
+    monitor: isize,
     region: HRGN,
     full: bool,
     covered: bool,
@@ -141,7 +143,7 @@ unsafe extern "system" fn subtract(h: HWND, l: LPARAM) -> BOOL {
         {
             return BOOL(1);
         }
-        if wins::fullscreen(util::id(h)).is_some() {
+        if wins::fullscreen(util::id(h)) == Some(c.monitor) {
             c.full = true;
             return BOOL(0);
         }
@@ -162,7 +164,7 @@ unsafe extern "system" fn subtract(h: HWND, l: LPARAM) -> BOOL {
 }
 fn blocked(monitors: &[util::Monitor]) -> (bool, bool) {
     unsafe {
-        let mut c = Coverage { region: CreateRectRgn(0, 0, 0, 0), full: false, covered: false };
+        let mut c = Coverage { monitor: monitors[0].id, region: CreateRectRgn(0, 0, 0, 0), full: false, covered: false };
         for m in monitors {
             let r = CreateRectRgn(m.x, m.y, m.x + m.w, m.y + m.h);
             CombineRgn(Some(c.region), Some(c.region), Some(r), RGN_OR);
@@ -185,6 +187,7 @@ impl Drop for Child {
     }
 }
 struct Screen {
+    _extension: Option<Layer>,
     _original: wallpaper::Picture,
     _target: DesktopWindowTarget,
     child: Child,
@@ -280,7 +283,7 @@ impl Scene {
             v.SetSize(Vector2 { X: m.w as f32, Y: m.h as f32 })?;
             v.SetBrush(&scene.source)?;
             target.SetRoot(&v)?;
-            scene.screens.push(Screen { _original: original, child, _target: target, base: v, rig: None });
+            scene.screens.push(Screen { _extension: None, _original: original, child, _target: target, base: v, rig: None });
         }
         Ok(scene)
     }
@@ -334,6 +337,112 @@ impl Scene {
 }
 #[derive(Default)]
 pub struct Engine {
+    displays: std::collections::HashMap<isize, Playback>,
+}
+impl Engine {
+    pub fn reset(&mut self) {
+        self.displays.clear();
+    }
+    pub fn tracking(&self) -> bool {
+        self.displays.values().any(Playback::tracking)
+    }
+    pub fn frame(&mut self) -> bool {
+        let mut moving = false;
+        for screen in self.displays.values_mut() {
+            moving |= screen.frame();
+        }
+        moving
+    }
+    pub fn tick(&mut self, gfx: &Rc<Gfx>, bar: &smooth_core::config::Bar, theme: Theme, visible: bool, covered: &[isize]) -> u64 {
+        if bar.wallpaper == Mode::Off {
+            self.reset();
+            return 5000;
+        }
+        let monitors = util::monitors();
+        self.displays.retain(|id, _| monitors.iter().any(|m| m.id == *id));
+        monitors.iter().map(|m| self.displays.entry(m.id).or_default().tick(gfx, bar.wallpaper, theme, visible && !covered.contains(&m.id), bar.gaze, m, bar.wallpaper_fit)).min().unwrap_or(1000)
+    }
+}
+
+// None keeps the original DirectComposition UniformToFill path, including 16:9.
+pub fn content_size(w: f32, h: f32, aspect: f32, fit: WallpaperFit) -> Option<(f32, f32)> {
+    if !aspect.is_finite() || aspect <= 0. {
+        return None;
+    }
+    let wide = w / h > 2. && (aspect - 16. / 9.).abs() < 0.025;
+    if fit == WallpaperFit::Contain || (fit == WallpaperFit::SmartUltrawide && wide) {
+        Some((w.min(h * aspect), h.min(w / aspect)))
+    } else {
+        None
+    }
+}
+fn feather(distance: f32, span: f32) -> f32 {
+    let t = (distance / span).clamp(0., 1.);
+    1. - t * t * (3. - 2. * t)
+}
+pub fn extension(theme: Theme, ratio: f32, aspect: f32) -> Rc<Bitmap> {
+    // Pre-multiplied overlay, rasterized once. No readback of video frames.
+    let (w, h) = (1536u32, (1536. / aspect).round() as u32);
+    let mut bytes = Vec::with_capacity((w * h * 4) as usize);
+    for j in 0..h {
+        let y = (j as f32 + 0.5) / h as f32 - 0.5;
+        for i in 0..w {
+            let x = ((i as f32 + 0.5) / w as f32 - 0.5).abs();
+            let a = feather(0.5 * ratio - x, 0.075 * ratio);
+            let glow = (1. - (2. * x * x + 1.6 * y * y)).max(0.);
+            let bgr = match theme {
+                Theme::PorcelainWhite => {
+                    let vein = (37. * x + 17. * y + 2. * (12. * x - 9. * y).sin()).sin();
+                    let v = 229. + 19. * glow + 1.8 * vein - 2.5 * vein.powi(12);
+                    [v + 6., v + 2., v]
+                }
+                Theme::MatteObsidian => [3. * glow, 5. * glow, 8. * glow],
+                Theme::TranslucentFrost => [12. + 18. * glow, 9. + 13. * glow, 7. + 10. * glow],
+            };
+            bytes.extend(bgr.map(|v| (a * v).round() as u8));
+            bytes.push((255. * a).round() as u8);
+        }
+    }
+    Bitmap::new(w, h, bytes)
+}
+fn fit_scene(gfx: &Rc<Gfx>, scene: &mut Scene, m: &util::Monitor, theme: Theme, fit: WallpaperFit, aspect: f32) -> Result<Option<util::Monitor>> {
+    let (w, h) = (m.w as f32, m.h as f32);
+    let Some((cw, ch)) = content_size(w, h, aspect, fit) else { return Ok(None) };
+    let s = &mut scene.screens[0];
+    let c = &gfx.compositor;
+    let root = c.CreateSpriteVisual()?;
+    root.SetSize(Vector2 { X: w, Y: h })?;
+    root.SetBrush(&c.CreateColorBrushWithColor(windows::UI::Color { A: 255, R: 0, G: 0, B: 0 })?)?;
+    let frame = c.CreateContainerVisual()?;
+    frame.SetOffset(windows_numerics::Vector3 { X: (w - cw) / 2., Y: (h - ch) / 2., Z: 0. })?;
+    s.base.SetSize(Vector2 { X: cw, Y: ch })?;
+    s._target.SetRoot(&root)?;
+    frame.Children()?.InsertAtTop(&s.base)?;
+    root.Children()?.InsertAtTop(&frame)?;
+    if fit == WallpaperFit::SmartUltrawide {
+        let layer = gfx.layer()?;
+        let bmp = extension(theme, cw / w, w / h);
+        layer.paint(1536., (1536. * h / w).round(), 1., |p| p.image(&bmp, p.area(), 0., 1.))?;
+        layer.brush().SetStretch(CompositionStretch::Fill)?;
+        let halo = c.CreateSpriteVisual()?;
+        halo.SetSize(Vector2 { X: w, Y: h })?;
+        halo.SetBrush(layer.brush())?;
+        root.Children()?.InsertAtTop(&halo)?;
+        s._extension = Some(layer);
+    }
+    let mut content = m.clone();
+    content.x += ((w - cw) / 2.).round() as i32;
+    content.y += ((h - ch) / 2.).round() as i32;
+    content.w = cw.round() as i32;
+    content.h = ch.round() as i32;
+    Ok(Some(content))
+}
+
+#[derive(Default)]
+struct Playback {
+    fit: WallpaperFit,
+    fitted: bool,
+    content: Option<util::Monitor>,
     gaze: bool,
     rig_ready: bool,
     scene: Option<Scene>,
@@ -342,7 +451,7 @@ pub struct Engine {
     monitors: Vec<util::Monitor>,
     generation: u64,
 }
-impl Engine {
+impl Playback {
     pub fn reset(&mut self) {
         *self = Self::default();
     }
@@ -358,12 +467,15 @@ impl Engine {
         let mut moving = false;
         for (s, m) in self.scene.as_mut().unwrap().screens.iter_mut().zip(&self.monitors) {
             if let Some(rig) = &mut s.rig {
-                moving |= rig.frame(m, pointer, now).unwrap_or(false);
+                let inside = pointer.0 >= m.x && pointer.0 < m.x + m.w && pointer.1 >= m.y && pointer.1 < m.y + m.h;
+                let content = self.content.as_ref().unwrap_or(m);
+                let point = if inside { pointer } else { (content.x + content.w / 2, content.y + content.h / 2) };
+                moving |= rig.frame(content, point, now).unwrap_or(false);
             }
         }
         moving
     }
-    pub fn tick(&mut self, gfx: &Rc<Gfx>, mode: Mode, theme: Theme, visible: bool, gaze: bool) -> u64 {
+    fn tick(&mut self, gfx: &Rc<Gfx>, mode: Mode, theme: Theme, visible: bool, gaze: bool, monitor: &util::Monitor, fit: WallpaperFit) -> u64 {
         let theme = slot(mode, theme);
         let gaze = gaze && theme != Theme::MatteObsidian;
         let files: Vec<_> = if mode == Mode::Off {
@@ -377,9 +489,10 @@ impl Engine {
                 })
                 .collect()
         };
-        let monitors = if files.is_empty() { Vec::new() } else { util::monitors() };
-        if self.files != files || self.monitors != monitors || self.generation != gfx.generation() {
+        let monitors = vec![monitor.clone()];
+        if self.fit != fit || self.files != files || self.monitors != monitors || self.generation != gfx.generation() {
             self.reset();
+            self.fit = fit;
             self.files = files;
             self.monitors = monitors;
             self.generation = gfx.generation();
@@ -413,16 +526,36 @@ impl Engine {
         while let Some((path, _)) = self.files.get(self.index) {
             if self.scene.is_none() {
                 self.rig_ready = false;
+                self.fitted = false;
+                self.content = None;
                 self.scene = Scene::create(gfx, &self.monitors, path).ok();
             }
             if let Some(scene) = &mut self.scene {
                 if scene.update(true).is_ok() {
                     if scene.shown && !self.rig_ready {
                         if let Some(aspect) = scene.aspect {
+                            if !self.fitted {
+                                match fit_scene(gfx, scene, monitor, theme, fit, aspect) {
+                                    Ok(content) => self.content = content,
+                                    Err(_) => {
+                                        self.scene = None;
+                                        self.index += 1;
+                                        continue;
+                                    }
+                                }
+                                self.fitted = true;
+                            }
                             self.rig_ready = true;
                             if let Some(marks) = crate::gaze::Marks::load(theme, gaze, path) {
                                 for s in &mut scene.screens {
-                                    s.rig = crate::gaze::Rig::build(gfx, &s.base, &scene.source, marks, aspect).ok();
+                                    s.rig = crate::gaze::Rig::build(gfx, &s.base, &scene.source, marks, aspect)
+                                        .and_then(|mut rig| {
+                                            if self.content.is_some() {
+                                                rig.fit_exactly()?;
+                                            }
+                                            Ok(rig)
+                                        })
+                                        .ok();
                                 }
                             }
                         }
@@ -502,6 +635,22 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn ultrawide_fit_feather_and_independent_pause() {
+        for w in [3440., 5120.] {
+            assert_eq!(content_size(w, 1440., 16. / 9., WallpaperFit::SmartUltrawide), Some((2560., 1440.)));
+            assert_eq!(content_size(w, 1440., 16. / 9., WallpaperFit::Cover), None);
+        }
+        assert_eq!(content_size(3840., 2160., 16. / 9., WallpaperFit::SmartUltrawide), None);
+        assert_eq!(content_size(1080., 1920., 16. / 9., WallpaperFit::Contain), Some((1080., 607.5)));
+        assert_eq!([0., 0.5, 1.].map(|d| feather(d, 1.)), [1., 0.5, 0.]);
+        for step in 0..100 {
+            assert!(feather(step as f32, 100.) >= feather(step as f32 + 1., 100.));
+        }
+        for full in [true, false] {
+            assert_eq!([1, 2].map(|id| action(true, true, true, false, full && id == 2, false)), [Action::Play, if full { Action::Pause } else { Action::Play }]);
+        }
+    }
+    #[test]
     fn priority_and_empty_fallback() {
         let root = std::env::temp_dir().join(format!("carey-slot-{}-{:?}", std::process::id(), SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos()));
         let dirs = [root.join("user"), root.join("app")];
@@ -542,7 +691,7 @@ mod tests {
                 }
             );
         }
-        let mut e = Engine::default();
+        let mut e = Playback::default();
         e.files.push(("mock".into(), None));
         e.reset();
         e.reset();

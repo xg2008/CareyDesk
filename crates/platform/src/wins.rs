@@ -359,7 +359,7 @@ fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT,
 pub fn fullscreen(h: isize) -> Option<isize> {
     unsafe {
         let w = hwnd(h);
-        if h == 0 || !IsWindowVisible(w).as_bool() || cloaked(w) {
+        if h == 0 || !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() || cloaked(w) {
             return None;
         }
         let mut pid = 0;
@@ -440,7 +440,7 @@ const MOVES: Duration = Duration::from_millis(50);
 
 thread_local! {
     static POST: RefCell<Option<Post<Change>>> = const { RefCell::new(None) };
-    static FOLLOWED: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
+    static FULL: RefCell<HashMap<isize,isize>> = RefCell::new(HashMap::new());
     static MOVED: Cell<Option<Instant>> = const { Cell::new(None) };
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
 }
@@ -460,19 +460,28 @@ pub fn watch(post: Post<Change>) {
             return;
         }
         let what = match ev {
-            EVENT_SYSTEM_FOREGROUND => {
-                follow(h);
-                Change::Foreground
-            }
+            EVENT_SYSTEM_FOREGROUND => Change::Foreground,
             // It may be on another screen now, which changes the list.
             EVENT_SYSTEM_MOVESIZEEND => Change::List,
             EVENT_OBJECT_NAMECHANGE if unsafe { GetAncestor(h, GA_ROOT) } != h => return,
             EVENT_OBJECT_LOCATIONCHANGE => {
-                let now = Instant::now();
-                if unsafe { GetAncestor(h, GA_ROOT) } != h || MOVED.get().is_some_and(|t| now - t < MOVES) {
+                if unsafe { GetAncestor(h, GA_ROOT) } != h {
                     return;
                 }
-                MOVED.set(Some(now));
+                // A player on another display can enter/exit fullscreen without stealing focus.
+                // Never debounce a fullscreen transition with an earlier ordinary resize.
+                let full = fullscreen(id(h));
+                let changed = FULL.with_borrow_mut(|list| match full {
+                    Some(m) => list.insert(id(h), m) != Some(m),
+                    None => list.remove(&id(h)).is_some(),
+                });
+                let now = Instant::now();
+                if !changed {
+                    if !FOLLOW.load(Relaxed) || unsafe { GetForegroundWindow() } != h || MOVED.get().is_some_and(|t| now - t < MOVES) {
+                        return;
+                    }
+                    MOVED.set(Some(now));
+                }
                 Change::Moved
             }
             EVENT_OBJECT_HIDE => {
@@ -482,7 +491,10 @@ pub fn watch(post: Post<Change>) {
                         list.push((id(h), Instant::now()));
                     }
                 }
-                return;
+                if !FULL.with_borrow_mut(|list| list.remove(&id(h)).is_some()) {
+                    return;
+                }
+                Change::Moved
             }
             EVENT_OBJECT_SHOW => {
                 if !matches!(class(h).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
@@ -504,21 +516,6 @@ pub fn watch(post: Post<Change>) {
             }
         });
     }
-    /// Places are reported for everything that moves, the pointer included, so listen to one thread only.
-    fn follow(h: HWND) {
-        unsafe {
-            if let Some(old) = FOLLOWED.take() {
-                let _ = UnhookWinEvent(old);
-            }
-            if FOLLOW.load(Relaxed) {
-                let thread = GetWindowThreadProcessId(h, None);
-                if thread != 0 {
-                    let e = EVENT_OBJECT_LOCATIONCHANGE;
-                    FOLLOWED.set(Some(SetWinEventHook(e, e, None, Some(hook), 0, thread, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS)));
-                }
-            }
-        }
-    }
     crate::util::thread("windows", move || unsafe {
         POST.set(Some(post));
         for (a, b) in [
@@ -528,10 +525,11 @@ pub fn watch(post: Post<Change>) {
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
             (EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE),
             (EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE),
+            (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
         ] {
             SetWinEventHook(a, b, None, Some(hook), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }
-        follow(GetForegroundWindow());
+
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             DispatchMessageW(&m);
@@ -542,13 +540,21 @@ pub fn watch(post: Post<Change>) {
 /// A readable name for a program without one: its file description, else the file name.
 pub fn describe(exe: &str) -> String {
     let [name, ..] = version_info(exe);
-    if name.is_empty() { file_stem(exe) } else { name }
+    if name.is_empty() {
+        file_stem(exe)
+    } else {
+        name
+    }
 }
 
 /// Called by background app discovery and the window-name worker only.
 /// A replacement executable invalidates its previous (including negative) result.
 pub fn version_info(exe: &str) -> [String; 3] {
-    use std::{collections::HashMap, sync::{Mutex, OnceLock}, time::SystemTime};
+    use std::{
+        collections::HashMap,
+        sync::{Mutex, OnceLock},
+        time::SystemTime,
+    };
     type Cache = Mutex<HashMap<String, (SystemTime, [String; 3])>>;
     static CACHE: OnceLock<Cache> = OnceLock::new();
     if !exe.to_ascii_lowercase().ends_with(".exe") || !std::path::Path::new(exe).is_absolute() || exe.starts_with(r"\\") {

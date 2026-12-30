@@ -54,6 +54,7 @@ pub fn validate(mut c: Config) -> std::result::Result<Config, String> {
 }
 impl App {
     pub fn replace_profile(&mut self, mut new: Config) -> std::result::Result<std::path::PathBuf, String> {
+        new.select_display(self.st.cfg.topology.clone());
         let backup = file(&format!("{}.json", crate::fences::new_zone("backup").id));
         let bytes = encode(&self.st.cfg).map_err(|e| e.to_string())?;
         store::write_atomic(&backup, &bytes).map_err(|e| e.to_string())?;

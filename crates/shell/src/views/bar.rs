@@ -122,7 +122,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Wallpaper => w("Wallpaper"),
         Island::DeskFolders => Some(("AI 项目与对话".into(), Act::Toggle(What::Widget(Island::DeskFolders)))),
         Island::DeskIme => Some(("输入法切换".into(), Act::Toggle(What::Widget(Island::DeskIme)))),
-        Island::DeskHome => Some((st.desktop.label().into(), Act::ReturnDesktop)),
+        Island::DeskHome => Some((st.desktop.label(st.monitor).into(), Act::ReturnDesktop)),
         Island::Status
         | Island::Apps
         | Island::Tray
@@ -306,7 +306,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.gap(16.0);
             f.icon(g::SCREEN, 15.0, col);
             f.gap(7.0);
-            f.text(st.desktop.label(), 13.5, 600, col);
+            f.text(st.desktop.label(ctx.monitor), 13.5, 600, col);
             f.gap(16.0);
             return;
         }
@@ -359,7 +359,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             if let Some(b) = &st.battery {
                 chunk(f, tr("Power"), format!("{}%", b.percent), Act::Toggle(What::Quick(Quick::Power)), &mut |f| {
-                    let ink = if b.charging { rgb(0x20aa73) } else if b.percent <= 10 && !b.plugged { c.bad } else { status_fg };
+                    let ink = if b.charging {
+                        rgb(0x20aa73)
+                    } else if b.percent <= 10 && !b.plugged {
+                        c.bad
+                    } else {
+                        status_fg
+                    };
                     if st.cfg.bar.icon_style == IconStyle::Tactile3D {
                         f.add(17., |ui, r| {
                             let body = r.center(14., 9.).offset(-1., 0.);
@@ -373,7 +379,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                             }
                             if b.charging {
                                 for (a, z) in [((1., -5.), (-2., 0.)), ((-2., 0.), (2., 0.)), ((2., 0.), (-1., 5.))] {
-                                    ui.p.line((body.cx()+a.0, r.cy()+a.1), (body.cx()+z.0, r.cy()+z.1), 1.7, ui.c.text);
+                                    ui.p.line((body.cx() + a.0, r.cy() + a.1), (body.cx() + z.0, r.cy() + z.1), 1.7, ui.c.text);
                                 }
                             }
                         });
@@ -594,6 +600,9 @@ pub fn tasks(st: &State, monitor: isize) -> Vec<smooth_core::tasks::Task> {
 // A running T3 owns the button even when its pinned launcher has a different ID.
 fn grouped(st: &State, monitor: isize) -> Vec<(smooth_core::tasks::Task, usize)> {
     use crate::drawer;
+    if st.minimal(monitor) {
+        return st.tasks_on(monitor).into_iter().map(|t| (t, 0)).collect();
+    }
     let names = drawer::groups(st);
     let mut rows = Vec::new();
     let mut t3 = None;
@@ -763,9 +772,9 @@ fn player(ui: &mut Ui, r: Rect) {
             ui.center(&label, line, 14.0, 600, c.text.alpha(fade));
         }
     }
-    button_finish(ui, note.center(26.,26.));
-    ui.p.icon('\u{E8D6}',note,15.,c.accent);
-    ui.spot(note,"切换默认音乐播放器",12.,Act::Open(What::Menu(Menu::Players))).alt=Act::Open(What::Menu(Menu::Music));
+    button_finish(ui, note.center(26., 26.));
+    ui.p.icon('\u{E8D6}', note, 15., c.accent);
+    ui.spot(note, "切换默认音乐播放器", 12., Act::Open(What::Menu(Menu::Players))).alt = Act::Open(What::Menu(Menu::Music));
     ui.p.unclip();
 }
 
@@ -785,98 +794,116 @@ fn split(f: &mut Flow) {
 /// One flow and one glass surface. Measurement and painting use identical slots.
 fn dock(st: &State, sh: &Shared, ctx: Ctx, ui: Option<&mut Ui>) -> f32 {
     let mut f = Flow { ui, sh, c: tactile3d::palette(st.material()), x: 10.0, h: PILL_H };
-    let status = size(st, sh, ctx, Island::Status).0;
-    let tray_w = if ctx.w >= 1100.0 { size(st, sh, ctx, Island::Tray).0 } else { 0.0 };
-    let side = if ctx.w < 680. { 23. } else if ctx.w < 900. { 28. } else { 36. };
+    let mini = st.minimal(ctx.monitor);
+    let narrow = ctx.w < 635.;
+    if mini || narrow {
+        f.x = 5.;
+    }
+    let status = if mini || narrow { 0. } else { size(st, sh, ctx, Island::Status).0 };
+    let tray_w = if !mini && ctx.w >= 1100.0 { size(st, sh, ctx, Island::Tray).0 } else { 0.0 };
+    let side = if ctx.w < 680. {
+        23.
+    } else if ctx.w < 900. {
+        28.
+    } else {
+        36.
+    };
     let fixed = 10.0 + side * 6.0 + 3. * SPLIT + tray_w + status + 38.0;
     // Nine full-width glyphs, recessed mark, note and padding. Reserve the same
     // space for playback so a track change never moves the drawer.
     let minimum = (ctx.w - fixed - 32.0 - 2.0 * crate::layout::MARGIN).clamp(148.0, 172.0);
     let slot = (ctx.w - fixed - 110.0).clamp(minimum, 278.0);
-    f.add(slot, player);
-    split(&mut f);
-    for (label, act, menu) in [
-        ("App 抽屉", Act::Drawer, Menu::Bar),
-        ("一键布局", Act::Arrange(crate::arrange::Action::Toggle), Menu::Layout),
-        ("搜索", Act::Toggle(What::Search), Menu::Bar),
-        ("CareyFiles", Act::Files, Menu::Files),
-        ("云端硬盘", Act::Open(What::Menu(Menu::Cloud)), Menu::Cloud),
-        ("回收站", Act::Url("shell:RecycleBinFolder".into()), Menu::Bin),
-    ] {
-        f.add(side, |ui, r| {
-            let a = r.inset(1.0, 7.0);
-            if matches!(act, Act::Files) && crate::dock::has_folders(st) {
-                ui.p.circle(r.cx(), r.bottom() - 4., 2.4, ui.c.accent);
+    if !mini {
+        if !narrow {
+            f.add(slot, player);
+            split(&mut f);
+        }
+        for (label, act, menu) in [
+            ("App 抽屉", Act::Drawer, Menu::Bar),
+            ("一键布局", Act::Arrange(crate::arrange::Action::Toggle), Menu::Layout),
+            ("搜索", Act::Toggle(What::Search), Menu::Bar),
+            ("CareyFiles", Act::Files, Menu::Files),
+            ("云端硬盘", Act::Open(What::Menu(Menu::Cloud)), Menu::Cloud),
+            ("回收站", Act::Url("shell:RecycleBinFolder".into()), Menu::Bin),
+        ] {
+            if ctx.w < 360. && matches!(act, Act::Url(_) | Act::Open(_)) {
+                continue;
             }
-            let s = ui.spot(a, label, 9.0, act);
-            s.alt = Act::Open(What::Menu(menu));
-            if st.cfg.bar.icon_style == IconStyle::Tactile3D || label == "云端硬盘" {
-                let kind = match label {
-                    "App 抽屉" => Sculpture::CubeMatrix3x3,
-                    "一键布局" => Sculpture::StackedGlassDiscs,
-                    "搜索" => Sculpture::OrbitRingPearl,
-                    "CareyFiles" => Sculpture::FacetedOctahedronGold,
-                    "云端硬盘" => Sculpture::CloudOrbit,
-                    _ => Sculpture::LiquidMercuryBlobs,
-                };
-                let key = format!("tool:{label}");
-                s.pic = Some(key.clone());
-                let d = side - 2.;
-                let area = r.center(d, d);
-                if kind == Sculpture::StackedGlassDiscs && st.arrangement.active() {
-                    ui.p.fill(r.center(10., 2.).offset(0., 21.), 1., ui.c.accent);
+            f.add(side, |ui, r| {
+                let a = r.inset(1.0, 7.0);
+                if matches!(act, Act::Files) && crate::dock::has_folders(st) {
+                    ui.p.circle(r.cx(), r.bottom() - 4., 2.4, ui.c.accent);
                 }
-                let draw = Drawn::Tactile(tactile3d::Tile(st.material(), Content::Tool(kind, kind == Sculpture::LiquidMercuryBlobs && st.bin.count > 0)));
-                ui.out.sprites.push(Sprite { key, r: area, draw, magnify: false });
-                return;
-            }
-            if st.cfg.bar.icon_style == IconStyle::Jelly3D {
-                let tool = match label {
-                    "App 抽屉" => Tool::Drawer,
-                    "一键布局" => Tool::Layout(st.arrangement.active()),
-                    "搜索" => Tool::Search,
-                    "CareyFiles" => Tool::Files,
-                    _ => Tool::Bin(st.bin.count > 0),
-                };
-                let key = format!("tool:{label}");
-                s.pic = Some(key.clone());
-                let size = side - 5.;
-                let tile = Tile::tool(ui, tool, size);
-                ui.out.sprites.push(Sprite { key, r: r.center(size + 10., size + 10.).offset(0., -1.), draw: Drawn::Jelly(tile), magnify: false });
-                return;
-            }
-            let ink = ui.c.text;
-            match label {
-                "App 抽屉" => {
-                    for i in 0..9 {
-                        ui.p.fill(rect(r.cx() - 8.5 + (i % 3) as f32 * 6.5, r.cy() - 8.5 + (i / 3) as f32 * 6.5, 4.0, 4.0), 1.1, ink);
+                let s = ui.spot(a, label, 9.0, act);
+                s.alt = Act::Open(What::Menu(menu));
+                if st.cfg.bar.icon_style == IconStyle::Tactile3D || label == "云端硬盘" {
+                    let kind = match label {
+                        "App 抽屉" => Sculpture::CubeMatrix3x3,
+                        "一键布局" => Sculpture::StackedGlassDiscs,
+                        "搜索" => Sculpture::OrbitRingPearl,
+                        "CareyFiles" => Sculpture::FacetedOctahedronGold,
+                        "云端硬盘" => Sculpture::CloudOrbit,
+                        _ => Sculpture::LiquidMercuryBlobs,
+                    };
+                    let key = format!("tool:{label}");
+                    s.pic = Some(key.clone());
+                    let d = side - 2.;
+                    let area = r.center(d, d);
+                    if kind == Sculpture::StackedGlassDiscs && st.arrangement.active_on(ctx.monitor) {
+                        ui.p.fill(r.center(10., 2.).offset(0., 21.), 1., ui.c.accent);
+                    }
+                    let draw = Drawn::Tactile(tactile3d::Tile(st.material(), Content::Tool(kind, kind == Sculpture::LiquidMercuryBlobs && st.bin.count > 0)));
+                    ui.out.sprites.push(Sprite { key, r: area, draw, magnify: false });
+                    return;
+                }
+                if st.cfg.bar.icon_style == IconStyle::Jelly3D {
+                    let tool = match label {
+                        "App 抽屉" => Tool::Drawer,
+                        "一键布局" => Tool::Layout(st.arrangement.active_on(ctx.monitor)),
+                        "搜索" => Tool::Search,
+                        "CareyFiles" => Tool::Files,
+                        _ => Tool::Bin(st.bin.count > 0),
+                    };
+                    let key = format!("tool:{label}");
+                    s.pic = Some(key.clone());
+                    let size = side - 5.;
+                    let tile = Tile::tool(ui, tool, size);
+                    ui.out.sprites.push(Sprite { key, r: r.center(size + 10., size + 10.).offset(0., -1.), draw: Drawn::Jelly(tile), magnify: false });
+                    return;
+                }
+                let ink = ui.c.text;
+                match label {
+                    "App 抽屉" => {
+                        for i in 0..9 {
+                            ui.p.fill(rect(r.cx() - 8.5 + (i % 3) as f32 * 6.5, r.cy() - 8.5 + (i / 3) as f32 * 6.5, 4.0, 4.0), 1.1, ink);
+                        }
+                    }
+                    "一键布局" => {
+                        let active = st.arrangement.active_on(ctx.monitor);
+                        let color = if active { ui.c.accent } else { ink };
+                        if active {
+                            ui.p.fill(a, 9., color.alpha(0.18));
+                        }
+                        let mut grid = a.center(19., 16.);
+                        ui.p.stroke(grid, 3., 1.45, color);
+                        grid.cut_left(9.);
+                        ui.p.fill(grid.cut_left(1.4), 0., color);
+                        ui.p.fill(grid.center(grid.w, 1.4), 0., color);
+                    }
+                    "搜索" => ui.p.icon(g::SEARCH, a, 18.0, ink),
+                    "CareyFiles" => ui.p.icon(g::FOLDER, a, 20.0, ui.c.accent),
+                    _ => {
+                        ui.p.icon(g::DELETE, a, 19.0, ink);
+                        if st.bin.count > 0 {
+                            ui.p.fill(r.center(9.0, 8.0).offset(0.0, 3.0), 1.0, ui.c.accent);
+                        }
                     }
                 }
-                "一键布局" => {
-                    let active = st.arrangement.active();
-                    let color = if active { ui.c.accent } else { ink };
-                    if active {
-                        ui.p.fill(a, 9., color.alpha(0.18));
-                    }
-                    let mut grid = a.center(19., 16.);
-                    ui.p.stroke(grid, 3., 1.45, color);
-                    grid.cut_left(9.);
-                    ui.p.fill(grid.cut_left(1.4), 0., color);
-                    ui.p.fill(grid.center(grid.w, 1.4), 0., color);
-                }
-                "搜索" => ui.p.icon(g::SEARCH, a, 18.0, ink),
-                "CareyFiles" => ui.p.icon(g::FOLDER, a, 20.0, ui.c.accent),
-                _ => {
-                    ui.p.icon(g::DELETE, a, 19.0, ink);
-                    if st.bin.count > 0 {
-                        ui.p.fill(r.center(9.0, 8.0).offset(0.0, 3.0), 1.0, ui.c.accent);
-                    }
-                }
-            }
-        });
+            });
+        }
     }
     let rows = grouped(st, ctx.monitor);
-    if ctx.apps > 0 && !rows.is_empty() {
+    if !mini && ctx.apps > 0 && !rows.is_empty() {
         split(&mut f);
     }
     icon_row(&mut f, st, ctx, Island::Apps, &rows);
@@ -886,13 +913,26 @@ fn dock(st: &State, sh: &Shared, ctx: Ctx, ui: Option<&mut Ui>) -> f32 {
             ui.icon_button(r.center(30.0, 32.0), g::MORE, "更多应用", Act::Toggle(What::Widget(Island::Apps)));
         });
     }
-    split(&mut f);
-    if tray_w > 0.0 {
-        tray(&mut f, st, ctx);
+    if !mini || !rows.is_empty() {
+        split(&mut f);
     }
-    island(&mut f, st, ctx, Island::Status);
+    if mini || narrow {
+        let day = Date::of(st.now);
+        let clock = format!("{:02}/{:02}  {}", day.m, day.d, st.clock(minutes(st.now)));
+        let w = sh.measure(&clock, 12.5, 600, None).0.ceil() + 18.;
+        f.add(w, |ui, r| {
+            button_finish(ui, r.inset(1., 9.));
+            ui.text(&clock, r.inset(9., 0.), 12.5, 600, ui.c.text);
+            ui.spot(r.inset(1., 6.), "日期与时间", 9., Act::Toggle(What::Home));
+        });
+    } else {
+        if tray_w > 0.0 {
+            tray(&mut f, st, ctx);
+        }
+        island(&mut f, st, ctx, Island::Status);
+    }
     f.add(30.0, |ui, r| {
-        ui.spot(r.inset(0.0, 6.0), "回桌面", 9.0, Act::ReturnDesktop);
+        ui.spot(r.inset(0.0, 6.0), st.desktop.label(ctx.monitor), 9.0, Act::ReturnDesktop);
         button_finish(ui, r.center(27., 26.));
         ui.p.icon(g::SCREEN, r, 15.0, ui.c.text);
     });

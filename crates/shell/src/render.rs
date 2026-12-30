@@ -43,9 +43,13 @@ pub fn run(args: &[String]) -> Result<()> {
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         let name = args.first().map_or("bar", |s| s.as_str());
-        if name=="material-audit" {
-            smooth_core::i18n::set_lang(smooth_core::config::Lang::Zh,false);
-            return material_audit(&gfx,&mut st,args.get(1).map_or("out.png", String::as_str));
+        if name == "multimonitor" && args.len() >= 3 {
+            smooth_core::i18n::set_lang(smooth_core::config::Lang::Zh, false);
+            return multi_monitor(&gfx, &mut st, std::path::Path::new(&args[1]), std::path::Path::new(&args[2]));
+        }
+        if name == "material-audit" {
+            smooth_core::i18n::set_lang(smooth_core::config::Lang::Zh, false);
+            return material_audit(&gfx, &mut st, args.get(1).map_or("out.png", String::as_str));
         }
         if name == "tactile-panels" {
             smooth_core::i18n::set_lang(smooth_core::config::Lang::Zh, false);
@@ -1642,7 +1646,7 @@ fn cursor_gallery(gfx: &Gfx, path: &str) -> Result<()> {
         p.fill(p.area(), 0., rgb(0x101319));
         text("CareyDesk", 32., 18., 184., 32., 650, rgb(0xf3f5f8), Align::Left);
         text("CNC  金属光标与拖动流光", 230., 23., 420., 25., 500, rgb(0xd2d9e1), Align::Left);
-        text("4×  DETAIL      /      32   48   64   96  PX      /      V2.3.2", 788., 31., 594., 15., 600, rgb(0xadbaca), Align::Right);
+        text("4×  DETAIL      /      32   48   64   96  PX      /      V2.4.0", 788., 31., 594., 15., 600, rgb(0xadbaca), Align::Right);
         for (col, (m, title, sub, a, b, c, ink, accent)) in [
             (MatteObsidian, "黑金", "拉丝熔金   /   荧光冷白锋边", 0x292e38, 0x0c1016, 0x202129, 0xfaf8f4, 0xf1c780),
             (PorcelainWhite, "白金", "黑曜石钛   /   香槟金镶边", 0xfffefa, 0xe4e3de, 0xfffcf5, 0x202328, 0x845725),
@@ -1781,29 +1785,29 @@ fn drawer_icons(st: &mut State) {
     }
 }
 
-fn material_audit(gfx:&Rc<Gfx>,st:&mut State,path:&str)->Result<()>{
-    use smooth_core::config::{MaterialMode,MaterialTheme::*};
-    let ctx=Ctx{apps:0,monitor:1,w:1920.,h:1080.};
-    let (w,h)=(3300,1180);
-    let bgra=gfx.offscreen(w,h,2.,|p|{
-        p.fill_gradient(p.area(),0.,&[(0.,rgb(0xa5b6cd)),(1.,rgb(0x7086a2))],true);
-        for (i,m) in [MatteObsidian,PorcelainWhite,TranslucentFrost].into_iter().enumerate(){
-            let x=15.+545.*i as f32;
-            st.cfg.bar.material_mode=MaterialMode::Manual(m);
-            st.pal=crate::tactile3d::palette(m);
-            let page=What::Settings(Page::Bar);
-            let frame=rect(x,15.,530.,316.);
+fn material_audit(gfx: &Rc<Gfx>, st: &mut State, path: &str) -> Result<()> {
+    use smooth_core::config::{MaterialMode, MaterialTheme::*};
+    let ctx = Ctx { apps: 0, monitor: 1, w: 1920., h: 1080. };
+    let (w, h) = (3300, 1180);
+    let bgra = gfx.offscreen(w, h, 2., |p| {
+        p.fill_gradient(p.area(), 0., &[(0., rgb(0xa5b6cd)), (1., rgb(0x7086a2))], true);
+        for (i, m) in [MatteObsidian, PorcelainWhite, TranslucentFrost].into_iter().enumerate() {
+            let x = 15. + 545. * i as f32;
+            st.cfg.bar.material_mode = MaterialMode::Manual(m);
+            st.pal = crate::tactile3d::palette(m);
+            let page = What::Settings(Page::Bar);
+            let frame = rect(x, 15., 530., 316.);
             p.clip(frame);
-            view(p,st,ctx,&page,rect(x-216.,15.,746.,620.));
+            view(p, st, ctx, &page, rect(x - 216., 15., 746., 620.));
             p.unclip();
-            let dialog=What::Menu(Menu::InstallCatalogApp(2));
-            view(p,st,ctx,&dialog,rect(x+58.,351.,414.,172.));
-            let tip=What::Tip("Wallpaper Engine".into());
-            let (tw,th)=views::size(st,&gfx.shared,ctx,&tip);
-            view(p,st,ctx,&tip,rect(x+265.-tw/2.,540.,tw,th));
+            let dialog = What::Menu(Menu::InstallCatalogApp(2));
+            view(p, st, ctx, &dialog, rect(x + 58., 351., 414., 172.));
+            let tip = What::Tip("Wallpaper Engine".into());
+            let (tw, th) = views::size(st, &gfx.shared, ctx, &tip);
+            view(p, st, ctx, &tip, rect(x + 265. - tw / 2., 540., tw, th));
         }
     })?;
-    os::image::save_png(std::path::Path::new(path),&Pixels{w,h,bgra})
+    os::image::save_png(std::path::Path::new(path), &Pixels { w, h, bgra })
 }
 
 fn panel_gallery(gfx: &Rc<Gfx>, st: &mut State, path: &str) -> Result<()> {
@@ -1837,4 +1841,111 @@ fn panel_gallery(gfx: &Rc<Gfx>, st: &mut State, path: &str) -> Result<()> {
         }
     }
     os::image::save_png(std::path::Path::new(path), &Pixels { w, h, bgra })
+}
+
+/// Exercise real DIP layout, status controls and the same wing texture used by the video compositor.
+fn multi_monitor(gfx: &Rc<Gfx>, st: &mut State, dir: &std::path::Path, assets: &std::path::Path) -> Result<()> {
+    use crate::backdrop::{content_size, extension};
+    use smooth_compose::painter::Align;
+    use smooth_core::config::{MaterialMode, MaterialTheme::*, WallpaperFit};
+    st.cfg.bar.material_mode = MaterialMode::Manual(PorcelainWhite);
+    st.cfg.bar.icon_style = smooth_core::config::IconStyle::Tactile3D;
+    st.cfg.bar.all_screens = true;
+    st.cfg.bar.secondary_full = false;
+    st.pal = crate::tactile3d::palette(PorcelainWhite);
+    st.main = 1;
+    st.cfg.general.name = "".into();
+    st.code = None;
+    st.track = None;
+    let load = |name: &str| -> Result<_> {
+        let img = os::image::load(&assets.join(name).to_string_lossy(), 8192)?;
+        Ok(Bitmap::new(img.w, img.h, img.bgra))
+    };
+    let white = load("whitegold.jpg")?;
+    let movie = load("shadow.jpg")?;
+    let mut screens = Vec::new();
+    let mut details = Vec::new();
+    for (name, w, h, scale, monitor, full) in
+        [("wide", 5120, 1440, 1.75, 1, false), ("secondary", 3440, 1440, 2., 2, false), ("cinema", 3440, 1440, 2., 2, true), ("portrait", 1080, 1920, 2., 1, false)]
+    {
+        let mut ctx = Ctx { monitor, w: w as f32 / scale, h: h as f32 / scale, apps: 0 };
+        for win in &mut st.wins {
+            win.monitor = monitor;
+        }
+        st.monitor = monitor;
+        let hide = full && st.cfg.bar.hidden_by_fullscreen(name, monitor == 1);
+        let mut carrier = None;
+        let bgra = gfx.offscreen(w, h, scale, |p| {
+            let area = p.area();
+            if full {
+                p.image(&movie, area, 0., 1.);
+            } else if let Some((cw, ch)) = content_size(ctx.w, ctx.h, 16. / 9., WallpaperFit::SmartUltrawide) {
+                p.image(&white, area.center(cw, ch), 0., 1.);
+                p.image(&extension(PorcelainWhite, cw / ctx.w, ctx.w / ctx.h), area, 0., 1.);
+            } else {
+                p.image(&white, area, 0., 1.);
+            }
+            if name == "wide" {
+                for (x, f, label) in [(0., 0.25, "25%"), (0.25, 0.5, "50%"), (0.75, 0.25, "25%")] {
+                    let r = rect(ctx.w * x + 7., 9., ctx.w * f - 14., ctx.h - layout::STRIP - 18.);
+                    p.stroke(r, 19., 2., rgb(0x967043).alpha(0.55));
+                    p.text(label, rect(r.x + 22., 20., 124., 50.), Ui::style(27., 600, rgb(0x8b693c), Align::Left));
+                }
+            }
+            if !hide {
+                let (i, r) = layout::islands(st, &gfx.shared, &mut ctx)[0];
+                let what = What::Island(i);
+                draw_glass(p, st.pal, r, views::radius(&what, r.h));
+                let out = view(p, st, ctx, &what, r);
+                assert!(out.spots.iter().any(|s| matches!(s.act, Act::ReturnDesktop)));
+                assert!(out.spots.iter().all(|s| s.r.right() <= r.w + 0.5));
+                if monitor == 2 {
+                    assert!(!out.spots.iter().any(|s| matches!(s.act, Act::Drawer)));
+                }
+                carrier = Some(r);
+            }
+        })?;
+        if let Some(r) = carrier {
+            let x = (r.x * scale).floor() as usize;
+            let y = (r.y * scale).floor() as usize;
+            let width = (r.w * scale).ceil() as usize;
+            let height = (r.h * scale).ceil() as usize;
+            let mut crop = Vec::new();
+            for j in y..y + height {
+                let start = (j * w as usize + x) * 4;
+                crop.extend_from_slice(&bgra[start..start + width * 4]);
+            }
+            details.push(Bitmap::new(width as u32, height as u32, crop));
+        }
+        let px = Pixels { w, h, bgra };
+        os::image::save_png(&dir.join(format!("{name}.png")), &px)?;
+        screens.push(Bitmap::new(w, h, px.bgra));
+    }
+    let (w, h) = (1600, 1000);
+    let bgra = gfx.offscreen(w, h, 1., |p| {
+        let label = |text: &str, x: f32, y: f32, width: f32, size: f32, color: u32| {
+            p.text(text, rect(x, y, width, size * 1.5), Ui::style(size, 600, rgb(color), Align::Left));
+        };
+        p.fill(p.area(), 0., rgb(0x111922));
+        label("CareyDesk   /   2.40", 36., 17., 520., 32., 0xf2f5f7);
+        label("多屏适配    ·    原生离屏渲染", 1173., 22., 410., 23., 0xcacfd5);
+        label("01     49 英寸    32:9     /     5120 × 1440       白金白羊智能延展     ·     三栏办公", 38., 78., 1100., 20., 0xe6c799);
+        label("03     9:16    /    1080 × 1920", 1173., 78., 398., 20., 0xe6c799);
+        p.image(&screens[0], rect(36., 119., 1104., 310.5), 10., 1.);
+        p.image(&screens[3], rect(1173., 119., 390., 693.33), 10., 1.);
+        label("底栏细节", 38., 454., 130., 17., 0xb9c4ce);
+        p.image_fit(&details[0], rect(154., 446., 986., 51.), 1.);
+        label("02     34 英寸    21:9     /     3440 × 1440", 36., 526., 530., 20., 0xe6c799);
+        label("全屏播放     /     底栏隐藏，壁纸暂停", 604., 526., 550., 20., 0xe6c799);
+        p.image(&screens[1], rect(36., 570., 538., 225.21), 10., 1.);
+        p.image(&screens[2], rect(602., 570., 538., 225.21), 10., 1.);
+        label("副屏极简栏     /     本屏窗口、日期时间与回桌面", 36., 823., 600., 18., 0xc9d1da);
+        p.image_fit(&details[1], rect(36., 868., 515., 84.), 1.);
+        label("全屏退出后恢复本屏工作区", 602., 823., 540., 18., 0xc9d1da);
+        label("Hover Peek", 602., 873., 310., 26., 0xf2f5f7);
+        label("悬停 350 ms 预览当前屏桌面", 602., 921., 550., 18., 0xc9d1da);
+        label("竖屏紧凑栏     /     200% 缩放", 1173., 834., 399., 18., 0xc9d1da);
+        p.image_fit(&details[2], rect(1173., 879., 390., 64.), 1.);
+    })?;
+    os::image::save_png(&dir.join("overview.png"), &Pixels { w, h, bgra })
 }

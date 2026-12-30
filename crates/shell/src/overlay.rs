@@ -280,6 +280,9 @@ impl Overlay {
     }
 
     pub fn has_dock(&self, st: &State) -> bool {
+        if st.cfg.bar.policy(&self.m.name, self.m.primary) == smooth_core::config::DockPolicy::Disabled {
+            return false;
+        }
         if st.cfg.bar.follow_mouse {
             self.m.id == st.mouse_screen
         } else {
@@ -428,10 +431,20 @@ impl Overlay {
 
         // What floats: at most one popover, one sheet, one menu, one tooltip.
         let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| in_the_middle(&p.what) == sheet);
+        let mut work = rect(0., 0., cx.ctx.w, cx.ctx.h);
+        if panel.is_some() || menu.is_some() || tip.is_some() {
+            use windows::Win32::Graphics::Gdi::*;
+            let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if unsafe { GetMonitorInfoW(HMONITOR(self.m.id as _), &mut info) }.as_bool() {
+                let r = info.rcWork;
+                let k = self.scale;
+                work = rect((r.left - self.m.x) as f32 / k, (r.top - self.m.y) as f32 / k, (r.right - r.left) as f32 / k, (r.bottom - r.top) as f32 / k);
+            }
+        }
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
-            match &p.what {
-                What::Player { fullscreen: true } => rect(0.0, 0.0, s.0, s.1),
+            let r = match &p.what {
+                What::Player { fullscreen: true } => return rect(0.0, 0.0, s.0, s.1),
                 What::Convert if p.from.w == 1.0 => rect((p.from.x - s.0 / 2.0).clamp(0.0, (cx.ctx.w - s.0).max(0.0)), (p.from.y - s.1 / 2.0).clamp(0.0, (cx.ctx.h - s.1).max(0.0)), s.0, s.1),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 _ if p.top => layout::below(cx.ctx, p.from, s),
@@ -443,7 +456,8 @@ impl Overlay {
                 What::FenceTip(_) => layout::anchor_popup_centered(p.from, s, rect(0., 0., cx.ctx.w, cx.ctx.h)).rect,
                 What::Tip(_) if p.from.bottom() < cx.ctx.h - layout::STRIP && p.from.y > 52.0 => layout::anchor_popup_centered(p.from, s, rect(0.0, 0.0, cx.ctx.w, cx.ctx.h)).rect,
                 _ => layout::popover(st, cx.ctx, p.from, s),
-            }
+            };
+            layout::within(r, work)
         };
         let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, edge), (&mut self.tip, tip, edge)];
         for (slot, want, anchor) in slots {
@@ -787,10 +801,12 @@ impl Overlay {
         win::raise(self.input);
     }
     /// Leave the edge to what is full screen: neither the pointer nor clicks end up with us there.
-    pub fn keep_off(&mut self, st: &State, on: bool) {
-        if std::mem::replace(&mut self.kept_off, on) != on {
+    pub fn keep_off(&mut self, st: &State, on: bool) -> bool {
+        let changed = std::mem::replace(&mut self.kept_off, on) != on;
+        if changed {
             self.mask(st);
         }
+        changed
     }
     /// The pointer touches the edge where the bar is hidden: answer at once.
     pub fn touched(&mut self, st: &State, motion: Motion, x: f32) {
@@ -845,6 +861,9 @@ impl Overlay {
         self.fading_drags.push((v.root, Instant::now() + time));
     }
     /// For games: not even the thread at the edge stays.
+    pub fn fullscreen_bar(&self, hide: bool) {
+        let _ = self.bars.SetIsVisible(!hide);
+    }
     pub fn vanish(&self, gone: bool) {
         win::visible(self.input, !gone);
     }

@@ -103,6 +103,7 @@ pub struct Rig {
     center: Point,
     spring: Spring,
     last: Option<Instant>,
+    fixed_frame: bool,
 }
 impl Rig {
     pub fn build(gfx: &Rc<Gfx>, base: &SpriteVisual, source: &CompositionSurfaceBrush, marks: Marks, aspect: f32) -> Result<Self> {
@@ -144,7 +145,11 @@ impl Rig {
         base.SetCenterPoint(Vector3 { X: size.X / 2., Y: size.Y / 2., Z: 0. })?;
         base.SetScale(Vector3 { X: 1.004, Y: 1.004, Z: 1. })?;
         base.Children()?.InsertAtTop(&head)?;
-        Ok(Self { base: base.clone(), head, muzzle, eyes, span, center, spring: Spring::default(), last: None })
+        Ok(Self { base: base.clone(), head, muzzle, eyes, span, center, spring: Spring::default(), last: None, fixed_frame: false })
+    }
+    pub fn fit_exactly(&mut self) -> Result<()> {
+        self.fixed_frame = true;
+        self.base.SetScale(Vector3 { X: 1., Y: 1., Z: 1. })
     }
     pub fn pause(&mut self) {
         self.last = None;
@@ -164,7 +169,7 @@ impl Rig {
         let [cx, cy] = self.center;
         let (sin, cos) = (-1.8 * y).to_radians().sin_cos();
         let pitch = Mat { M22: cos, M23: sin, M32: -sin, M33: cos, ..Mat::translation(0., 0., 0.) };
-        let bg = Vector3 { X: -0.00055 * m.w as f32 * x, Y: -0.00055 * m.h as f32 * y, Z: 0. };
+        let bg = if self.fixed_frame { Vector3::default() } else { Vector3 { X: -0.00055 * m.w as f32 * x, Y: -0.00055 * m.h as f32 * y, Z: 0. } };
         self.base.SetOffset(bg)?;
         self.head.SetTransformMatrix(
             Mat::translation(-cx, -cy, 0.) * Mat::rotation_y(3. * x) * pitch * Mat::perspective_projection(w * 2.5) * Mat::translation(cx + x * w * 0.00135 - bg.X, cy + y * h * 0.0014 - bg.Y, 0.),

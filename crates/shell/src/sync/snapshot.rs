@@ -33,6 +33,9 @@ const SECTIONS: &[(&str, &[&str])] = &[
             "cursor",
             "cursor_trail",
             "trail_strength",
+            "wallpaper_fit",
+            "secondary_full",
+            "desktop_scope",
             "wallpaper",
             "gaze",
             "prefer_frost",
@@ -42,6 +45,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
             "drawer_names",
             "drawer_hidden",
             "muted_badge_apps",
+            "screen_plans",
             "layouts",
             "current_layout",
             "pins",
@@ -99,7 +103,13 @@ fn copy(from: &Value, to: &mut Value) -> Result<(), Failure> {
             // Missing fields from older snapshots must not reset newer local preferences.
             let mut value = match (section, key, from[section].get(key)) {
                 (_, _, Some(value)) => value.clone(),
-                ("general", "name", None) | ("bar", "material_mode" | "prefer_frost" | "cursor" | "cursor_trail" | "trail_strength" | "wallpaper" | "gaze" | "app_order", None) => continue,
+                ("general", "name", None)
+                | (
+                    "bar",
+                    "screen_plans" | "wallpaper_fit" | "secondary_full" | "desktop_scope" | "material_mode" | "prefer_frost" | "cursor" | "cursor_trail" | "trail_strength" | "wallpaper" | "gaze"
+                    | "app_order",
+                    None,
+                ) => continue,
                 ("bar", "icon_style", None) => from[section].get("jelly_icons").ok_or(INVALID)?.clone(),
                 _ => return Err(INVALID),
             };
@@ -138,7 +148,7 @@ fn bindings(zone: &smooth_core::config::DesktopFenceZone) -> std::collections::B
     ids
 }
 
-pub fn export(cfg: &Config) -> Result<Vec<u8>, Failure> {
+fn portable_config(cfg: &Config) -> Result<Value, Failure> {
     let mut out = json!({});
     let mut source = serde_json::to_value(cfg).map_err(|_| INVALID)?;
     for (i, zone) in cfg.fences.zones.iter().enumerate() {
@@ -149,11 +159,91 @@ pub fn export(cfg: &Config) -> Result<Vec<u8>, Failure> {
         }
     }
     copy(&source, &mut out)?;
+    Ok(out)
+}
+
+// Reuse the exact same allowlist and folder alias encoding for dormant displays.
+fn geometry(source: &Value) -> Value {
+    json!({"screen_plans":source["bar"]["screen_plans"],"zones":source["fences"]["zones"],"layouts":source["bar"]["layouts"],"current_layout":source["bar"]["current_layout"]})
+}
+fn project(target: &mut Value, profile: &Value) {
+    target["fences"]["zones"] = profile["zones"].clone();
+    target["bar"]["screen_plans"] = profile.get("screen_plans").cloned().unwrap_or_else(|| json!({}));
+    for k in ["layouts", "current_layout"] {
+        target["bar"][k] = profile[k].clone();
+    }
+}
+pub fn export(cfg: &Config) -> Result<Vec<u8>, Failure> {
+    export_with_remote(cfg, None)
+}
+pub fn export_with_remote(cfg: &Config, previous: Option<&[u8]>) -> Result<Vec<u8>, Failure> {
+    let mut out = portable_config(cfg)?;
+    if !cfg.topology.is_empty() {
+        let mut profiles = serde_json::Map::new();
+        if !valid_key(&cfg.topology) {
+            return Err(INVALID);
+        }
+        for (key, profile) in &cfg.profiles {
+            if !valid_key(key) {
+                return Err(INVALID);
+            }
+            let mut temp = Config::default();
+            temp.apply_display(profile.clone());
+            profiles.insert(key.clone(), geometry(&portable_config(&temp)?));
+        }
+        // The other workstation owns its profile. Its authenticated copy wins over stale cache.
+        if let Some(bytes) = previous {
+            let old: Value = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+            if let Some(remote) = old.get("profiles") {
+                for (key, value) in remote.as_object().ok_or(INVALID)? {
+                    if !valid_key(key) {
+                        return Err(INVALID);
+                    }
+                    let mut clean = json!({});
+                    let mut src = old.clone();
+                    project(&mut src, value);
+                    copy(&src, &mut clean)?;
+                    profiles.insert(key.clone(), geometry(&clean));
+                }
+            }
+        }
+        profiles.insert(cfg.topology.clone(), geometry(&out));
+        out["profiles"] = Value::Object(profiles);
+    }
     serde_json::to_vec(&out).map_err(|_| INVALID)
+}
+fn valid_key(k: &str) -> bool {
+    !k.is_empty() && k.len() <= 512 && k.bytes().all(|b| b.is_ascii_digit() || b"x_@,-".contains(&b))
 }
 pub fn merge(cfg: &Config, bytes: &[u8]) -> Result<Config, Failure> {
     let mut out = serde_json::to_value(cfg).map_err(|_| INVALID)?;
-    let snapshot: Value = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+    let mut snapshot: Value = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+    let mut local = cfg.clone();
+    let mut retain_active = false;
+    if let Some(map) = snapshot.as_object_mut().ok_or(INVALID)?.remove("profiles") {
+        let map = map.as_object().ok_or(INVALID)?;
+        for (key, value) in map {
+            if !valid_key(key) {
+                return Err(INVALID);
+            }
+            if key == &cfg.topology {
+                continue;
+            }
+            let mut temp = Config::default();
+            if let Some(p) = cfg.profiles.get(key) {
+                temp.apply_display(p.clone());
+            }
+            let mut src = snapshot.clone();
+            project(&mut src, value);
+            let checked = merge(&temp, &serde_json::to_vec(&src).map_err(|_| INVALID)?)?;
+            local.profiles.insert(key.clone(), checked.display_profile());
+        }
+        if let Some(profile) = map.get(&cfg.topology) {
+            project(&mut snapshot, profile);
+        } else {
+            retain_active = true;
+        }
+    }
     copy(&snapshot, &mut out)?;
     let mut next: Config = serde_json::from_value(out).map_err(|_| INVALID)?;
     // Local launch paths never travel with a snapshot. Keep this device's bindings.
@@ -225,6 +315,10 @@ pub fn merge(cfg: &Config, bytes: &[u8]) -> Result<Config, Failure> {
             }
         }
         z.display_names.extend(names.into_iter().filter(|(k, _)| !k.starts_with("folder:")));
+    }
+    next.profiles = local.profiles;
+    if retain_active {
+        next.apply_display(cfg.display_profile());
     }
     crate::profile::validate(next).map_err(|_| "快照中的快捷键或分区设置无效")
 }

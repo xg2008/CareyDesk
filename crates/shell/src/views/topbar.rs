@@ -3,9 +3,9 @@ use super::{bar, home, welcome};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::color::rgb;
-use smooth_core::i18n::tr;
 use smooth_core::config::{Island, IslandStyle};
 use smooth_core::date::{countdown, minutes};
+use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 use std::time::Instant;
@@ -115,7 +115,7 @@ pub fn draw(ui: &mut Ui) {
     if cfg.show_desktop_corner {
         let edge = right.cut_right(13.0);
         ui.p.fill(rect(edge.x, 8.0, 1.0, 16.0), 0.5, c.line);
-        ui.spot(edge, st.desktop.label(), 3.0, Act::ToggleShowDesktop).tip = Some(st.desktop.label().into());
+        ui.spot(edge, st.desktop.label(ui.ctx.monitor), 3.0, Act::ToggleShowDesktop).tip = Some(st.desktop.label(ui.ctx.monitor).into());
     }
     let camera = cfg.privacy_dots && !st.in_use.camera.is_empty();
     let mic = cfg.privacy_dots && !st.in_use.microphone.is_empty();
@@ -277,8 +277,9 @@ pub fn menu(ui: &mut Ui) {
         (g::POWER, "完全退出", Act::Quit),
         (g::DELETE, tr("Uninstall and restore"), Act::Open(What::ConfirmUninstall)),
     ] {
-        if matches!(act, Act::TaskManager) && !ui.st.cfg.tools.enable_task_manager
-            || matches!(act, Act::DiskAnalyzer) && !ui.st.cfg.tools.enable_disk_tools { continue; }
+        if matches!(act, Act::TaskManager) && !ui.st.cfg.tools.enable_task_manager || matches!(act, Act::DiskAnalyzer) && !ui.st.cfg.tools.enable_disk_tools {
+            continue;
+        }
         let danger = matches!(act, Act::Open(What::ConfirmUninstall));
         let r = a.cut_top(36.0);
         let mut row = r.inset(6.0, 0.0);

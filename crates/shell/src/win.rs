@@ -84,8 +84,7 @@ pub const STRIP: u32 = WM_APP + 2;
 
 pub fn push(e: Ev) {
     QUEUE.with_borrow_mut(|q| {
-        if let (Ev::Pointer(click), Some(Ev::Pointer(last))) = (&e, q.back_mut()) {
-            *last |= *click;
+        if let (Ev::Pointer(false), Some(Ev::Pointer(_))) = (&e, q.back()) {
             return;
         }
         if let (Ev::Move(a, ..), Some(Ev::Move(b, ..))) = (&e, q.back()) {

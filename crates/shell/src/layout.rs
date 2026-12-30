@@ -12,13 +12,17 @@ const GAP: f32 = 10.0;
 
 /// One carrier for all three zones. Reserve an overflow button only if needed.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx) -> Vec<(Island, Rect)> {
-    let count = bar::tasks(st,ctx.monitor).len();
+    let count = bar::tasks(st, ctx.monitor).len();
     ctx.apps = count.min((ctx.w / (bar::icon_width(st) + 12.0)) as usize);
-    let available = (ctx.w - MARGIN * 2.0).max(1.0);
+    let available = (ctx.w - MARGIN * 2.0).clamp(1.0, 1920.0);
     let mut w = bar::size(st, sh, *ctx, Island::Apps).0;
     if w > available && ctx.apps > 0 {
         let extra = if ctx.apps == count { 32.0 } else { 0.0 };
         ctx.apps = ctx.apps.saturating_sub(((w - available + extra) / (bar::icon_width(st) + 12.0)).ceil() as usize);
+        w = bar::size(st, sh, *ctx, Island::Apps).0;
+    }
+    while w > available && ctx.apps > 0 {
+        ctx.apps -= 1;
         w = bar::size(st, sh, *ctx, Island::Apps).0;
     }
     let w = w.min(available);
@@ -80,6 +84,13 @@ pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y };
     rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
+pub fn within(mut r: Rect, work: Rect) -> Rect {
+    r.w = r.w.min(work.w);
+    r.h = r.h.min(work.h);
+    r.x = r.x.clamp(work.x, (work.right() - r.w).max(work.x));
+    r.y = r.y.clamp(work.y, (work.bottom() - r.h).max(work.y));
+    r
+}
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }
@@ -111,6 +122,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn multi_aspect_carrier_and_offset_work_area() {
+        let sh = shared();
+        for (w, h) in [(5120, 1440), (3440, 1440), (2560, 1600), (2160, 3840), (3840, 2160), (1080, 1920)] {
+            for scale in [1., 2., 3.] {
+                let (mut ctx, mut st) = screen(w as f32 / scale, h as f32 / scale);
+                st.tasks = (0..64).map(|i| smooth_core::tasks::Task { id: i.to_string(), windows: vec![i], pinned: false }).collect();
+                let r = islands(&st, &sh, &mut ctx)[0].1;
+                assert!((r.cx() - ctx.w / 2.).abs() <= 0.51 && r.w <= 1920. && r.x >= 7.);
+                assert!(bar::size(&st, &sh, ctx, Island::Apps).0 <= r.w);
+                let work = rect(34., 40., ctx.w - 34., ctx.h - 110.);
+                let p = within(rect(-30., -60., 900., 768.), work);
+                assert!(p.x >= 34. && p.y >= 40. && p.right() <= work.right() + 0.01 && p.bottom() <= work.bottom() + 0.01);
+            }
+        }
+    }
     #[test]
     fn single_carrier_and_pinned_before_running() {
         let (mut ctx, mut st) = screen(1920.0, 1080.0);

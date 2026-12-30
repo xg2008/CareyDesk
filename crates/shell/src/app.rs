@@ -43,6 +43,7 @@ pub enum Tick {
     Shutdown,
     Bin,
     Desktop,
+    Peek,
     Minute,
     Second,
     Lyrics,
@@ -254,10 +255,32 @@ pub fn load_config() -> Config {
     read_config(false)
 }
 
+fn topology(monitors: &[util::Monitor]) -> String {
+    if monitors.is_empty() {
+        return String::new();
+    }
+    let mut key = format!("{}x", monitors.len());
+    for m in monitors {
+        key.push_str(&format!("_{}x{}", m.w, m.h));
+        if !m.primary {
+            key.push_str(&format!("@{},{}", m.x, m.y));
+        }
+    }
+    key
+}
+
 fn read_config(startup: bool) -> Config {
     let local = file("config.toml");
     let roaming = std::env::var_os("APPDATA").map(PathBuf::from).map(|dir| dir.join(smooth_core::APP).join("config.toml"));
-    load_profile(&local, roaming.as_deref().filter(|_| std::env::var_os("SMOOTH_HOME").is_none()), startup)
+    let mut cfg = load_profile(&local, roaming.as_deref().filter(|_| std::env::var_os("SMOOTH_HOME").is_none()), startup);
+    let key = topology(&util::monitors());
+    if cfg.topology != key && !key.is_empty() {
+        cfg.select_display(key);
+        if startup && Config::readable(&local) {
+            let _ = cfg.save(&local);
+        }
+    }
+    cfg
 }
 
 fn load_profile(local: &std::path::Path, roaming: Option<&std::path::Path>, startup: bool) -> Config {
@@ -664,7 +687,11 @@ impl App {
             self.trail = Default::default();
             self.cancel(Tick::Trail);
         }
-        let listen = allowed && (self.effects || self.backdrop.tracking() || theme.is_some() && unsafe { GetSystemMetrics(SM_CMONITORS) } > 1);
+        let listen = self.visible
+            && (self.st.cfg.fences.enabled && self.st.cfg.fences.double_click_desktop_hide
+                || self.effects
+                || self.backdrop.tracking()
+                || theme.is_some() && unsafe { GetSystemMetrics(SM_CMONITORS) } > 1);
         if listen != self.raw_mouse && crate::cursor_trail::listen(self.host, listen) {
             self.raw_mouse = listen;
         }
@@ -682,14 +709,14 @@ impl App {
             }
             Tick::Gaze => {
                 let next = Instant::now() + Duration::from_secs_f64(1. / 60.);
-                if self.visible && !self.game && self.covered.is_empty() && self.backdrop.frame() {
+                if self.visible && self.backdrop.frame() {
                     self.at(Tick::Gaze, next);
                 }
             }
             Tick::Backdrop => {
                 if !self.run.trial && !self.run.hands_off {
-                    let active = self.visible && self.covered.is_empty() && !self.game;
-                    let delay = self.backdrop.tick(&self.gfx, self.st.cfg.bar.wallpaper, self.st.material(), active, self.st.cfg.bar.gaze);
+                    let active = self.visible;
+                    let delay = self.backdrop.tick(&self.gfx, &self.st.cfg.bar, self.st.material(), active, &self.covered);
                     self.sync_pointer();
                     if self.backdrop.tracking() {
                         self.after(Tick::Gaze, 0);
@@ -701,7 +728,14 @@ impl App {
             }
             Tick::Layout => self.layout_retry(),
             Tick::Shutdown => self.shutdown_tick(),
+            Tick::Peek => {
+                if let Some(id) = self.peek_target() {
+                    self.st.desktop.preview(id, self.st.active);
+                    self.after(Tick::Desktop, 150);
+                }
+            }
             Tick::Desktop => {
+                self.st.desktop.stale_preview(self.peek_target());
                 if self.st.desktop.poll() {
                     self.dirty |= topic::VIEW;
                 }
@@ -892,6 +926,10 @@ impl App {
     fn event(&mut self, e: Ev) {
         if let Ev::Pointer(click) = e {
             if self.raw_mouse {
+                if click && self.st.cfg.fences.enabled && self.st.cfg.fences.double_click_desktop_hide && self.widgets.desktop_click() {
+                    self.shown.tip = None;
+                    self.dirty = topic::ALL;
+                }
                 if self.effects {
                     if click {
                         self.trail.press();
@@ -996,7 +1034,8 @@ impl App {
             }
             Ev::ShowDesktop => {
                 self.close(false);
-                self.st.desktop.toggle(self.st.active, false);
+                let (x, y) = util::cursor();
+                self.st.desktop.toggle(util::monitor_at(x, y), self.st.cfg.bar.desktop_scope, self.st.active, false);
                 self.after(Tick::Desktop, 150);
                 self.dirty |= topic::VIEW;
             }
@@ -1282,9 +1321,10 @@ impl App {
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.activated();
+                self.look_around();
                 self.tray_foreground(false);
             }
-            Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
+            Msg::Windows(wins::Change::Moved) => self.look_around(),
             Msg::Windows(wins::Change::Taskbar) => {
                 if !self.run.trial {
                     taskbar::cover();
@@ -1543,6 +1583,15 @@ impl App {
         }
     }
     fn build(&mut self) -> Result<()> {
+        let key = topology(&util::monitors());
+        if !key.is_empty() && self.st.cfg.topology != key {
+            self.st.cfg.select_display(key);
+            self.st.arrangement = Default::default();
+            self.st.fence_pages.clear();
+            self.unsaved.config = true;
+            self.after(Tick::Save, 400);
+            self.after(Tick::Folders, 0);
+        }
         self.widgets = Default::default();
         self.screens.clear();
         for m in self.monitors() {
@@ -1581,6 +1630,10 @@ impl App {
     pub fn start_over(&mut self) {
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
+        self.st.desktop.hover_changed(None);
+        self.st.desktop.end_peek();
+        self.covered.clear();
+        self.after(Tick::Look, 0);
         self.gfx.recover();
         if self.build().is_ok() {
             if self.failed >= GIVE_BACK {
@@ -1648,7 +1701,8 @@ impl App {
         wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
         let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
         for s in &mut self.screens {
-            s.reserve(&self.st, on, self.run.trial);
+            let hidden = self.covered.contains(&s.m.id) && c.bar.hidden_by_fullscreen(&s.m.name, s.m.primary);
+            s.reserve(&self.st, on && !hidden, self.run.trial);
         }
     }
 
@@ -1753,6 +1807,7 @@ impl App {
             }
         }
         let front = wins::foreground();
+        let front_full = wins::fullscreen(front);
         let mut covered: Vec<isize> = vec![];
         self.reached.clear();
         for s in &self.screens {
@@ -1760,9 +1815,8 @@ impl App {
             if self.st.cfg.bar.hide == Hide::Covered && self.st.wins.iter().any(reaches) {
                 self.reached.push(s.m.id);
             }
-            // What is in front on that screen decides, not only what has the keyboard.
-            let top = self.st.wins.iter().find(|w| w.monitor == s.m.id && !w.minimized).map(|w| w.hwnd);
-            if [Some(front), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id)) {
+            // A floating control strip can sit above a fullscreen player.
+            if front_full == Some(s.m.id) || self.st.wins.iter().filter(|w| w.monitor == s.m.id && w.hwnd != front).any(|w| wins::fullscreen(w.hwnd) == Some(s.m.id)) {
                 covered.push(s.m.id);
             }
         }
@@ -1775,7 +1829,9 @@ impl App {
         if game != self.game {
             self.game = game;
             if game {
-                self.close(false);
+                if self.shown.panel.iter().chain(&self.shown.menu).any(|p| covered.contains(&p.monitor)) {
+                    self.close(false);
+                }
                 keys::stop();
             } else {
                 self.take_over();
@@ -1796,14 +1852,23 @@ impl App {
             self.after(Tick::Backdrop, 0);
             for s in &self.screens {
                 let hide = !crate::views::topbar::enabled(&self.st, s.m.id) || self.st.cfg.top_bar.hide_in_fullscreen;
-                s.vanish(self.st.cfg.bar.hide_in_fullscreen && game && covered.contains(&s.m.id) && hide);
+                let full = covered.contains(&s.m.id) && self.st.cfg.bar.hidden_by_fullscreen(&s.m.name, s.m.primary);
+                s.fullscreen_bar(full);
+                s.vanish(full && hide);
             }
             self.dirty |= topic::VIEW;
-            if self.st.cfg.top_bar.hide_in_fullscreen && self.shown.panel.as_ref().is_some_and(|p| p.top && covered.contains(&p.monitor)) {
+            let blocked = |p: &Panel| {
+                covered.contains(&p.monitor)
+                    && if p.top { self.st.cfg.top_bar.hide_in_fullscreen } else { self.screen(p.monitor).is_some_and(|s| self.st.cfg.bar.hidden_by_fullscreen(&s.m.name, s.m.primary)) }
+            };
+            if self.shown.panel.iter().chain(self.shown.menu.iter()).any(blocked) {
                 self.close(false);
             }
         }
-        self.covered = covered;
+        if self.covered != covered {
+            self.covered = covered;
+            self.reserve();
+        }
         self.aside();
     }
     /// Show as much of the bar on each screen as is wanted there.
@@ -1811,8 +1876,9 @@ impl App {
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let covered = self.covered.contains(&id);
-            let full = self.st.cfg.bar.hide_in_fullscreen && covered;
-            self.screens[n].keep_off(&self.st, covered);
+            let m = &self.screens[n].m;
+            let full = covered && self.st.cfg.bar.hidden_by_fullscreen(&m.name, m.primary);
+            let transition = self.screens[n].keep_off(&self.st, covered);
             let s = &self.screens[n];
             let away = !s.has_dock(&self.st) || full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
@@ -1835,7 +1901,9 @@ impl App {
             });
             if s.side != side {
                 let from = self.along(&self.screens[n]);
-                self.screens[n].step_aside(&self.st, self.motion, side, from);
+                let mut motion = self.motion;
+                motion.reduced |= transition || full;
+                self.screens[n].step_aside(&self.st, motion, side, from);
                 self.dirty |= topic::CLOCK;
             }
             if pointed {
@@ -2150,6 +2218,7 @@ impl App {
         }
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
+        self.st.monitor = monitor;
         self.clear_tray_menu();
         self.shown.tip = None;
         self.cancel(Tick::Tip);
@@ -2529,20 +2598,26 @@ impl App {
             (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.bar.reserve_space, c.bar.hide)
         };
         if was.fences != now.fences {
+            if !now.fences.double_click_desktop_hide || !now.fences.enabled {
+                self.widgets.reveal_all();
+            }
+            self.after(Tick::Cursors, 0);
             if !self.run.trial && !self.run.hands_off {
                 crate::project::desktop_icons(Some(&now.fences));
             }
             self.st.fence_pages.clear();
             self.after(Tick::Folders, 0);
         }
-        if was.bar.hide_in_fullscreen != now.bar.hide_in_fullscreen {
+        let policy_changed = was.bar.hide_in_fullscreen != now.bar.hide_in_fullscreen || was.bar.monitor_policies != now.bar.monitor_policies;
+        if policy_changed {
             self.covered.clear();
             for screen in &self.screens {
+                screen.fullscreen_bar(false);
                 screen.vanish(false);
             }
         }
-        if was.top_bar != now.top_bar || was.bar.hide_in_fullscreen != now.bar.hide_in_fullscreen {
-            if was.top_bar.reserve_space != now.top_bar.reserve_space || was.top_bar.enabled != now.top_bar.enabled {
+        if was.top_bar != now.top_bar || policy_changed {
+            if policy_changed || was.top_bar.reserve_space != now.top_bar.reserve_space || was.top_bar.enabled != now.top_bar.enabled {
                 self.reserve();
             }
             self.look_around();
@@ -2593,7 +2668,12 @@ impl App {
         if was.bar.cursor != now.bar.cursor || was.bar.cursor_trail != now.bar.cursor_trail {
             self.after(Tick::Cursors, 0);
         }
-        if was.bar.gaze != now.bar.gaze || was.bar.wallpaper != now.bar.wallpaper || was.bar.material_mode != now.bar.material_mode || was.bar.prefer_frost != now.bar.prefer_frost {
+        if was.bar.wallpaper_fit != now.bar.wallpaper_fit
+            || was.bar.gaze != now.bar.gaze
+            || was.bar.wallpaper != now.bar.wallpaper
+            || was.bar.material_mode != now.bar.material_mode
+            || was.bar.prefer_frost != now.bar.prefer_frost
+        {
             self.after(Tick::Backdrop, 0);
         }
         if was.bar.icons != now.bar.icons

@@ -152,6 +152,8 @@ struct Press {
 
 #[derive(Default)]
 pub struct DesktopWidgets {
+    hidden: std::collections::HashSet<isize>,
+    blank_click: Option<(isize, i32, i32, std::time::Instant)>,
     tiles: Vec<Tile>,
     hover: Option<(isize, usize)>,
     press: Option<Press>,
@@ -159,6 +161,39 @@ pub struct DesktopWidgets {
     click: Option<(isize, i32, i32, std::time::Instant)>,
 }
 
+// MSAA distinguishes the list background from an icon without reading Explorer memory.
+fn blank_desktop(x: i32, y: i32) -> bool {
+    use smooth_platform::wins::class;
+    use windows::Win32::{Foundation::POINT, UI::Accessibility::*};
+    unsafe {
+        let point = POINT { x, y };
+        let w = WindowFromPoint(point);
+        if !matches!(class(GetAncestor(w, GA_ROOT)).as_str(), "Progman" | "WorkerW") {
+            return false;
+        }
+        match class(w).as_str() {
+            "Progman" | "WorkerW" | "SHELLDLL_DefView" => true,
+            "SysListView32" => {
+                let mut acc = None;
+                let mut child = Default::default();
+                if AccessibleObjectFromPoint(point, &mut acc, &mut child).is_err() {
+                    return false;
+                }
+                acc.and_then(|a| a.get_accRole(&child).ok()).and_then(|v| i32::try_from(&v).ok()).is_some_and(|role| matches!(role as u32, ROLE_SYSTEM_LIST | ROLE_SYSTEM_CLIENT))
+            }
+            _ => false,
+        }
+    }
+}
+#[test]
+fn double_click_only_changes_one_screen() {
+    let mut w = DesktopWidgets::default();
+    w.toggle_screen(2);
+    assert!(w.hidden.contains(&2) && !w.hidden.contains(&1));
+    w.toggle_screen(1);
+    w.toggle_screen(2);
+    assert_eq!(w.hidden.into_iter().collect::<Vec<_>>(), [1]);
+}
 fn work(s: &Overlay) -> Rect {
     let m = &s.m;
     let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -221,6 +256,37 @@ fn resize(initial: Rect, edges: (i8, i8), delta: (f32, f32), k: f32) -> Rect {
 }
 
 impl DesktopWidgets {
+    pub fn desktop_click(&mut self) -> bool {
+        use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
+        let (x, y) = util::cursor();
+        let prev = self.blank_click.take();
+        if !blank_desktop(x, y) {
+            return false;
+        }
+        let monitor = util::monitor_at(x, y);
+        if let Some((id, px, py, time)) = prev {
+            if id == monitor
+                && unsafe {
+                    time.elapsed().as_millis() <= GetDoubleClickTime() as u128 && (x - px).abs() * 2 <= GetSystemMetrics(SM_CXDOUBLECLK) && (y - py).abs() * 2 <= GetSystemMetrics(SM_CYDOUBLECLK)
+                }
+            {
+                self.toggle_screen(id);
+                return true;
+            }
+        }
+        self.blank_click = Some((monitor, x, y, std::time::Instant::now()));
+        false
+    }
+    fn toggle_screen(&mut self, id: isize) {
+        if !self.hidden.remove(&id) {
+            self.hidden.insert(id);
+        }
+        self.tiles.retain(|t| !matches!(t.content, Content::Fence(_)) || t.ctx.monitor != id);
+    }
+    pub fn reveal_all(&mut self) {
+        self.hidden.clear();
+        self.blank_click = None;
+    }
     pub fn remember_locked(&self, zones: &mut [smooth_core::config::DesktopFenceZone]) {
         for t in &self.tiles {
             let Content::Fence(i) = t.content else { continue };
@@ -294,6 +360,9 @@ impl DesktopWidgets {
             }
             for (i, z) in zones.iter().enumerate().filter(|(_, z)| ((z.x, z.y) == (0.0, 0.0) && !z.placed) == auto) {
                 let screen = if auto { &screens[0] } else { screen_at(z.x, z.y) };
+                if self.hidden.contains(&screen.m.id) {
+                    continue;
+                }
                 let mut r = zone_rect(z, work(screen), screen.scale);
                 if auto {
                     r = free_area(r, area, screen.scale, &used);

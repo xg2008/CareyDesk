@@ -21,6 +21,7 @@ use windows::Win32::{Foundation::RECT, Graphics::Gdi::*, UI::WindowsAndMessaging
 #[derive(Clone)]
 pub enum Action {
     Toggle,
+    Preset(usize),
     Remember,
     Template(usize),
     Split(bool, i32),
@@ -33,19 +34,24 @@ pub enum Action {
 }
 #[derive(Default)]
 pub struct Session {
-    original: Option<Vec<Snapshot>>,
-    waiting: Option<Waiting>,
+    monitor: isize,
+    original: std::collections::HashMap<isize, Vec<Snapshot>>,
+    waiting: std::collections::HashMap<isize, Waiting>,
     edit: Vec<Cell>,
     selected: usize,
     template: Option<usize>,
     split: [i32; 2],
 }
 impl Session {
+    #[cfg(test)]
     pub fn active(&self) -> bool {
-        self.original.is_some()
+        self.active_on(self.monitor)
+    }
+    pub fn active_on(&self, id: isize) -> bool {
+        self.original.contains_key(&id)
     }
     fn begin(&mut self, shots: Vec<Snapshot>) {
-        self.original = Some(shots);
+        self.original.insert(self.monitor, shots);
     }
     // Keep only live windows which declined restoration. A second click retries
     // those windows without disturbing windows already restored and used again.
@@ -61,11 +67,13 @@ impl Session {
         Some(remaining)
     }
     fn take(&mut self) -> Option<Vec<Snapshot>> {
-        self.waiting = None;
-        self.original.take()
+        self.waiting.remove(&self.monitor);
+        self.original.remove(&self.monitor)
     }
 }
 struct Waiting {
+    monitor: isize,
+    preset: bool,
     cells: Vec<Cell>,
     used: HashSet<isize>,
     area: RECT,
@@ -109,7 +117,7 @@ fn area(app: &App, monitor: isize) -> Option<RECT> {
         GetMonitorInfoW(HMONITOR(monitor as _), &mut info).ok().ok()?;
     }
     let mut r = info.rcWork;
-    let strip = (crate::layout::STRIP * screen.scale).ceil() as i32;
+    let strip = if screen.has_dock(&app.st) { (crate::layout::STRIP * screen.scale).ceil() as i32 } else { 0 };
     if app.st.cfg.bar.edge == smooth_core::config::Edge::Bottom {
         r.bottom = r.bottom.min(m.y + m.h - strip)
     } else {
@@ -131,12 +139,24 @@ fn template(kind: usize, [x, y]: [i32; 2]) -> Vec<Cell> {
     );
     let right = 1. - x;
     let cells = match kind {
+        5 => vec![[0., 0., 0.25, 1.], [0.25, 0., 0.5, 1.], [0.75, 0., 0.25, 1.]],
+        6 => vec![[0., 0., 0.5, 1.], [0.5, 0., 0.5, 1.]],
+        7 => vec![[0., 0., 0.65, 1.], [0.65, 0., 0.35, 1.]],
         1 | 2 => vec![[0., 0., x, 1.], [x, 0., right, 1.]],
         3 => vec![[0., 0., x, 1.], [x, 0., right / 2., 1.], [x + right / 2., 0., right / 2., 1.]],
         4 => vec![[0., 0., x, y], [x, 0., right, y], [0., y, x, 1. - y], [x, y, right, 1. - y]],
         _ => vec![[0., 0., x, 1.], [x, 0., right, y], [x, y, right, 1. - y]],
     };
     cells.into_iter().map(|bounds| Cell { bounds, ..Default::default() }).collect()
+}
+fn presets(ratio: f32) -> &'static [(&'static str, usize)] {
+    if ratio >= 2.8 {
+        &[("32:9 三栏办公", 5), ("32:9 对半双屏", 6)]
+    } else if ratio > 2. {
+        &[("21:9 左右双栏", 6), ("21:9 主副分屏", 7)]
+    } else {
+        &[]
+    }
 }
 fn defaults() -> Vec<Cell> {
     let mut cells = template(0, [50, 50]);
@@ -145,9 +165,30 @@ fn defaults() -> Vec<Cell> {
     }
     cells
 }
+fn display_slot(monitor: isize) -> String {
+    match util::monitors().iter().position(|m| m.id == monitor) {
+        Some(i) if i > 0 => format!("display-{} / ", i + 1),
+        _ => String::new(),
+    }
+}
+fn selected<'a>(b: &'a smooth_core::config::Bar, slot: &str) -> &'a str {
+    if slot.is_empty() {
+        &b.current_layout
+    } else {
+        b.screen_plans.get(slot).map_or("默认", String::as_str)
+    }
+}
+fn select(b: &mut smooth_core::config::Bar, slot: String, name: String) {
+    if slot.is_empty() {
+        b.current_layout = name;
+    } else {
+        b.screen_plans.insert(slot, name);
+    }
+}
 fn current(st: &State) -> Vec<Cell> {
     let b = &st.cfg.bar;
-    b.layouts.get(&b.current_layout).filter(|v| !v.is_empty()).cloned().unwrap_or_else(defaults)
+    let slot = display_slot(st.monitor);
+    b.layouts.get(&format!("{slot}{}", selected(b, &slot))).filter(|v| !v.is_empty()).cloned().unwrap_or_else(defaults)
 }
 fn binding(st: &State, w: &Win) -> Cell {
     Cell { id: st.owner.get(&w.hwnd).cloned().unwrap_or_else(|| w.aumid.clone()), exe: w.exe.clone(), title: w.title.clone(), ..Default::default() }
@@ -185,12 +226,12 @@ fn place(st: &State, job: &mut Waiting) -> usize {
         let Some(w) = st
             .wins
             .iter()
-            .filter(|w| w.pid != std::process::id() && !job.used.contains(&w.hwnd))
+            .filter(|w| w.monitor == job.monitor && w.pid != std::process::id() && !job.used.contains(&w.hwnd) && (!job.preset || !w.minimized))
             .filter_map(|w| {
-                let rank = score(st, cell, w);
+                let rank = if job.preset { 1 } else { score(st, cell, w) };
                 (rank > 0).then_some((rank, w))
             })
-            .max_by_key(|(k, _)| *k)
+            .max_by_key(|(k, w)| (*k, w.hwnd == st.active && job.used.is_empty()))
             .map(|(_, w)| w)
         else {
             return true;
@@ -230,29 +271,35 @@ impl App {
         }
     }
     pub fn layout_retry(&mut self) {
-        if let Some(mut job) = self.st.arrangement.waiting.take() {
+        for (monitor, mut job) in std::mem::take(&mut self.st.arrangement.waiting) {
+            self.st.arrangement.monitor = monitor;
             self.windows();
             self.place_layout(&mut job);
             if job.used.is_empty() && Instant::now() >= job.until {
                 self.st.arrangement.take();
                 self.dirty |= topic::VIEW;
-                return self.say("未找到方案中的窗口", "请检查绑定的应用");
+                self.say("未找到方案中的窗口", "请检查绑定的应用");
+                continue;
             }
             if !job.cells.is_empty() && Instant::now() < job.until {
-                self.st.arrangement.waiting = Some(job);
+                self.st.arrangement.waiting.insert(monitor, job);
                 self.after(Tick::Layout, 400);
             }
         }
     }
     pub fn layout_action(&mut self, action: Action, monitor: isize) {
         use Action::*;
+        self.st.arrangement.monitor = monitor;
+        self.st.monitor = monitor;
         self.dirty |= topic::VIEW;
         match action {
-            Remember | Toggle => {
+            Remember | Toggle | Preset(_) => {
                 self.close(false);
                 if matches!(action, Toggle) {
                     if let Some(remaining) = self.st.arrangement.restore_with(restore) {
-                        self.cancel(Tick::Layout);
+                        if self.st.arrangement.waiting.is_empty() {
+                            self.cancel(Tick::Layout);
+                        }
                         if remaining > 0 {
                             self.say(&format!("{remaining} 个窗口未还原，再点重试"), "");
                         }
@@ -261,8 +308,8 @@ impl App {
                 }
                 self.windows();
                 let Some(area) = area(self, monitor) else { return };
-                let shots: Vec<_> = self.st.wins.iter().filter_map(capture).collect();
-                if shots.len() != self.st.wins.iter().filter(|w| w.pid != std::process::id()).count() && matches!(action, Toggle) {
+                let shots: Vec<_> = self.st.wins.iter().filter(|w| w.monitor == monitor).filter_map(capture).collect();
+                if shots.len() != self.st.wins.iter().filter(|w| w.monitor == monitor && w.pid != std::process::id()).count() && !matches!(action, Remember) {
                     return self.say("窗口列表已变化，请重试", "未能完整保存原布局");
                 }
                 if matches!(action, Remember) {
@@ -272,12 +319,19 @@ impl App {
                         return self.say("未找到可记住的窗口", "");
                     }
                     self.set(|c| {
-                        c.bar.layouts.insert(c.bar.current_layout.clone(), layout);
+                        let slot = display_slot(monitor);
+                        let key = format!("{slot}{}", selected(&c.bar, &slot));
+                        c.bar.layouts.insert(key, layout);
                     });
                     return self.say(&format!("已记住 {n} 个窗口布局"), "");
                 }
-                let mut job = Waiting { cells: current(&self.st), used: HashSet::new(), area, until: Instant::now() + Duration::from_secs(15) };
-                self.st.arrangement.begin(shots);
+                let preset = matches!(action, Preset(_));
+                let cells = if let Preset(k) = action { template(k, [50, 50]) } else { current(&self.st) };
+                let mut job = Waiting { monitor, preset, cells, used: HashSet::new(), area, until: Instant::now() + Duration::from_secs(15) };
+                self.st.arrangement.waiting.remove(&monitor);
+                if !self.st.arrangement.active_on(monitor) {
+                    self.st.arrangement.begin(shots);
+                }
                 self.place_layout(&mut job);
                 let mut started = HashSet::new();
                 job.cells.retain(|c| {
@@ -294,7 +348,7 @@ impl App {
                     true
                 });
                 if !job.cells.is_empty() {
-                    self.st.arrangement.waiting = Some(job);
+                    self.st.arrangement.waiting.insert(monitor, job);
                     self.after(Tick::Layout, 400);
                 } else if job.used.is_empty() {
                     self.st.arrangement.take();
@@ -308,13 +362,14 @@ impl App {
                 }
                 let cells = self.st.arrangement.edit.clone();
                 self.set(|c| {
-                    c.bar.layouts.insert(name.clone(), cells);
-                    c.bar.current_layout = name;
+                    let slot = display_slot(monitor);
+                    c.bar.layouts.insert(format!("{slot}{name}"), cells);
+                    select(&mut c.bar, slot, name);
                 });
                 self.say("已保存并设为默认布局", "");
             }
             Switch(name) => {
-                self.set(|c| c.bar.current_layout = name);
+                self.set(|c| select(&mut c.bar, display_slot(monitor), name));
                 prepare(&mut self.st);
             }
             Select(i) => self.st.arrangement.selected = i,
@@ -376,10 +431,12 @@ impl App {
 pub fn prepare(st: &mut State) {
     let cells = current(st);
     let b = &st.cfg.bar;
-    st.drafts.insert(Field::LayoutName, TextBox::new(&b.current_layout));
+    let slot = display_slot(st.monitor);
+    let name = selected(b, &slot);
+    st.drafts.insert(Field::LayoutName, TextBox::new(name));
     st.drafts.insert(Field::Keyword, TextBox::default());
     let a = &mut st.arrangement;
-    a.template = (!b.layouts.contains_key(&b.current_layout)).then_some(0);
+    a.template = (!b.layouts.contains_key(&format!("{slot}{name}"))).then_some(0);
     a.edit = cells;
     a.split = [50, 50];
     a.selected = 0;
@@ -387,19 +444,31 @@ pub fn prepare(st: &mut State) {
 pub fn menu(st: &State, m: &Menu) -> Vec<(char, String, Act)> {
     let mut rows = vec![];
     match m {
-        Menu::Layout => rows.extend([(g::SCREEN, "记住当前屏幕布局".into(), Act::Arrange(Action::Remember)), (g::APPS, "布置模式".into(), Act::Toggle(What::LayoutEditor))]),
+        Menu::Layout => {
+            if let Some(m) = util::monitors().iter().find(|m| m.id == st.monitor) {
+                for &(name, k) in presets(m.w as f32 / m.h as f32) {
+                    rows.push((g::WINDOW, name.into(), Act::Arrange(Action::Preset(k))));
+                }
+            }
+            rows.extend([(g::SCREEN, "记住当前屏幕布局".into(), Act::Arrange(Action::Remember)), (g::APPS, "布置模式".into(), Act::Toggle(What::LayoutEditor))]);
+        }
         Menu::Plans => {
-            if !st.cfg.bar.layouts.contains_key("默认") {
+            let slot = display_slot(st.monitor);
+            if !st.cfg.bar.layouts.contains_key(&format!("{slot}默认")) {
                 rows.push((g::WINDOW, "默认".into(), Act::Arrange(Action::Switch("默认".into()))));
             }
-            for name in st.cfg.bar.layouts.keys() {
-                rows.push((if name == &st.cfg.bar.current_layout { g::CHECK } else { g::WINDOW }, name.clone(), Act::Arrange(Action::Switch(name.clone()))));
+            for key in st.cfg.bar.layouts.keys() {
+                if slot.is_empty() && key.starts_with("display-") && key.contains(" / ") {
+                    continue;
+                }
+                let Some(name) = key.strip_prefix(&slot) else { continue };
+                rows.push((if name == selected(&st.cfg.bar, &slot) { g::CHECK } else { g::WINDOW }, name.into(), Act::Arrange(Action::Switch(name.into()))));
             }
         }
         Menu::Bind(i) => {
             let bind = |c| Act::Arrange(Action::Bind(*i, c));
             rows.push((g::CLOSE, "清除绑定".into(), bind(Cell::default())));
-            for w in st.wins.iter().filter(|w| w.pid != std::process::id()) {
+            for w in st.wins.iter().filter(|w| w.monitor == st.monitor && w.pid != std::process::id()) {
                 rows.push((g::WINDOW, format!("窗口   {}", w.title), bind(binding(st, w))));
             }
             for a in st.apps.iter().filter(|a| crate::drawer::useful(a)) {
@@ -411,7 +480,7 @@ pub fn menu(st: &State, m: &Menu) -> Vec<(char, String, Act)> {
     rows
 }
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
-    (674f32.min(ctx.w - 16.), 412. + st.arrangement.edit.len() as f32 * 42.)
+    (674f32.min(ctx.w - 16.), 412. + if presets(ctx.w / ctx.h).is_empty() { 0. } else { 44. } + st.arrangement.edit.len() as f32 * 42.)
 }
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
@@ -425,6 +494,12 @@ pub fn draw(ui: &mut Ui) {
     page.cut_top(14.);
     let choices: Vec<_> =
         ["左一右二", "左右均分", "左宽右窄", "三列均分", "四宫格"].iter().enumerate().map(|(i, s)| (s.to_string(), a.template == Some(i), Act::Arrange(Action::Template(i)))).collect();
+    let wide = presets(ui.ctx.w / ui.ctx.h);
+    if !wide.is_empty() {
+        let extras: Vec<_> = wide.iter().map(|&(name, k)| (name.to_string(), a.template == Some(k), Act::Arrange(Action::Template(k)))).collect();
+        ui.segments(page.cut_top(38.), &extras);
+        page.cut_top(6.);
+    }
     ui.segments(page.cut_top(38.), &choices);
     page.cut_top(14.);
     let canvas = page.cut_top(174.);
@@ -461,7 +536,7 @@ pub fn draw(ui: &mut Ui) {
         ui.spot(r, &title, 8., Act::Arrange(Action::Select(i)));
     }
     let ratios = page.cut_top(50.).inset(0., 9.);
-    if a.template.is_some() {
+    if a.template.is_some_and(|k| k < 5) {
         for (i, mut col) in ratios.columns(2, 18.).into_iter().enumerate() {
             if i == 1 && !matches!(a.template, Some(0 | 4)) {
                 continue;
@@ -494,6 +569,28 @@ mod tests {
     use super::*;
     fn screen() -> RECT {
         RECT { left: -1920, top: 32, right: 0, bottom: 1010 }
+    }
+    #[test]
+    fn wide_screen_templates_tile_work_area() {
+        for (w, h, expected) in [(5120, 1440, vec![5, 6]), (3440, 1440, vec![6, 7]), (2560, 1600, vec![])] {
+            assert_eq!(presets(w as f32 / h as f32).iter().map(|p| p.1).collect::<Vec<_>>(), expected);
+            for k in expected {
+                let a = RECT { left: -w, top: 40, right: 0, bottom: h - 80 };
+                let cells = template(k, [50, 50]);
+                let rects = cells.iter().map(|c| project(a, c.bounds)).collect::<Vec<_>>();
+                assert_eq!(rects[0].left, -w);
+                assert_eq!(rects.last().unwrap().right, 0);
+                assert!(rects.windows(2).all(|r| r[0].right == r[1].left));
+                assert_eq!(
+                    cells[0].bounds[2],
+                    match k {
+                        5 => 0.25,
+                        6 => 0.5,
+                        _ => 0.65,
+                    }
+                );
+            }
+        }
     }
     #[test]
     fn percentages_and_shared_edges() {
@@ -562,6 +659,21 @@ mod tests {
         assert!(matches("t3 code.exe") > 0 && matches("CareyDesk") > 0 && matches(&win.exe) > 0);
         assert_eq!(matches("Other"), 0);
         assert!(score(&st, &binding(&st, &win), &win) > matches("CareyDesk"));
+    }
+    #[test]
+    fn selection_and_undo_are_local_to_the_display() {
+        let mut b = smooth_core::config::Bar::default();
+        select(&mut b, String::new(), "office".into());
+        select(&mut b, "display-2 / ".into(), "cinema".into());
+        assert_eq!(selected(&b, ""), "office");
+        assert_eq!(selected(&b, "display-2 / "), "cinema");
+        let mut s = Session::default();
+        s.monitor = 1;
+        s.begin(vec![]);
+        s.monitor = 2;
+        s.begin(vec![]);
+        assert_eq!(s.restore_with(|_| true), Some(0));
+        assert!(s.active_on(1) && !s.active_on(2));
     }
     #[test]
     fn saved_layout_keeps_bindings() {

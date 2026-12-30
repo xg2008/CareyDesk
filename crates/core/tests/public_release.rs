@@ -98,7 +98,8 @@ fn the_fork_only_uses_its_own_release_channel() {
 
 #[test]
 fn version_reset_preserves_update_history_without_a_false_upgrade() {
-    let mut m = Memory { ran: "2.3.5".into(), ..Default::default() };
+    let Version(major, minor, patch) = Version::own();
+    let mut m = Memory { ran: Version(major, minor, patch + 1).to_string(), ..Default::default() };
     assert_eq!(m.begin(Version::own()), None);
     assert_eq!(m.ran, env!("CARGO_PKG_VERSION"));
     assert_eq!(m.begin(Version::own()), None);

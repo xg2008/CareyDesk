@@ -5,7 +5,7 @@ use crate::tactile3d::{self, AppIcon, Content, Sculpture};
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_core::agents::Phase;
-use smooth_core::color::{Color, Palette};
+use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::config::IconStyle;
 use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, span, Date};
@@ -224,7 +224,7 @@ pub fn volume_glyph(st: &State) -> char {
 }
 pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
     let i = (b.percent as usize + 5) / 10;
-    if b.plugged {
+    if b.charging {
         g::CHARGING[i.min(10)]
     } else {
         g::BATTERY[i.min(10)]
@@ -318,7 +318,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
                 let clash = matches!(act, Act::CareyClash);
-                let status_icon = clash || matches!(act, Act::Toggle(What::Quick(Quick::Wifi | Quick::Sound)));
+                let power = matches!(act, Act::Toggle(What::Quick(Quick::Power)));
+                let status_icon = power || clash || matches!(act, Act::Toggle(What::Quick(Quick::Wifi | Quick::Sound)));
                 let from = f.x;
                 let pad = if compact { 4.0 } else { 8.0 };
                 if f.h == PILL_H && (st.cfg.bar.icon_style == IconStyle::Tactile3D || (st.cfg.bar.icon_style == IconStyle::Jelly3D && label != "工具与剪贴板")) {
@@ -330,7 +331,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         if status_icon && st.cfg.bar.icon_style == IconStyle::Tactile3D {
                             // The network slot can also contain microphone/camera indicators.
                             let d = (17. + 2. * pad - 1.).min(26.);
-                            tactile3d::draw_recessed_well(ui.p, cell.center(d, d).offset((measure.x - 17.) * 0.5, 0.), st.material());
+                            tactile3d::draw_recessed_well(ui.p, cell.center(d, d).offset((measure.x - 17.) * if power { -0.5 } else { 0.5 }, 0.), st.material());
                         } else {
                             button_finish(ui, cell.center(w - 3., 26.));
                         }
@@ -342,7 +343,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 let r = rect(from, 4.0, f.x - from, f.h - 8.0);
                 if let Some(ui) = &mut f.ui {
                     let s = ui.spot(r, label, 8.0, act);
-                    s.alt = Act::Open(What::Menu(if clash { Menu::Clash } else { Menu::Bar }));
+                    s.alt = if power { Act::Url("ms-settings:powersleep".into()) } else { Act::Open(What::Menu(if clash { Menu::Clash } else { Menu::Bar })) };
                     s.detail = detail;
                 }
             };
@@ -358,12 +359,31 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             if let Some(b) = &st.battery {
                 chunk(f, tr("Power"), format!("{}%", b.percent), Act::Toggle(What::Quick(Quick::Power)), &mut |f| {
-                    f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { status_fg });
-                    f.gap(3.0);
-                    if compact {
-                        return;
+                    let ink = if b.charging { rgb(0x20aa73) } else if b.percent <= 10 && !b.plugged { c.bad } else { status_fg };
+                    if st.cfg.bar.icon_style == IconStyle::Tactile3D {
+                        f.add(17., |ui, r| {
+                            let body = r.center(14., 9.).offset(-1., 0.);
+                            ui.p.stroke(body.offset(0., 0.7), 2., 1., Color::WHITE.alpha(0.55));
+                            ui.p.stroke(body, 2., 1.2, status_fg);
+                            ui.p.fill(rect(body.right() + 1., r.cy() - 2., 1.6, 4.), 0.8, status_fg);
+                            let mut level = body.inset(1.4, 1.4);
+                            level.w *= b.percent as f32 / 100.;
+                            if level.w > 0. {
+                                ui.p.fill_gradient(level, 1., &[(0., ink.mix(Color::WHITE, 0.32)), (1., ink)], false);
+                            }
+                            if b.charging {
+                                for (a, z) in [((1., -5.), (-2., 0.)), ((-2., 0.), (2., 0.)), ((2., 0.), (-1., 5.))] {
+                                    ui.p.line((body.cx()+a.0, r.cy()+a.1), (body.cx()+z.0, r.cy()+z.1), 1.7, ui.c.text);
+                                }
+                            }
+                        });
+                    } else {
+                        f.icon(battery_glyph(b), 17., ink);
                     }
-                    f.sized(&format!("{}%", b.percent), "88%", 12.5, 500, status_sub);
+                    if !compact {
+                        f.gap(7.);
+                        f.sized(&format!("{}%", b.percent), "100%", 12.5, 500, status_sub);
+                    }
                 });
             }
             // Quick settings hosts the full tray even when no icons have been pinned.
@@ -578,7 +598,7 @@ fn grouped(st: &State, monitor: isize) -> Vec<(smooth_core::tasks::Task, usize)>
     let mut rows = Vec::new();
     let mut t3 = None;
     for task in st.tasks_on(monitor) {
-        if crate::careydesk::is_clash(st, &task.id) {
+        if crate::careydesk::is_clash(st, &task.id) || drawer::tray_only(st, &task.id) {
             continue;
         }
         let Some(auto) = drawer::identity(st, &task.id) else { continue };
@@ -744,15 +764,17 @@ fn player(ui: &mut Ui, r: Rect) {
     ui.p.unclip();
 }
 
+fn separator(ui: &Ui, gap: Rect) -> Rect {
+    let line = gap.center(1. / ui.p.scale, 23.);
+    ui.p.fill(line, 0., ui.c.text.alpha(0.54));
+    line
+}
+
+const SPLIT: f32 = 12.;
 fn split(f: &mut Flow) {
-    let (gap, width, height, alpha) = (9., 1.4, 32., 0.36);
-    f.gap(gap);
-    f.add(width, |ui, r| {
-        let line = r.center(width, height);
-        ui.p.fill(line.offset(0.8, 0.), width * 0.5, Color::WHITE.alpha(0.14));
-        ui.p.fill(line, width * 0.5, ui.c.text.alpha(alpha));
+    f.add(SPLIT, |ui, gap| {
+        separator(ui, gap);
     });
-    f.gap(gap);
 }
 
 /// One flow and one glass surface. Measurement and painting use identical slots.
@@ -762,13 +784,13 @@ fn dock(st: &State, sh: &Shared, ctx: Ctx, ui: Option<&mut Ui>) -> f32 {
     let tray_w = if ctx.w >= 1100.0 { size(st, sh, ctx, Island::Tray).0 } else { 0.0 };
     let compact = ctx.w < 900.0;
     let side = if compact { 28.0 } else { 36.0 };
-    let fixed = 10.0 + 6.0 + side * 5.0 + 39.0 + tray_w + status + 38.0;
+    let fixed = 10.0 + side * 5.0 + 3. * SPLIT + tray_w + status + 38.0;
     // Nine full-width glyphs, the recessed mark and padding. Reserve the same
     // space for playback so a track change never moves the drawer.
     let minimum = (ctx.w - fixed - 32.0 - 2.0 * crate::layout::MARGIN).clamp(148.0, 172.0);
     let slot = (ctx.w - fixed - 110.0).clamp(minimum, 278.0);
     f.add(slot, player);
-    f.gap(6.0);
+    split(&mut f);
     for (label, act, menu) in [
         ("App 抽屉", Act::Drawer, Menu::Bar),
         ("一键布局", Act::Arrange(crate::arrange::Action::Toggle), Menu::Layout),
@@ -890,10 +912,9 @@ fn icon_row(f: &mut Flow, st: &State, ctx: Ctx, kind: Island, tasks: &[(smooth_c
             let boundary = kind == Island::Apps && st.cfg.bar.group_apps && tasks[idx - 1].1 != tasks[idx].1;
             f.add(12., |ui, gap| {
                 if boundary {
-                    let line = gap.center(1. / ui.p.scale, 23.);
-                    ui.p.fill(line, 0., ui.c.text.alpha(0.54));
+                    let _line = separator(ui, gap);
                     #[cfg(test)]
-                    ui.out.group_rules.push(line);
+                    ui.out.group_rules.push(_line);
                 }
             });
         }

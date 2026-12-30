@@ -5,10 +5,15 @@ use smooth_core::config::{Bar, Island};
 use smooth_core::{color::rgb, rect, Rect};
 use smooth_platform::apps::App;
 use std::collections::HashSet;
+mod catalog;
+use catalog::{brand, purpose, wallpaper};
+pub use catalog::{running_class, scan, tray_only, wallpaper_pin, Classes};
 
 #[derive(Default)]
 pub struct Drawer {
     /// Removing a running pin hides its current instances until they close or it is pinned again.
+    pub installed: Classes,
+    pub live: Classes,
     pub removed: std::collections::HashMap<String, Vec<isize>>,
     pub only: bool,
     pub manage: bool,
@@ -38,6 +43,9 @@ fn automatic(name: &str, id: &str, target: &str) -> (Island, usize) {
     }
     if let Some(kind) = chat_client(name, id, target) {
         return (DeskChat, if kind == ChatClient::Work { 1 } else { 0 });
+    }
+    if wallpaper(name, id, target) {
+        return (DeskWork, 9);
     }
     if is_game_like(name, id, target) || has("epicgameslauncher") || has("riotclient") || has("leagueclient") {
         let p = priority(&[
@@ -90,7 +98,11 @@ fn automatic(name: &str, id: &str, target: &str) -> (Island, usize) {
     if let Some(p) = priority(&[&["careyclash"], &["careyfiles"], &["careytaskmgr"], &["careyphoto"], &["careydisk"], &["careyclean"], &["argus"], &["arroxy"], &["carey"]]) {
         return (DeskWork, p);
     }
-    (Apps, 0)
+    brand(&[&n, &exe, &i]).or_else(|| purpose(&n)).or_else(|| purpose(&exe)).unwrap_or((Apps, 0))
+}
+
+fn installed(st: &State, a: &App) -> (Island, usize) {
+    st.drawer.installed.get(&a.id).copied().unwrap_or_else(|| automatic(&a.name, &a.id, &a.target))
 }
 
 fn legacy(name: &str, auto: Island) -> Option<Island> {
@@ -161,7 +173,13 @@ pub fn identity(st: &State, id: &str) -> Option<(Island, usize)> {
         .filter(|s| !s.is_empty())
         .or_else(|| st.app(id).map(|a| a.target.as_str()))
         .unwrap_or(id);
-    (!is_electron_wrapper(&name, target) && !is_electron_wrapper("", id)).then(|| automatic(&name, id, target))
+    (!is_electron_wrapper(&name, target) && !is_electron_wrapper("", id)).then(|| {
+        st.drawer.installed.get(id).or_else(|| st.drawer.live.get(target)).copied().unwrap_or_else(|| {
+            let known = automatic(&name, id, target);
+            if known.0 != Island::Apps { return known }
+            purpose(target).unwrap_or(known)
+        })
+    })
 }
 
 type Key = (usize, usize, usize);
@@ -202,11 +220,12 @@ pub fn default_pins(st: &State) -> Vec<String> {
             *id = link.file.clone();
         }
     }
+    pins.retain(|id| !wallpaper_pin(st, id));
     let mut seen: HashSet<_> = pins.iter().filter_map(|id| identity(st, id)).collect();
     for a in st.apps.iter().filter(|a| useful(a)) {
-        let pair = automatic(&a.name, &a.id, &a.target);
-        let default = matches!(pair, (DeskGames | DeskWeb | DeskCloud, _) | (DeskMedia, 0..=3) | (DeskChat, 0..=1) | (DeskAi, 1..=3));
-        if default && (seen.insert(pair) || pair == (DeskGames, 6)) && !pins.contains(&a.id) {
+        let pair = installed(st, a);
+        let default = matches!(pair, (DeskGames, 0..=6) | (DeskWeb, 0..=3) | (DeskCloud, 0..=2) | (DeskMedia, 0..=3) | (DeskChat, 0..=1) | (DeskAi, 1..=3));
+        if default && !wallpaper(&a.name, &a.id, &a.target) && (seen.insert(pair) || pair == (DeskGames, 6)) && !pins.contains(&a.id) {
             pins.push(a.id.clone());
         }
     }
@@ -245,7 +264,7 @@ fn catalogue(st: &State, only: bool, settings: bool) -> Vec<(String, Vec<&str>)>
     }
     if !only {
         for a in st.apps.iter().filter(|a| useful(a)) {
-            add(a.id.as_str(), Some(automatic(&a.name, &a.id, &a.target)));
+            add(a.id.as_str(), Some(installed(st, a)));
         }
     }
     if settings {
@@ -336,6 +355,7 @@ fn tile(ui: &mut Ui, r: Rect, id: &str) {
     let icon = AppIcon(ui.p.sees(disk).then(|| st.icon(key)).flatten());
     ui.out.sprites.push(Sprite { key: sprite, r: disk, draw: Drawn::Tactile(Tile(st.material(), Content::App(icon, name.clone(), None))), magnify: false });
     ui.center(&name, rect(q.x + 2., q.y + 54., q.w - 4., 21.), 12., 450, ui.c.text);
+    if tray_only(st, id) { return; }
     let (pin, opacity) = dot(st.pins().iter().any(|x| x == id), st.drawer.hover.as_deref() == Some(id), st.drawer.manage);
     let hit = rect(q.x, q.y, 18., 18.);
     let circle = hit.center(10., 10.);

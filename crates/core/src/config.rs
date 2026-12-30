@@ -504,6 +504,7 @@ pub struct Bar {
     pub group_apps: bool,
     /// Within-category drag order, independent of pin state.
     pub app_order: Vec<String>,
+    #[serde(alias = "category_overrides")]
     pub drawer_groups: BTreeMap<String, String>,
     pub drawer_names: BTreeMap<String, String>,
     pub drawer_hidden: Vec<String>,

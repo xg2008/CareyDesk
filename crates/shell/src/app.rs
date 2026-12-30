@@ -1319,8 +1319,8 @@ impl App {
                 st.icons.borrow_mut().insert(k, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
                 self.dirty |= topic::ICONS;
             }
-            Msg::Apps(v) => {
-                if st.apps == v {
+            Msg::Apps(v, classes) => {
+                if st.apps == v && st.drawer.installed == classes {
                     return;
                 }
                 let gone: Vec<String> = st.apps.iter().map(|a| a.id.clone()).filter(|id| !v.iter().any(|a| a.id == *id)).collect();
@@ -1331,6 +1331,7 @@ impl App {
                     }
                     self.dirty |= topic::ICONS;
                 }
+                st.drawer.installed = classes;
                 st.apps = v;
                 self.mend_pins();
                 self.windows();
@@ -1366,7 +1367,8 @@ impl App {
                 self.mend_pins();
                 self.windows();
             }
-            Msg::Name(exe, name) => {
+            Msg::Name(exe, name, class) => {
+                st.drawer.live.insert(exe.clone(), class);
                 st.names.insert(exe, name);
                 self.dirty |= topic::APPS | topic::STATS;
             }
@@ -1687,7 +1689,8 @@ impl App {
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps);
-        let (bar, start) = (st.cfg.bar.pins.as_deref().map(mend), st.cfg.bar.drawer_pins.as_deref().map(mend));
+        let (mut bar, start) = (st.cfg.bar.pins.as_deref().map(mend), st.cfg.bar.drawer_pins.as_deref().map(mend));
+        if let Some(ids) = &mut bar { ids.retain(|id| !crate::drawer::wallpaper_pin(st, id)); }
         st.taskbar_pins = crate::drawer::default_pins(st);
         self.set(|c| (c.bar.pins, c.bar.drawer_pins) = (bar, start));
     }

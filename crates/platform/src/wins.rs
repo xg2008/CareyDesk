@@ -541,6 +541,24 @@ pub fn watch(post: Post<Change>) {
 
 /// A readable name for a program without one: its file description, else the file name.
 pub fn describe(exe: &str) -> String {
+    let [name, ..] = version_info(exe);
+    if name.is_empty() { file_stem(exe) } else { name }
+}
+
+/// Called by background app discovery and the window-name worker only.
+/// A replacement executable invalidates its previous (including negative) result.
+pub fn version_info(exe: &str) -> [String; 3] {
+    use std::{collections::HashMap, sync::{Mutex, OnceLock}, time::SystemTime};
+    type Cache = Mutex<HashMap<String, (SystemTime, [String; 3])>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
+    if !exe.to_ascii_lowercase().ends_with(".exe") || !std::path::Path::new(exe).is_absolute() || exe.starts_with(r"\\") {
+        return Default::default();
+    }
+    let Ok(stamp) = std::fs::metadata(exe).and_then(|m| m.modified()) else { return Default::default() };
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some((_, fields)) = cache.lock().unwrap().get(exe).filter(|(time, _)| *time == stamp) {
+        return fields.clone();
+    }
     use windows::Win32::Storage::FileSystem::*;
     let read = || unsafe {
         let p = HSTRING::from(exe);
@@ -555,14 +573,19 @@ pub fn describe(exe: &str) -> String {
             return None;
         }
         let t = std::slice::from_raw_parts(q as *const u16, 2);
-        let key = HSTRING::from(format!(r"\StringFileInfo\{:04x}{:04x}\FileDescription", t[0], t[1]));
-        if !VerQueryValueW(b.as_ptr() as _, &key, &mut q, &mut len).as_bool() || len < 2 {
-            return None;
-        }
-        let s = text(std::slice::from_raw_parts(q as *const u16, len as usize));
-        (!s.trim().is_empty()).then(|| s.trim().to_string())
+        let fields = ["FileDescription", "ProductName", "CompanyName"].map(|field| {
+            let key = HSTRING::from(format!(r"\StringFileInfo\{:04x}{:04x}\{field}", t[0], t[1]));
+            let (mut q, mut len) = (std::ptr::null_mut(), 0u32);
+            if !VerQueryValueW(b.as_ptr() as _, &key, &mut q, &mut len).as_bool() || len < 2 {
+                return String::new();
+            }
+            text(std::slice::from_raw_parts(q as *const u16, len as usize)).trim().to_owned()
+        });
+        Some(fields)
     };
-    read().unwrap_or_else(|| file_stem(exe))
+    let fields = read().unwrap_or_default();
+    cache.lock().unwrap().insert(exe.into(), (stamp, fields.clone()));
+    fields
 }
 
 #[cfg(test)]

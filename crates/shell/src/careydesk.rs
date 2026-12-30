@@ -811,7 +811,9 @@ pub(crate) fn is_game_like(name: &str, id: &str, target: &str) -> bool {
     if id.starts_with("steam:") {
         return true;
     }
-    if GAME_KW.iter().any(|k| ln.contains(k) || li.contains(k)) {
+    // "MSTeams" contains the letters "steam" but is a meeting client.
+    let steam = |s: &str| s.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| matches!(word, "steam" | "steamapps"));
+    if GAME_KW.iter().any(|k| if *k == "steam" { steam(&ln) || steam(&li) } else { ln.contains(k) || li.contains(k) }) {
         return true;
     }
     if !lt.is_empty() && (GAME_EXE.iter().any(|e| lt.ends_with(e)) || GAME_DIR.iter().any(|d| lt.contains(d))) {
@@ -851,6 +853,9 @@ fn find_one(apps: &[InstalledApp], seen: &mut HashSet<String>, rules: &[(&[&str]
 }
 
 pub fn is_ai_app_id(st: &State, id: &str) -> bool {
+    if matches!(crate::drawer::identity(st, id), Some((Island::DeskAi, _))) {
+        return true;
+    }
     let name = st.app_name(id).to_lowercase();
     let low_id = id.to_lowercase();
     let target = st.app(id).map(|a| a.target.as_str()).unwrap_or("");
@@ -1181,7 +1186,7 @@ pub fn island_items(st: &State, monitor: isize, kind: Island) -> Vec<DockItem> {
             *old_sig = sig;
         }
         let mut items = map.get(&kind).cloned().unwrap_or_default();
-        items.retain(|i| !matches!(i, DockItem::App(id) if is_clash(st, id)));
+        items.retain(|i| !matches!(i, DockItem::App(id) if is_clash(st, id) || crate::drawer::tray_only(st, id)));
         items
     })
 }

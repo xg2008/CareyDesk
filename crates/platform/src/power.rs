@@ -22,6 +22,16 @@ pub struct Battery {
 pub fn battery() -> Option<Battery> {
     let mut s = SYSTEM_POWER_STATUS::default();
     unsafe { GetSystemPowerStatus(&mut s).ok()? };
+    let mut caps = SYSTEM_POWER_CAPABILITIES::default();
+    let present = unsafe { GetPwrCapabilities(&mut caps) }.then_some(caps.SystemBatteriesPresent);
+    from_status(present, s)
+}
+
+fn from_status(present: Option<bool>, s: SYSTEM_POWER_STATUS) -> Option<Battery> {
+    // When the capability query fails, a valid live reading still works.
+    if present == Some(false) {
+        return None;
+    }
     // 128: no battery; 255: unknown.
     (s.BatteryFlag & 128 == 0 && s.BatteryFlag != 255 && s.BatteryLifePercent <= 100).then_some(Battery {
         percent: s.BatteryLifePercent,
@@ -363,4 +373,21 @@ mod tests {
     fn structures_have_the_size_windows_expects() {
         assert_eq!((size_of::<ColorInfo>(), size_of::<SetWhite>()), (36, 28));
     }
+}
+
+#[test]
+fn desktop_laptop_and_charging_status() {
+    let status = |flag, level, ac| SYSTEM_POWER_STATUS {
+        BatteryFlag: flag, BatteryLifePercent: level, ACLineStatus: ac, BatteryLifeTime: 7200, ..Default::default()
+    };
+    assert_eq!(from_status(Some(false), status(1, 100, 1)), None);
+    for flag in [128, 136, 255] {
+        assert_eq!(from_status(Some(true), status(flag, 50, 1)), None);
+    }
+    assert_eq!(from_status(None, status(1, 255, 0)), None);
+    let normal = Battery { percent: 64, plugged: false, charging: false, minutes: Some(120), saver: false };
+    assert_eq!(from_status(Some(true), status(1, 64, 0)), Some(normal));
+    assert_eq!(from_status(None, status(1, 64, 0)), Some(normal));
+    assert_eq!(from_status(Some(true), status(9, 64, 1)), Some(Battery { charging: true, plugged: true, ..normal }));
+    assert_eq!(from_status(Some(true), status(1, 100, 1)), Some(Battery { plugged: true, percent: 100, ..normal }));
 }

@@ -36,6 +36,7 @@ pub(super) fn bind(st: &State, spot: &mut Spot) {
         Act::Open(What::Menu(Menu::Files)) => "打开系统资源管理器或选择磁盘工具",
         Act::Open(What::Menu(Menu::Bin)) => "打开菜单，可清空回收站或维护磁盘",
         Act::Open(What::Menu(Menu::Clash)) => "打开快捷菜单或完全退出 CareyClash",
+        Act::Url(url) if url == "ms-settings:powersleep" => "打开 Windows 电源与电池设置",
         Act::TrayMenu(_) => "打开托盘菜单，可取消固定",
         _ => "",
     };
@@ -66,7 +67,12 @@ pub(super) fn bind(st: &State, spot: &mut Spot) {
             title = format!("声音 · {}{}", super::bar::percent(st.sound.volume), if st.sound.muted { " · 已静音" } else { "" });
             (title.as_str(), "调整音量或切换音频设备")
         }
-        Act::Toggle(What::Quick(Quick::Power)) => ("电池与电源", "查看电量和电源设置"),
+        Act::Toggle(What::Quick(Quick::Power)) => {
+            let Some(b) = st.battery else { return };
+            let state = if b.charging { "正在充电" } else if b.plugged { "已接通电源" } else { "使用电池" };
+            title = format!("电池 · {}% · {state}", b.percent);
+            (title.as_str(), "查看电量和电源模式")
+        }
         Act::Toggle(What::Home) => ("日期与时间", "打开日历、实用工具箱、剪贴板与电源"),
         Act::ReturnDesktop => {
             title = if st.cfg.general.desktop_enabled { format!("回桌面 ({})", st.cfg.general.desktop_key) } else { "回桌面".into() };

@@ -57,12 +57,12 @@ pub enum Msg {
     Icon(String, Option<Pixels>),
     /// The id and the name of an app that is gone, or what went wrong.
     Uninstalled(String, String, Result<(), String>),
-    Apps(Vec<os::apps::App>),
+    Apps(Vec<os::apps::App>, crate::drawer::Classes),
     /// Installed apps changed on this computer.
     AppsChanged,
     /// What is pinned to the Windows taskbar.
     Pins(Vec<smooth_core::tasks::Shortcut>),
-    Name(String, String),
+    Name(String, String, (smooth_core::config::Island, usize)),
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),
     Documents(String, Vec<smooth_core::doc_search::DocumentHit>),
@@ -283,9 +283,10 @@ pub fn apps(link: &Link) {
             }
         }
         v.sort_by_key(|a| a.name.chars().flat_map(|c| smooth_core::search::fold(c).to_lowercase()).collect::<String>());
+        let classes = crate::drawer::scan(&v);
         // A newer scan has started in the meantime.
         if APPS.load(SeqCst) == turn {
-            link.send(Msg::Apps(v));
+            link.send(Msg::Apps(v, classes));
         }
     });
 }
@@ -321,7 +322,8 @@ pub fn describe(link: &Link, exe: String) {
     let link = link.clone();
     thread("name", move || {
         let name = os::wins::describe(&exe);
-        link.send(Msg::Name(exe, name));
+        let class = crate::drawer::running_class(&name, &exe);
+        link.send(Msg::Name(exe, name, class));
     });
 }
 pub fn recent(link: &Link) {

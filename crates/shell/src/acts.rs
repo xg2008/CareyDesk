@@ -177,6 +177,7 @@ impl App {
             Act::Admin(id) => self.launch(id, true),
             Act::NewWindow(id) => self.launch(id, false),
             Act::Pin(id) => {
+                if crate::drawer::tray_only(&self.st, &id) { return; }
                 let mut v = self.st.pins().to_vec();
                 if !v.contains(&id) {
                     v.push(id.clone());

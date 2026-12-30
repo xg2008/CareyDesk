@@ -1144,7 +1144,7 @@ mod tests {
                     let buttons: Vec<_> = out.spots.iter().filter(|s| s.drag.is_some()).collect();
                     let ids = buttons.iter().map(|s| s.drag.as_deref().unwrap()).collect::<Vec<_>>();
                     assert_eq!(ids, if grouped { ["T3", "Gemini", "ChatGPT", "WPS", "Excel", "Chrome"] } else { ["WPS", "ChatGPT", "Excel", "Gemini", "T3", "Chrome"] });
-                    assert_eq!(out.group_rules.len(), usize::from(grouped));
+                    assert_eq!(out.group_rules.len(), 2 * usize::from(grouped));
                     if grouped {
                         let line = out.group_rules[0];
                         let midpoint = (buttons[2].r.cx() + buttons[3].r.cx()) / 2.;
@@ -1152,6 +1152,9 @@ mod tests {
                         assert!((line.w * scale - 1.).abs() < 0.001);
                     }
                     let pitch = buttons[1].r.cx() - buttons[0].r.cx();
+                    if scale == 2. {
+                        assert_eq!(pitch * scale, 92.);
+                    }
                     for (index, button) in buttons.iter().enumerate() {
                         let sprite = out.sprites.iter().find(|s| s.key == ids[index]).unwrap();
                         assert!(button.r.contains(sprite.r.cx(), sprite.r.cy()));
@@ -1248,6 +1251,7 @@ mod tests {
         for step in 0..=8 {
             let scale = 1.0 + step as f32 * 0.25;
             let material = [MatteObsidian, PorcelainWhite, TranslucentFrost][step % 3];
+            st.battery = (step % 3 != 0).then_some(os::power::Battery { percent: 58, charging: step % 3 == 1, plugged: step % 3 == 1, saver: false, minutes: None });
             st.cfg.bar.material_mode = MaterialMode::Manual(material);
             let name = ["五字测试名", "小朋友", "示例用户", "小明"][step % 4];
             if step % 2 == 0 {
@@ -1280,6 +1284,7 @@ mod tests {
                             Act::Open(What::Menu(Menu::Bin)) => "清空回收站",
                             Act::Open(What::Menu(Menu::Files)) => "系统资源管理器",
                             Act::Open(What::Menu(Menu::Layout)) => "记住当前屏幕布局",
+                            Act::Url(url) if url == "ms-settings:powersleep" => "电源与电池设置",
                             Act::TrayMenu(_) => "托盘菜单",
                             _ => panic!("unexpected binding for {}", spot.label),
                         };
@@ -1314,6 +1319,14 @@ mod tests {
                     let coords: Vec<_> = slots.iter().map(|s| s.r).collect();
                     assert!(matches!(slots[0].act, Act::Music | Act::Toggle(What::Player { fullscreen: false })));
                     assert!(matches!(slots[1].act, Act::Drawer));
+                    assert_eq!(coords[1].x - coords[0].right(), 13.);
+                    let battery = slots.iter().find(|s| matches!(s.act, Act::Toggle(What::Quick(Quick::Power))));
+                    assert_eq!(battery.is_some(), st.battery.is_some());
+                    if let Some(spot) = battery {
+                        assert_eq!(spot.tip.as_ref().unwrap().lines().count(), 3);
+                        assert!(spot.tip.as_ref().unwrap().contains(if step % 3 == 1 { "58% · 正在充电" } else { "58% · 使用电池" }));
+                        assert!(matches!(&spot.alt, Act::Url(url) if url == "ms-settings:powersleep"));
+                    }
                     assert!(matches!(slots[2].act, Act::Arrange(crate::arrange::Action::Toggle)));
                     assert!(matches!(slots[3].act, Act::Toggle(What::Search)));
                     assert!(matches!(slots[4].act, Act::Files) && matches!(slots[4].alt, Act::Open(What::Menu(Menu::Files))));
@@ -1654,6 +1667,11 @@ fn tactile_gallery(gfx: &Gfx, st: &mut State, name: &str, path: &str) -> Result<
                 p.fill_gradient(rect(0., y, width, 132.), 0., &[(0., rgb(from)), (1., rgb(to))], true);
                 label(p, title, rect(44., y + 12., 260., 25.), 14.);
                 st.cfg.bar.material_mode = MaterialMode::Manual(m);
+                if let Some(b) = &mut st.battery {
+                    b.percent = [76, 48, 9][i];
+                    b.charging = i == 1;
+                    b.plugged = b.charging;
+                }
                 let r = rect(40., y + 47., dock.w, dock.h);
                 draw_glass(p, palette(m), r, views::radius(&What::Island(Island::Apps), r.h));
                 view(p, st, ctx, &What::Island(Island::Apps), r);

@@ -24,6 +24,7 @@ pub struct App {
     pub name: String,
     /// The program behind the shortcut, if there is one.
     pub target: String,
+    pub menu_path: String,
     /// The folder of a package or a game.
     pub place: String,
     pub remove: Remove,
@@ -74,7 +75,7 @@ pub fn installed() -> Vec<App> {
                 let Ok(name) = i.GetDisplayName(SIGDN_NORMALDISPLAY) else { continue };
                 let i = i.cast::<IShellItem2>().ok();
                 let get = |k| i.as_ref().map(|i| prop(i, k)).unwrap_or_default();
-                let mut a = App { id: take(id), name: take(name), target: get(&PKEY_Link_TargetParsingPath), ..Default::default() };
+                let mut a = App { id: take(id), name: take(name), target: get(&PKEY_Link_TargetParsingPath), menu_path: get(&PKEY_ItemPathDisplay), ..Default::default() };
                 if a.id.contains('!') {
                     a.place = get(&PACKAGE_PLACE);
                     a.remove = removable(get(&PACKAGE_NAME));

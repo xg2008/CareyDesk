@@ -17,6 +17,10 @@ fn discover(custom: &Path) -> Option<PathBuf> {
     if !custom.as_os_str().is_empty() {
         return (custom.is_absolute() && custom.is_dir()).then(|| custom.into());
     }
+    google_drive_root().map(|drive| drive.join("CareyDesk").join("Sync"))
+}
+
+pub(crate) fn google_drive_root() -> Option<PathBuf> {
     let mask = unsafe { GetLogicalDrives() };
     for letter in b'A'..=b'Z' {
         if mask & (1 << (letter - b'A')) == 0 {
@@ -25,7 +29,7 @@ fn discover(custom: &Path) -> Option<PathBuf> {
         for name in ["我的云端硬盘", "My Drive"] {
             let drive = PathBuf::from(format!("{}:\\{name}", letter as char));
             if drive.is_dir() {
-                return Some(drive.join("CareyDesk").join("Sync"));
+                return Some(drive);
             }
         }
     }

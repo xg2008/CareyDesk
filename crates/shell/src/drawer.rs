@@ -7,7 +7,7 @@ use smooth_platform::apps::App;
 use std::collections::HashSet;
 mod catalog;
 use catalog::{brand, purpose, wallpaper};
-pub use catalog::{running_class, scan, tray_only, wallpaper_pin, Classes};
+pub use catalog::{dock_locked, running_class, scan, Classes};
 
 #[derive(Default)]
 pub struct Drawer {
@@ -79,6 +79,12 @@ fn automatic(name: &str, id: &str, target: &str) -> (Island, usize) {
     }
     if n == "115" || i == "115" {
         return (DeskCloud, 0);
+    }
+    if let Some((category, _)) = [target, id, name].into_iter().find_map(smooth_core::dedicated::identify) {
+        return match category {
+            smooth_core::dedicated::Category::Music => (DeskMedia, 11),
+            smooth_core::dedicated::Category::Cloud => (DeskCloud, 3),
+        };
     }
     if n == "360" || has("360") && (has("chrome") || has("浏览器") || has("360se")) {
         return (DeskWeb, 3);
@@ -220,12 +226,12 @@ pub fn default_pins(st: &State) -> Vec<String> {
             *id = link.file.clone();
         }
     }
-    pins.retain(|id| !wallpaper_pin(st, id));
+    pins.retain(|id| !dock_locked(st, id));
     let mut seen: HashSet<_> = pins.iter().filter_map(|id| identity(st, id)).collect();
     for a in st.apps.iter().filter(|a| useful(a)) {
         let pair = installed(st, a);
-        let default = matches!(pair, (DeskGames, 0..=6) | (DeskWeb, 0..=3) | (DeskCloud, 0..=2) | (DeskMedia, 0..=3) | (DeskChat, 0..=1) | (DeskAi, 1..=3));
-        if default && !wallpaper(&a.name, &a.id, &a.target) && (seen.insert(pair) || pair == (DeskGames, 6)) && !pins.contains(&a.id) {
+        let default = matches!(pair, (DeskGames, 0..=6) | (DeskWeb, 0..=3) | (DeskMedia, 0..=3) | (DeskChat, 0..=1) | (DeskAi, 1..=3));
+        if default && !dock_locked(st, &a.id) && (seen.insert(pair) || pair == (DeskGames, 6)) && !pins.contains(&a.id) {
             pins.push(a.id.clone());
         }
     }
@@ -355,7 +361,7 @@ fn tile(ui: &mut Ui, r: Rect, id: &str) {
     let icon = AppIcon(ui.p.sees(disk).then(|| st.icon(key)).flatten());
     ui.out.sprites.push(Sprite { key: sprite, r: disk, draw: Drawn::Tactile(Tile(st.material(), Content::App(icon, name.clone(), None))), magnify: false });
     ui.center(&name, rect(q.x + 2., q.y + 54., q.w - 4., 21.), 12., 450, ui.c.text);
-    if tray_only(st, id) { return; }
+    if dock_locked(st, id) { return; }
     let (pin, opacity) = dot(st.pins().iter().any(|x| x == id), st.drawer.hover.as_deref() == Some(id), st.drawer.manage);
     let hit = rect(q.x, q.y, 18., 18.);
     let circle = hit.center(10., 10.);
@@ -465,6 +471,29 @@ mod tests {
         assert_eq!(order(&st)[1], "企业微信");
         st.cfg.bar.drawer_groups.insert("企业微信".into(), "其他应用".into());
         assert_eq!(order(&st).last().unwrap(), "企业微信");
+    }
+
+    #[test]
+    fn dedicated_apps_stay_in_drawer_but_never_in_windows_pins_or_live_buttons() {
+        use smooth_core::tasks::{Shortcut, Task};
+        let mut st = crate::render::demo(true, None, None);
+        st.apps = vec![App { id: "opaque".into(), name: "Player".into(), target: r"X:\Apps\CloudMusic.exe".into(), ..Default::default() }];
+        st.shortcuts = ["opaque", "com.soda.music", "115.Life115.Desktop", "BaiduNetdisk.exe", "GoogleDriveFS.exe", "PotPlayer", "Steam"].map(|id| Shortcut { id: id.into(), file: id.into(), ..Default::default() }).to_vec();
+        st.taskbar_pins = default_pins(&st);
+        assert_eq!(st.pins(), ["PotPlayer", "Steam"]);
+        assert!(list(&st, false).iter().any(|r| r.1.contains(&"opaque")));
+        st.tasks = ["opaque", "PotPlayer"].map(|id| Task { id: id.into(), pinned: true, ..Default::default() }).to_vec();
+        for (hwnd, exe, minimized) in [(901, "qishui.exe", false), (902, "Spotify.exe", true), (903, "vlc.exe", false), (904, "Life115.exe", true), (905, "BaiduNetdisk.exe", false), (906, "GoogleDriveFS.exe", true)] {
+            let id = format!("running-{hwnd}");
+            st.owner.insert(hwnd, id.clone());
+            st.wins.push(smooth_platform::wins::Win { hwnd, title: "Spotify".into(), aumid: String::new(), exe: exe.into(), pid: 900, minimized, monitor: 1 });
+            st.tasks.push(Task { id, pinned: false, windows: vec![hwnd] });
+        }
+        for grouped in [true, false] {
+            st.cfg.bar.group_apps = grouped;
+            let ids: Vec<_> = crate::views::bar::tasks(&st, 1).into_iter().map(|t| t.id).collect();
+            assert_eq!(ids, ["PotPlayer", "running-903"]);
+        }
     }
 
     #[test]

@@ -68,7 +68,7 @@ pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
     }
     let mut v = vec![];
     let bar = st.pins().iter().any(|p| p == id);
-    if !crate::drawer::tray_only(st, id) {
+    if !crate::drawer::dock_locked(st, id) {
         v.push(if bar { (g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.into())) } else { (g::PIN, tr("Pin to the bar"), Act::Pin(id.into())) });
     }
     let gone = match st.app(id).map_or(&Remove::No, |a| &a.remove) {

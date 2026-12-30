@@ -1318,7 +1318,7 @@ impl App {
                 st.icons.borrow_mut().insert(k, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
                 self.dirty |= topic::ICONS;
             }
-            Msg::Music(event) => self.music_event(event),
+            Msg::Picker(event) => self.picker_event(event),
             Msg::Apps(v, classes) => {
                 if st.apps == v && st.drawer.installed == classes {
                     return;
@@ -1679,8 +1679,7 @@ impl App {
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps);
-        let (mut bar, start) = (st.cfg.bar.pins.as_deref().map(mend), st.cfg.bar.drawer_pins.as_deref().map(mend));
-        if let Some(ids) = &mut bar { ids.retain(|id| !crate::drawer::wallpaper_pin(st, id)); }
+        let (bar, start) = (st.cfg.bar.pins.as_deref().map(mend), st.cfg.bar.drawer_pins.as_deref().map(mend));
         st.taskbar_pins = crate::drawer::default_pins(st);
         self.set(|c| (c.bar.pins, c.bar.drawer_pins) = (bar, start));
     }
@@ -2462,6 +2461,10 @@ impl App {
         f(&mut self.st.cfg);
         if was.fences.zones.len() == self.st.cfg.fences.zones.len() && was.fences != self.st.cfg.fences {
             self.widgets.remember_locked(&mut self.st.cfg.fences.zones);
+        }
+        if let Some(mut ids) = self.st.cfg.bar.pins.take() {
+            ids.retain(|id| !crate::drawer::dock_locked(&self.st, id));
+            self.st.cfg.bar.pins = Some(ids);
         }
         self.st.cfg.repair();
         crate::drawer::register_groups(&mut self.st.cfg.bar);

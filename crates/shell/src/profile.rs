@@ -53,10 +53,13 @@ pub fn validate(mut c: Config) -> std::result::Result<Config, String> {
     Ok(c)
 }
 impl App {
-    pub fn replace_profile(&mut self, new: Config) -> std::result::Result<std::path::PathBuf, String> {
+    pub fn replace_profile(&mut self, mut new: Config) -> std::result::Result<std::path::PathBuf, String> {
         let backup = file(&format!("{}.json", crate::fences::new_zone("backup").id));
         let bytes = encode(&self.st.cfg).map_err(|e| e.to_string())?;
         store::write_atomic(&backup, &bytes).map_err(|e| e.to_string())?;
+        if let Some(ids) = &mut new.bar.pins {
+            ids.retain(|id| !crate::drawer::dock_locked(&self.st, id));
+        }
         new.save(&file("config.toml")).map_err(|e| e.to_string())?;
         self.set(|c| *c = new);
         Ok(backup)

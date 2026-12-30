@@ -100,7 +100,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 v.push(i(g::APPS, tr("All windows"), Act::Windows(id.clone())));
             }
             v.push(None);
-            if !crate::drawer::tray_only(st, id) {
+            if !crate::drawer::dock_locked(st, id) {
                 v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
             }
             v.push(i(g::APPS, "调整分类 ▸", Act::Open(What::Menu(Menu::AppGroup(id.clone())))));
@@ -161,7 +161,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 .map(|(label, mode)| i(if st.cfg.bar.material_mode == mode { g::CHECK } else { g::BRUSH }, label, Act::Set(std::rc::Rc::new(move |c| c.bar.material_mode = mode))))
                 .collect()
         }
-        Menu::Players | Menu::InstallMusic(_) => vec![],
+        Menu::Players | Menu::Cloud | Menu::InstallCatalogApp(_) => vec![],
         Menu::Music | Menu::Bar => vec![
             i(g::BRUSH, "外观材质 ▸", Act::Open(What::Menu(Menu::Material))),
             i(g::HEADPHONES, "选择默认音乐播放器", Act::Open(What::Menu(Menu::Players))),
@@ -197,7 +197,10 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         ],
         Menu::Tray(pid, key) => {
             let (glyph, label) = if st.cfg.bar.tray_pins.contains(key) { (g::UNPIN, tr("Unpin from the bar")) } else { (g::PIN, tr("Pin to the bar")) };
-            let mut rows = vec![i(glyph, label, super::quick::toggle_pin(key.clone()))];
+            let mut rows = vec![];
+            if !smooth_core::dedicated::managed_tray(key) {
+                rows.push(i(glyph, label, super::quick::toggle_pin(key.clone())));
+            }
             if let Some(index) = st.tray.iter().position(|t| t.pin_key == *key && Some(smooth_platform::tray::owner_pid(t)) == *pid) {
                 rows.insert(0, i(g::WINDOW, "应用原菜单", Act::TrayMenu(index)));
             }
@@ -237,7 +240,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
-    if let Some(size) = crate::music::size(st, m) {
+    if let Some(size) = crate::app_picker::size(st, m) {
         return size;
     }
     let v = items(st, ctx.monitor, m);
@@ -250,7 +253,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
-    if crate::music::draw(ui, m) {
+    if crate::app_picker::draw(ui, m) {
         return;
     }
     let c = ui.c;
@@ -293,6 +296,19 @@ fn file_slot_owns_running_and_pinned_windows() {
     assert_eq!(st.windows_on(FOLDERS, 1).len(), 2);
     assert_eq!(super::dock_tip::application(&st, FOLDERS).lines().count(), 3);
     assert!(matches!(&items(&st,1,&Menu::Files)[4].as_ref().unwrap().act,Act::CloseApp(id) if id==FOLDERS));
+}
+
+#[test]
+fn dedicated_menus_allow_launch_but_never_offer_pin_actions() {
+    let mut st = crate::render::demo(true, None, None);
+    for id in ["com.soda.music", "网易云音乐", "Apple Music", "Spotify", "115生活", "百度网盘", "Google Drive"] {
+        st.cfg.bar.pins = Some(vec![id.into()]);
+        for menu in [Menu::DrawerTile(id.into()), Menu::DrawerApp(id.into()), Menu::App(id.into())] {
+            let rows = items(&st, 1, &menu);
+            assert!(rows.iter().flatten().any(|i| matches!(&i.act, Act::Launch(key) if key == id)));
+            assert!(!rows.iter().flatten().any(|i| matches!(i.act, Act::Pin(_) | Act::Unpin(_))));
+        }
+    }
 }
 
 #[test]

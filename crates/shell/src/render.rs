@@ -341,6 +341,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 "PowerShell",
                 "CareyClash",
                 "Google Drive",
+                "115生活",
+                "百度网盘",
                 "CareyFiles",
                 "CareyTaskMgr",
                 "CareyPhoto",
@@ -1110,6 +1112,8 @@ mod tests {
         let mut ctx = Ctx { apps: 0, monitor: 1, w: 1920., h: 1080. };
         // Empty groups, reversed categories, manual override and a pin/run boundary in the same category.
         st.tasks = ["WPS", "ChatGPT", "Excel", "Gemini", "T3", "Chrome"].into_iter().enumerate().map(|(i, id)| Task { id: id.into(), pinned: i < 4, ..Default::default() }).collect();
+        // An otherwise empty media group contributes no extra rules or gaps.
+        st.tasks.extend(["网易云音乐", "com.soda.music", "Life115.exe", "百度网盘", "Google Drive"].map(|id| Task { id: id.into(), pinned: true, ..Default::default() }));
         st.cfg.bar.drawer_groups.insert("Chrome".into(), "办公与文档".into());
         let old = "old-pin";
         st.apps.push(os::apps::App { id: old.into(), name: "代理".into(), target: r"X:\Apps\CareyClash.exe".into(), ..Default::default() });
@@ -1199,6 +1203,41 @@ mod tests {
             unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
         let gfx = Gfx::new()?;
         let ctx = Ctx { apps: 0, monitor: 1, w: 1280., h: 540. };
+        // A missing drive may open a confirmation only. No installer runs in this test.
+        for material in smooth_core::config::MaterialTheme::ALL {
+            let mut st = demo(false, None, None);
+            st.cfg.bar.material_mode = smooth_core::config::MaterialMode::Manual(*material);
+            st.pal = crate::tactile3d::palette(*material);
+            let menu = What::Menu(Menu::Cloud);
+            let mut missing = None;
+            for scale in [1., 2., 3.] {
+                let ctx = Ctx { w: 3840. / scale, h: 2160. / scale, ..ctx };
+                let from = rect(610., 480., 32., 32.);
+                let frame = layout::popover(&st, ctx, from, views::size(&st, &gfx.shared, ctx, &menu));
+                assert_eq!(frame.cx(), from.cx());
+                gfx.offscreen((frame.w * scale) as u32, (frame.h * scale) as u32, scale, |p| {
+                    let out = view(p, &st, ctx, &menu, p.area());
+                    assert_eq!(out.spots.len(), 13);
+                    assert!(out.spots.iter().all(|s| s.r.bottom() <= frame.h && matches!(s.act, Act::Open(What::Menu(Menu::InstallCatalogApp(_))))));
+                    missing = out.spots.iter().find_map(|s| match s.act {
+                        Act::Open(What::Menu(Menu::InstallCatalogApp(i))) if s.label == "Dropbox" => Some(i),
+                        _ => None,
+                    });
+                })?;
+            }
+            let index = missing.unwrap();
+            let confirm = What::Menu(Menu::InstallCatalogApp(index));
+            gfx.offscreen(334, 172, 1., |p| {
+                let out = view(p, &st, ctx, &confirm, p.area());
+                assert!(out.spots.iter().any(|s| s.label == "是，自动安装" && matches!(s.act, Act::InstallCatalogApp(i) if i == index)));
+                assert!(out.spots.iter().any(|s| s.label == "取消" && matches!(s.act, Act::None)));
+            })?;
+            st.picker.paths[index] = Some("Dropbox.exe".into());
+            gfx.offscreen(288, 607, 1., |p| {
+                let out = view(p, &st, ctx, &menu, p.area());
+                assert!(matches!(out.spots[0].act, Act::SelectCatalogApp(i) if i == index));
+            })?;
+        }
         for name in ["drawer", "layout-editor", "layout-menu", "badge-menu", "shutdown-picker", "shutdown-hours", "shutdown-minutes", "shutdown-warning"] {
             let mut st = demo(true, None, None);
             let page = pick(&mut st, name).unwrap().remove(0);
@@ -1220,13 +1259,19 @@ mod tests {
                 }
                 assert!(out.spots.iter().all(|s| s.r.x >= 0. && s.r.y >= 0. && s.r.right() <= width + 0.01 && s.r.bottom() <= height + 0.01), "{name}");
                 if name == "drawer" {
-                    assert_eq!(out.spots.len(), 2 * st.apps.len());
-                    for pair in out.spots.chunks_exact(2) {
-                        let (tile, pin) = (&pair[0], &pair[1]);
-                        assert_eq!(pin.r, rect(tile.r.x, tile.r.y, 18., 18.));
-                        let hit = |x, y| out.spots.iter().rev().find(|s| s.r.contains(x, y)).unwrap();
-                        assert!(matches!(hit(pin.r.cx(), pin.r.cy()).act, Act::Pin(_) | Act::Unpin(_)));
+                    let locked = ["汽水音乐", "网易云音乐", "Google Drive", "115生活", "百度网盘"];
+                    assert_eq!(out.spots.len(), 2 * st.apps.len() - locked.len());
+                    let hit = |x, y| out.spots.iter().rev().find(|s| s.r.contains(x, y)).unwrap();
+                    for app in &st.apps {
+                        let tile = out.spots.iter().find(|s| matches!(&s.act, Act::Launch(id) if id == &app.id)).unwrap();
                         assert!(matches!(hit(tile.r.cx(), tile.r.cy()).act, Act::Launch(_)));
+                        let corner = hit(tile.r.x + 9., tile.r.y + 9.);
+                        if locked.contains(&app.id.as_str()) {
+                            assert!(matches!(&corner.act, Act::Launch(id) if id == &app.id));
+                        } else {
+                            assert_eq!(corner.r, rect(tile.r.x, tile.r.y, 18., 18.));
+                            assert!(matches!(&corner.act, Act::Pin(id) | Act::Unpin(id) if id == &app.id));
+                        }
                     }
                 } else if name == "badge-menu" {
                     assert!(out.spots.iter().any(|s| s.label == "显示此应用未读角标"));
@@ -1285,6 +1330,7 @@ mod tests {
                             Act::Open(What::Menu(Menu::Bar | Menu::Music)) => "CareyDesk 菜单",
                             Act::Open(What::Menu(Menu::Clash)) => "完全退出 CareyClash",
                             Act::Open(What::Menu(Menu::App(_))) => "调整分类",
+                            Act::Open(What::Menu(Menu::Cloud)) => "刷新云盘列表",
                             Act::Open(What::Menu(Menu::Bin)) => "清空回收站",
                             Act::Open(What::Menu(Menu::Files)) => "系统资源管理器",
                             Act::Open(What::Menu(Menu::Layout)) => "记住当前屏幕布局",
@@ -1337,8 +1383,9 @@ mod tests {
                     assert!(matches!(slots[2].act, Act::Arrange(crate::arrange::Action::Toggle)));
                     assert!(matches!(slots[3].act, Act::Toggle(What::Search)));
                     assert!(matches!(slots[4].act, Act::Files) && matches!(slots[4].alt, Act::Open(What::Menu(Menu::Files))));
-                    assert!(matches!(slots[5].alt, Act::Open(What::Menu(Menu::Bin))));
-                    assert!(coords[..6].windows(2).all(|r| r[0].right() < r[1].x));
+                    assert!(matches!(slots[5].act, Act::Open(What::Menu(Menu::Cloud))));
+                    assert!(matches!(slots[6].alt, Act::Open(What::Menu(Menu::Bin))));
+                    assert!(coords[..7].windows(2).all(|r| r[0].right() < r[1].x));
                     assert!(matches!(slots.last().unwrap().act, Act::ReturnDesktop));
                     assert!(slots.last().unwrap().tip.as_deref().unwrap().starts_with("回桌面 (Alt + `)\n左键点击："));
                     for trigger in &slots {
@@ -1749,7 +1796,7 @@ fn material_audit(gfx:&Rc<Gfx>,st:&mut State,path:&str)->Result<()>{
             p.clip(frame);
             view(p,st,ctx,&page,rect(x-216.,15.,746.,620.));
             p.unclip();
-            let dialog=What::Menu(Menu::InstallMusic(2));
+            let dialog=What::Menu(Menu::InstallCatalogApp(2));
             view(p,st,ctx,&dialog,rect(x+58.,351.,414.,172.));
             let tip=What::Tip("Wallpaper Engine".into());
             let (tw,th)=views::size(st,&gfx.shared,ctx,&tip);

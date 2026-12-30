@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod acts;
 mod app;
+mod app_picker;
 mod arrange;
 mod arroxy;
 mod backdrop;
@@ -27,7 +28,6 @@ mod jelly;
 mod jobs;
 mod layout;
 mod migration;
-mod music;
 mod overlay;
 mod pick;
 mod profile;

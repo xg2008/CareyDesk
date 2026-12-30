@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 /// Everything that arrives from other threads.
 pub enum Msg {
-    Music(crate::music::Event),
+    Picker(crate::app_picker::Event),
     Bin(Option<crate::dock::Bin>),
     WallImported(std::io::Result<()>),
     Selected(crate::pick::Purpose, Vec<String>),
@@ -285,10 +285,10 @@ pub fn apps(link: &Link) {
         }
         v.sort_by_key(|a| a.name.chars().flat_map(|c| smooth_core::search::fold(c).to_lowercase()).collect::<String>());
         let classes = crate::drawer::scan(&v);
-        let music = crate::music::scan(&v);
+        let picker = crate::app_picker::scan(&v);
         // A newer scan has started in the meantime.
         if APPS.load(SeqCst) == turn {
-            link.send(Msg::Music(crate::music::Event::Scan(music)));
+            link.send(Msg::Picker(crate::app_picker::Event::Scan(picker)));
             link.send(Msg::Apps(v, classes));
         }
     });

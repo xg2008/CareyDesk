@@ -37,6 +37,7 @@ pub(super) fn bind(st: &State, spot: &mut Spot) {
         Act::Open(What::Menu(Menu::Music | Menu::Bar)) => "打开 CareyDesk 菜单，可设置外观或完全退出",
         Act::Open(What::Menu(Menu::Layout)) => "记住当前屏幕布局或进入布置模式",
         Act::Open(What::Menu(Menu::Files)) => "打开系统资源管理器或选择磁盘工具",
+        Act::Open(What::Menu(Menu::Cloud)) => "刷新云盘列表并查看安装状态",
         Act::Open(What::Menu(Menu::Bin)) => "打开菜单，可清空回收站或维护磁盘",
         Act::Open(What::Menu(Menu::Clash)) => "打开快捷菜单或完全退出 CareyClash",
         Act::Url(url) if url == "ms-settings:powersleep" => "打开 Windows 电源与电池设置",
@@ -47,6 +48,7 @@ pub(super) fn bind(st: &State, spot: &mut Spot) {
     let title;
     let (name, left) = match &spot.act {
         Act::Open(What::Menu(Menu::Players)) => ("切换默认音乐播放器", "选择播放器或安装新应用"),
+        Act::Open(What::Menu(Menu::Cloud)) => ("云端硬盘", "打开本机云盘或安装更多云盘"),
         Act::Music => ("音乐播放器", "打开或选择默认音乐播放器"),
         Act::CopyCode => ("验证码", "复制验证码"),
         Act::Toggle(What::Player { .. }) => ("音乐播放器", "打开或收起歌词和播放控制"),

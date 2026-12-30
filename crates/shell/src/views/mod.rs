@@ -129,7 +129,7 @@ pub fn topics(w: &What) -> u32 {
         What::Weather => WEATHER,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
-        What::Menu(Menu::Players | Menu::Files | Menu::InstallMusic(_)) => APPS | VIEW | ICONS,
+        What::Menu(Menu::Players | Menu::Cloud | Menu::Files | Menu::InstallCatalogApp(_)) => APPS | VIEW | ICONS,
         What::Menu(Menu::Bind(_)) => APPS | VIEW,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,

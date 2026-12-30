@@ -578,7 +578,7 @@ impl Bar {
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
-        } else {
+        } else if !crate::dedicated::managed_tray(key) {
             self.tray_pins.push(key.to_owned());
             if !self.order.contains(&Island::Tray) {
                 let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
@@ -1094,7 +1094,10 @@ impl Config {
         // Migrate legacy v2.0-v2.3.0 flat bar or standalone IME/AI islands to v2.3.1 categorized glass boxes
         self.bar.order.retain(|i| !matches!(i, Island::DeskFolders | Island::DeskIme | Island::Ai));
         // CareyClash owns a dedicated status button beside Sound.
-        self.bar.tray_pins.retain(|k| !k.to_lowercase().contains("careyclash"));
+        self.bar.tray_pins.retain(|k| !k.to_lowercase().contains("careyclash") && !crate::dedicated::managed_tray(k));
+        if let Some(ids) = &mut self.bar.pins {
+            ids.retain(|id| crate::dedicated::identify(id).is_none());
+        }
         if !self.bar.order.contains(&Island::DeskWork) || self.bar.order.starts_with(&[Island::Pill, Island::DeskAi, Island::DeskWork]) {
             let extras: Vec<Island> = self
                 .bar

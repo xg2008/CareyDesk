@@ -5,6 +5,7 @@ pub mod codes;
 pub mod config;
 pub mod converter;
 pub mod date;
+pub mod dedicated;
 pub mod doc_search;
 pub mod edit;
 pub mod feeds;

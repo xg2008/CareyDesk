@@ -80,11 +80,11 @@ impl App {
                     }
                 }
             }
-            Act::SelectMusic(i) => self.select_music(i),
-            Act::InstallMusic(i) => self.install_music(i, at, source),
+            Act::SelectCatalogApp(i) => self.select_catalog_app(i),
+            Act::InstallCatalogApp(i) => self.install_catalog_app(i, at, source),
             Act::Music => {
-                let path = crate::music::default_player(&self.st).to_owned();
-                if self.st.music.paths.iter().flatten().any(|p| p == &path) || std::path::Path::new(&path).is_file() {
+                let path = crate::app_picker::default_player(&self.st).to_owned();
+                if self.st.picker.music_paths().any(|p| p == &path) || std::path::Path::new(&path).is_file() {
                     self.close(false);
                     util::thread("music-launch", move || { apps::launch(&path, false); });
                 } else {
@@ -143,8 +143,8 @@ impl App {
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
                     self.close(false);
                 }
-                if m == Menu::Players { jobs::apps(&self.link); }
-                let nested = matches!(m, Menu::Players | Menu::InstallMusic(_) | Menu::Material | Menu::DrawerTile(_) | Menu::Group(_) | Menu::AppGroup(_) | Menu::Bind(_) | Menu::Plans);
+                if matches!(m, Menu::Players | Menu::Cloud) { jobs::apps(&self.link); }
+                let nested = matches!(m, Menu::Players | Menu::Cloud | Menu::InstallCatalogApp(_) | Menu::Material | Menu::DrawerTile(_) | Menu::Group(_) | Menu::AppGroup(_) | Menu::Bind(_) | Menu::Plans);
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y);
                 if nested {
                     if let Some(p) = &mut self.shown.menu {
@@ -181,7 +181,7 @@ impl App {
             Act::Admin(id) => self.launch(id, true),
             Act::NewWindow(id) => self.launch(id, false),
             Act::Pin(id) => {
-                if crate::drawer::tray_only(&self.st, &id) { return; }
+                if crate::drawer::dock_locked(&self.st, &id) { return; }
                 let mut v = self.st.pins().to_vec();
                 if !v.contains(&id) {
                     v.push(id.clone());
@@ -192,6 +192,7 @@ impl App {
                 });
             }
             Act::Unpin(id) => {
+                if crate::drawer::dock_locked(&self.st, &id) { return; }
                 if self.panel() == Some(&What::Drawer) {
                     if let Some(task) = self.st.tasks.iter().find(|t| t.id == id && !t.windows.is_empty()) {
                         self.st.drawer.removed.insert(id.clone(), task.windows.clone());

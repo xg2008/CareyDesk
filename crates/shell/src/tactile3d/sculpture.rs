@@ -9,6 +9,7 @@ pub enum Sculpture {
     CubeMatrix3x3,
     StackedGlassDiscs,
     FacetedOctahedronGold,
+    CloudOrbit,
     LiquidMercuryBlobs,
     NewtonsCradle,
     InfinityTrackBeads,
@@ -247,6 +248,26 @@ impl Raster {
                     self.tube(a, b, 0.014, GOLD);
                 }
                 self.curve(0.044, GOLD, |a| V(0.855 * a.cos(), 0.247 * a.sin(), 0.81 * a.sin()).rotate(-0.4 + 0.15 * t.sin()));
+            }
+            CloudOrbit => {
+                // A floating porcelain cloud above two polished sync tracks.
+                let y = -0.07 - 0.055 * t.sin();
+                for (x, dy, z, r, color) in [
+                    (-0.42, 0., 0., 0.31, 0x87c8ff),
+                    (0.39, -0.02, 0.04, 0.34, 0x65a4ef),
+                    (-0.06, -0.22, 0.01, 0.43, 0xcbeaff),
+                ] {
+                    let p = V(x, y + dy, z);
+                    self.tube(p, p, r, rgb(color));
+                }
+                self.tube(V(-0.39, y + 0.09, 0.12), V(0.39, y + 0.09, 0.12), 0.23, rgb(0x8ccaff));
+                let orbit = |a: f32| V(0.675 * a.cos(), 0.43 + 0.148 * a.sin(), 0.64 * a.sin());
+                self.curve(0.101, SILVER, orbit);
+                self.curve(0.026, rgb(0x55dcff), |a| V(0.675 * a.cos(), 0.43 + 0.148 * a.sin(), 0.64 * a.sin() + 0.106));
+                for a in [t + 0.55, t + 3.69] {
+                    let p = orbit(a);
+                    self.tube(p, p, 0.119, PEARL);
+                }
             }
             LiquidMercuryBlobs => self.mercury(t, full),
             NewtonsCradle => {

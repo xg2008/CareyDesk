@@ -38,6 +38,23 @@ fn auto_prefers_folder_and_manual_modes_never_fall_back() {
     }
 }
 #[test]
+fn local_load_and_cloud_restore_remove_only_dedicated_pins() {
+    let mut local = Config::parse(r#"[bar]
+pins = ['Steam', 'com.soda.music', '115.Life115.Desktop', 'BaiduNetdisk.exe', 'X:\Apps\cloudmusic.exe', 'X:\Tools\PotPlayerMini64.exe', 'Edge']
+tray_pins = ['app:cloudmusic:1', 'app:vlc:2']"#);
+    assert_eq!(local.bar.pins.as_ref().unwrap(), &["Steam", r"X:\Tools\PotPlayerMini64.exe", "Edge"]);
+    local.bar.toggle_tray_pin("app:sodamusic:1");
+    local.bar.toggle_tray_pin("app:onedrive:2");
+    assert_eq!(local.bar.tray_pins, ["app:vlc:2"]);
+    let mut cloud = Config::default();
+    cloud.bar.pins = Some(["Steam", "Spotify", "GoogleDriveFS.exe", "Edge", "AppleInc.AppleMusic_x!App", "T3", "Dropbox", "阿里云盘"].map(String::from).to_vec());
+    let merged = snapshot::merge(&local, &snapshot::export(&cloud).unwrap()).unwrap();
+    assert_eq!(merged.bar.pins.unwrap(), ["Steam", r"X:\Tools\PotPlayerMini64.exe", "Edge", "T3"]);
+    assert_eq!(Config::parse("[bar]\npins = ['QQ音乐']").bar.pins, Some(vec![]));
+    assert!(Config::parse("[bar]").bar.pins.is_none());
+}
+
+#[test]
 fn allowlist_excludes_clipboard_credentials_and_local_state_in_both_directions() {
     let mut c = Config::default();
     c.general.name = "demo-user".into();

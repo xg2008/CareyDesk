@@ -254,7 +254,7 @@ mod tests {
 
     #[test]
     fn phases_have_geometry_and_premultiplied_edges() {
-        for kind in [OrbitRingPearl, CubeMatrix3x3, StackedGlassDiscs, FacetedOctahedronGold, LiquidMercuryBlobs, NewtonsCradle, InfinityTrackBeads, LavenderTrefoilKnot] {
+        for kind in [OrbitRingPearl, CubeMatrix3x3, StackedGlassDiscs, FacetedOctahedronGold, CloudOrbit, LiquidMercuryBlobs, NewtonsCradle, InfinityTrackBeads, LavenderTrefoilKnot] {
             for size in [24, 42, 96] {
                 let mut prev = vec![];
                 for phase in [0., 0.18, 0.41, 0.72] {
@@ -327,7 +327,8 @@ fn panel_contrast_across_materials() {
             What::LayoutEditor,
             What::Search,
             What::Menu(Menu::Players),
-            What::Menu(Menu::InstallMusic(2)),
+            What::Menu(Menu::Cloud),
+            What::Menu(Menu::InstallCatalogApp(2)),
             What::Menu(Menu::Files),
             What::Menu(Menu::Material),
             What::Player { fullscreen: true },

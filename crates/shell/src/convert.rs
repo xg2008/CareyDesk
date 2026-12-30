@@ -156,7 +156,7 @@ impl App {
             Purpose::Wallpaper(_) => return,
             Purpose::Music => {
                 if let Some(path) = first {
-                    self.set(|c| crate::music::choose(c, path));
+                    self.set(|c| crate::app_picker::choose(c, path));
                 }
                 return;
             }

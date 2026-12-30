@@ -1029,7 +1029,6 @@ fn auto_items_for_slot(st: &State, monitor: isize, slot: Island, seen: &mut Hash
                 (&["优酷", "youku"], &["youkumedia.exe", "youkudesktop.exe", "youku.exe"]),
                 (&["腾讯视频", "qqlive"], &["qqlive.exe"]),
                 (&["爱奇艺", "iqiyi"], &["qyclient.exe", "iqiyi.exe"]),
-                (&["网易云音乐", "qq音乐", "酷狗", "汽水音乐"], &["cloudmusic.exe", "qqmusic.exe", "kugou.exe", "sodamusic.exe"]),
             ],
         ),
         Island::DeskGames => {
@@ -1178,7 +1177,7 @@ pub fn island_items(st: &State, monitor: isize, kind: Island) -> Vec<DockItem> {
             *old_sig = sig;
         }
         let mut items = map.get(&kind).cloned().unwrap_or_default();
-        items.retain(|i| !matches!(i, DockItem::App(id) if is_clash(st, id) || crate::drawer::tray_only(st, id)));
+        items.retain(|i| !matches!(i, DockItem::App(id) if is_clash(st, id) || crate::drawer::dock_locked(st, id)));
         items
     })
 }

@@ -232,7 +232,7 @@ pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
 }
 
 fn pinned_tray(st: &State) -> impl Iterator<Item = usize> + '_ {
-    st.cfg.bar.tray_pins.iter().filter_map(|key| st.tray.iter().position(|t| t.available() && t.pin_key == *key && !crate::careydesk::clash_tray(t)))
+    st.cfg.bar.tray_pins.iter().filter_map(|key| st.tray.iter().position(|t| t.available() && t.pin_key == *key && !crate::careydesk::clash_tray(t) && !smooth_core::dedicated::managed_tray(key)))
 }
 
 fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
@@ -598,7 +598,7 @@ fn grouped(st: &State, monitor: isize) -> Vec<(smooth_core::tasks::Task, usize)>
     let mut rows = Vec::new();
     let mut t3 = None;
     for task in st.tasks_on(monitor) {
-        if crate::dock::file_task(st, &task.id) || crate::careydesk::is_clash(st, &task.id) || drawer::tray_only(st, &task.id) {
+        if crate::dock::file_task(st, &task.id) || crate::careydesk::is_clash(st, &task.id) || drawer::dock_locked(st, &task.id) {
             continue;
         }
         let Some(auto) = drawer::identity(st, &task.id) else { continue };
@@ -787,9 +787,8 @@ fn dock(st: &State, sh: &Shared, ctx: Ctx, ui: Option<&mut Ui>) -> f32 {
     let mut f = Flow { ui, sh, c: tactile3d::palette(st.material()), x: 10.0, h: PILL_H };
     let status = size(st, sh, ctx, Island::Status).0;
     let tray_w = if ctx.w >= 1100.0 { size(st, sh, ctx, Island::Tray).0 } else { 0.0 };
-    let compact = ctx.w < 900.0;
-    let side = if compact { 28.0 } else { 36.0 };
-    let fixed = 10.0 + side * 5.0 + 3. * SPLIT + tray_w + status + 38.0;
+    let side = if ctx.w < 680. { 23. } else if ctx.w < 900. { 28. } else { 36. };
+    let fixed = 10.0 + side * 6.0 + 3. * SPLIT + tray_w + status + 38.0;
     // Nine full-width glyphs, recessed mark, note and padding. Reserve the same
     // space for playback so a track change never moves the drawer.
     let minimum = (ctx.w - fixed - 32.0 - 2.0 * crate::layout::MARGIN).clamp(148.0, 172.0);
@@ -801,6 +800,7 @@ fn dock(st: &State, sh: &Shared, ctx: Ctx, ui: Option<&mut Ui>) -> f32 {
         ("一键布局", Act::Arrange(crate::arrange::Action::Toggle), Menu::Layout),
         ("搜索", Act::Toggle(What::Search), Menu::Bar),
         ("CareyFiles", Act::Files, Menu::Files),
+        ("云端硬盘", Act::Open(What::Menu(Menu::Cloud)), Menu::Cloud),
         ("回收站", Act::Url("shell:RecycleBinFolder".into()), Menu::Bin),
     ] {
         f.add(side, |ui, r| {
@@ -810,12 +810,13 @@ fn dock(st: &State, sh: &Shared, ctx: Ctx, ui: Option<&mut Ui>) -> f32 {
             }
             let s = ui.spot(a, label, 9.0, act);
             s.alt = Act::Open(What::Menu(menu));
-            if st.cfg.bar.icon_style == IconStyle::Tactile3D {
+            if st.cfg.bar.icon_style == IconStyle::Tactile3D || label == "云端硬盘" {
                 let kind = match label {
                     "App 抽屉" => Sculpture::CubeMatrix3x3,
                     "一键布局" => Sculpture::StackedGlassDiscs,
                     "搜索" => Sculpture::OrbitRingPearl,
                     "CareyFiles" => Sculpture::FacetedOctahedronGold,
+                    "云端硬盘" => Sculpture::CloudOrbit,
                     _ => Sculpture::LiquidMercuryBlobs,
                 };
                 let key = format!("tool:{label}");

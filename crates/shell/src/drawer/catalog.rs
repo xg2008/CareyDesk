@@ -126,8 +126,16 @@ pub fn wallpaper_pin(st: &State, id: &str) -> bool {
     wallpaper("", id, "") || st.app(id).is_some_and(|a| wallpaper(&a.name, id, &a.target)) || st.shortcuts.iter().any(|s| (s.id == id || s.file == id) && wallpaper(&s.file, id, &s.program))
 }
 
-pub fn tray_only(st: &State, id: &str) -> bool {
-    wallpaper_pin(st, id) || st.wins.iter().any(|w| st.owner.get(&w.hwnd).is_some_and(|v| v == id) && wallpaper(&w.title, &w.aumid, &w.exe))
+pub fn dock_locked(st: &State, id: &str) -> bool {
+    use smooth_core::dedicated::identify;
+    wallpaper_pin(st, id)
+        || identify(id).is_some()
+        || st.app(id).is_some_and(|a| identify(&a.target).is_some() || identify(&a.name).is_some())
+        || st.shortcuts.iter().any(|s| (s.id == id || s.file == id) && (identify(&s.program).is_some() || identify(&s.file).is_some()))
+        || st.wins.iter().any(|w| {
+            st.owner.get(&w.hwnd).is_some_and(|v| v == id)
+                && (identify(&w.exe).is_some() || identify(&w.aumid).is_some() || wallpaper(&w.title, &w.aumid, &w.exe))
+        })
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 //! Per-machine sync settings and credentials are deliberately outside Config.
 mod backend;
+pub(crate) use backend::google_drive_root;
 mod crypto;
 mod snapshot;
 #[cfg(test)]

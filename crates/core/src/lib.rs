@@ -31,7 +31,7 @@ pub use serde_json::{from_str as parse_json, Deserializer as JsonDeserializer, V
 
 /// The one place the product name lives.
 pub const APP: &str = "CareyDesk";
-pub const DISPLAY_VERSION: &str = "2.41";
+pub const DISPLAY_VERSION: &str = "2.42";
 
 #[cfg(test)]
 pub(crate) fn test_dir(label: &str) -> std::path::PathBuf {

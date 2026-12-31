@@ -12,13 +12,14 @@ use std::{
 };
 use windows::{
     core::{w, Error, Interface, Result, BOOL, HSTRING},
+    Foundation::Size,
     Media::{
         Core::MediaSource,
         Playback::{MediaPlaybackState, MediaPlayer, MediaPlayerSurface},
     },
     Storage::StorageFile,
     Win32::{Foundation::*, Graphics::Gdi::*, System::WinRT::Composition::ICompositorDesktopInterop, UI::WindowsAndMessaging::*},
-    UI::Composition::{CompositionStretch, CompositionSurfaceBrush, Desktop::DesktopWindowTarget},
+    UI::Composition::{CompositionBitmapInterpolationMode, CompositionStretch, CompositionSurfaceBrush, Desktop::DesktopWindowTarget},
 };
 use windows_numerics::Vector2;
 
@@ -241,6 +242,20 @@ struct Movie {
     player: MediaPlayer,
     _surface: MediaPlayerSurface,
     running: bool,
+    surface_size: Option<(u32, u32)>,
+}
+
+/// Keep the DXGI MediaPlayer surface at the video's exact native pixels (never the
+/// WinRT ~640x480 default and never letterboxing to a mismatched display aspect).
+fn video_surface_size(vw: u32, vh: u32) -> (u32, u32) {
+    const MAX: u32 = 8192;
+    let peak = vw.max(vh);
+    if peak <= MAX {
+        (vw, vh)
+    } else {
+        let scale = f64::from(MAX) / f64::from(peak);
+        (((f64::from(vw) * scale).round() as u32).max(1), ((f64::from(vh) * scale).round() as u32).max(1))
+    }
 }
 impl Drop for Movie {
     fn drop(&mut self) {
@@ -278,7 +293,7 @@ impl Scene {
             let surface = player.GetSurface(c)?;
             brush = c.CreateSurfaceBrushWithSurface(&surface.CompositionSurface()?)?;
             player.SetSource(&source)?;
-            movie = Some(Movie { player, _surface: surface, running: false });
+            movie = Some(Movie { player, _surface: surface, running: false, surface_size: None });
         } else {
             let image = smooth_platform::image::load(&path.to_string_lossy(), 8192)?;
             aspect = Some(image.w as f32 / image.h as f32);
@@ -291,6 +306,7 @@ impl Scene {
         brush.SetStretch(CompositionStretch::UniformToFill)?;
         brush.SetHorizontalAlignmentRatio(0.5)?;
         brush.SetVerticalAlignmentRatio(0.5)?;
+        brush.SetBitmapInterpolationMode(CompositionBitmapInterpolationMode::Linear)?;
         Ok(Self { source: brush, aspect, awake: false, screens: vec![], movie, _still: still, shown: false, opened: Instant::now() })
     }
     fn create(gfx: &Rc<Gfx>, monitors: &[util::Monitor], path: &Path) -> Result<Self> {
@@ -357,14 +373,24 @@ impl Scene {
             if session.PlaybackState()? == MediaPlaybackState::None && self.opened.elapsed() > Duration::from_secs(2) {
                 return Err(Error::from(E_FAIL));
             }
-            if !self.shown && (session.NaturalVideoWidth()? == 0 || session.Position()?.Duration <= 0) {
+            let (vw, vh) = (session.NaturalVideoWidth()?, session.NaturalVideoHeight()?);
+            let mut resized = false;
+            if vw > 0 && vh > 0 {
+                let target = video_surface_size(vw, vh);
+                if m.surface_size != Some(target) {
+                    m.player.SetSurfaceSize(Size { Width: target.0 as f32, Height: target.1 as f32 })?;
+                    m.surface_size = Some(target);
+                    resized = true;
+                }
+                if self.aspect.is_none() {
+                    self.aspect = Some(vw as f32 / vh as f32);
+                }
+            }
+            if !self.shown && (vw == 0 || m.surface_size.is_none() || resized || session.Position()?.Duration <= 0) {
                 if self.opened.elapsed() > Duration::from_secs(10) {
                     return Err(Error::from(E_FAIL));
                 }
                 return Ok(());
-            }
-            if self.aspect.is_none() && session.NaturalVideoHeight()? > 0 {
-                self.aspect = Some(session.NaturalVideoWidth()? as f32 / session.NaturalVideoHeight()? as f32);
             }
         }
         if play && !self.shown {
@@ -675,6 +701,15 @@ mod tests {
     }
 
     #[test]
+    fn video_surface_size_preserves_native_pixels_and_aspect() {
+        for (vw, vh) in [(3840, 2160), (3840, 1080), (3440, 1440), (2560, 1600), (2560, 1920), (1080, 1920)] {
+            assert_eq!(video_surface_size(vw, vh), (vw, vh));
+        }
+        assert_eq!(video_surface_size(16384, 4608), (8192, 2304));
+        assert_eq!(video_surface_size(0, 0), (0, 0));
+    }
+
+    #[test]
     fn native_ultrawide_is_never_extended() {
         for aspect in [32. / 9., 3440. / 1440., 2560. / 1080.] {
             assert_eq!(content_size(5120., 1440., aspect, WallpaperFit::SmartUltrawide), None);
@@ -729,13 +764,23 @@ mod tests {
                             std::thread::sleep(Duration::from_millis(20));
                         }
                         assert_eq!((session.NaturalVideoWidth()?, session.NaturalVideoHeight()?), (vw, vh));
+                        assert_eq!(scene.movie.as_ref().unwrap().surface_size, Some((vw, vh)));
+                        assert_eq!(scene.source.BitmapInterpolationMode()?, CompositionBitmapInterpolationMode::Linear);
                         assert!(scene.shown);
                         eprintln!("MF loop OK {key} {vw}x{vh}");
                     }
                     let aspect = scene.aspect.unwrap();
                     assert!((aspect - w as f32 / h as f32).abs() < 0.001);
                     if let Some(marks) = marks {
-                        let base = gfx.compositor.CreateSpriteVisual()?;
+                        assert_eq!(scene.source.BitmapInterpolationMode()?, CompositionBitmapInterpolationMode::Linear);
+            if let Some(movie) = &scene.movie {
+                let session = movie.player.PlaybackSession()?;
+                let (vw, vh) = (session.NaturalVideoWidth()?, session.NaturalVideoHeight()?);
+                assert!(vw > 0 && vh > 0);
+                assert_eq!(movie.surface_size, Some(video_surface_size(vw, vh)));
+                eprintln!("Verified MediaPlayer SetSurfaceSize: {}x{} ({:?})", vw, vh, movie.surface_size);
+            }
+            let base = gfx.compositor.CreateSpriteVisual()?;
                         base.SetSize(Vector2 { X: w as f32, Y: h as f32 })?;
                         base.SetBrush(&scene.source)?;
                         let _rig = crate::gaze::Rig::build(&gfx, &base, &scene.source, marks, aspect)?;
@@ -780,6 +825,14 @@ mod tests {
                     }
                 }
                 std::thread::sleep(Duration::from_millis(15));
+            }
+            assert_eq!(scene.source.BitmapInterpolationMode()?, CompositionBitmapInterpolationMode::Linear);
+            if let Some(movie) = &scene.movie {
+                let session = movie.player.PlaybackSession()?;
+                let (vw, vh) = (session.NaturalVideoWidth()?, session.NaturalVideoHeight()?);
+                assert!(vw > 0 && vh > 0);
+                assert_eq!(movie.surface_size, Some(video_surface_size(vw, vh)));
+                eprintln!("Verified MediaPlayer SetSurfaceSize: {}x{} ({:?})", vw, vh, movie.surface_size);
             }
             let base = gfx.compositor.CreateSpriteVisual()?;
             base.SetSize(Vector2 { X: 3840., Y: 2160. })?;

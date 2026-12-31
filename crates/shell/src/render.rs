@@ -2509,7 +2509,7 @@ fn cursor_gallery(gfx: &Gfx, path: &str) -> Result<()> {
         p.fill(p.area(), 0., rgb(0x101319));
         text("CareyDesk", 32., 18., 184., 32., 650, rgb(0xf3f5f8), Align::Left);
         text("CNC  金属光标与拖动流光", 230., 23., 420., 25., 500, rgb(0xd2d9e1), Align::Left);
-        text("4×  DETAIL      /      32   48   64   96  PX      /      V2.4.2", 788., 31., 594., 15., 600, rgb(0xadbaca), Align::Right);
+        text("4×  DETAIL      /      32   48   64   96  PX      /      V2.4.3", 788., 31., 594., 15., 600, rgb(0xadbaca), Align::Right);
         for (col, (m, title, sub, a, b, c, ink, accent)) in [
             (MatteObsidian, "黑金", "拉丝熔金   /   荧光冷白锋边", 0x292e38, 0x0c1016, 0x202129, 0xfaf8f4, 0xf1c780),
             (PorcelainWhite, "白金", "黑曜石钛   /   香槟金镶边", 0xfffefa, 0xe4e3de, 0xfffcf5, 0x202328, 0x845725),
@@ -2790,7 +2790,7 @@ fn multi_monitor(gfx: &Rc<Gfx>, st: &mut State, dir: &std::path::Path, assets: &
             p.text(text, rect(x, y, width, size * 1.5), Ui::style(size, 600, rgb(color), Align::Left));
         };
         p.fill(p.area(), 0., rgb(0x111922));
-        label("CareyDesk   /   2.42", 36., 17., 520., 32., 0xf2f5f7);
+        label("CareyDesk   /   2.43", 36., 17., 520., 32., 0xf2f5f7);
         label("多屏适配    ·    原生离屏渲染", 1173., 22., 410., 23., 0xcacfd5);
         label("01     49 英寸    32:9     /     5120 × 1440       白金白羊智能延展     ·     三栏办公", 38., 78., 1100., 20., 0xe6c799);
         label("03     9:16    /    1080 × 1920", 1173., 78., 398., 20., 0xe6c799);

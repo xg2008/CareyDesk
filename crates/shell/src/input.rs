@@ -776,6 +776,11 @@ impl App {
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
+            Field::SyncPass => {
+                self.st.sync.pass_dirty = !self.st.draft(Field::SyncPass).is_empty();
+                self.st.sync.pass_feedback = if self.st.sync.pass_dirty { "已修改，请点确认".into() } else { String::new() };
+                self.dirty |= topic::VIEW;
+            }
             Field::Name | Field::CategoryAppFilter => self.dirty |= topic::VIEW,
             _ => {}
         }

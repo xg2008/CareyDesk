@@ -334,3 +334,96 @@ fn encrypted_topologies_survive_alternating_writes_and_stale_caches() {
         assert_eq!(restored.profiles.len(), 1);
     }
 }
+
+#[test]
+fn confirm_pass_persists_passphrase_and_resets_dirty_state() {
+    let dir = temp();
+    let path = dir.join(SECRET);
+    let cfg = Config::default();
+    let mut s = Settings { mode: Mode::Drive, folder: dir.clone(), last: "2026-12-30 21:00 · 网盘目录".into(), attempted: Some(100), ..Default::default() };
+    let look = util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+    let mut st = State::new(Config::default(), look);
+    st.drafts.insert(Field::SyncPass, TextBox::new("Carey-Secret-2026"));
+    st.sync.pass_dirty = true;
+    st.sync.reveal = true;
+    let pass = prepare_confirm(&mut st).unwrap();
+    assert_eq!(pass, "Carey-Secret-2026");
+    assert!(st.draft(Field::SyncPass).is_empty());
+    assert!(!st.sync.pass_dirty && !st.sync.reveal);
+
+    let (msg, plain) = run(&mut s, Command::ConfirmPass, &pass, "", &cfg, &path).unwrap();
+    assert_eq!(msg, "同步口令已确认并保存");
+    assert!(plain.is_none());
+    assert_eq!(s.last, Settings::default().last);
+    assert!(s.attempted.is_none());
+    assert_eq!(Credentials::read(&path).unwrap().passphrase, "Carey-Secret-2026");
+
+    // Re-confirming the equivalent passphrase keeps existing backup metadata intact.
+    s.last = "2026-12-31 12:00 · 网盘目录".into();
+    s.attempted = Some(200);
+    let (same_msg, _) = run(&mut s, Command::ConfirmPass, " carey-secret-2026 ", "", &cfg, &path).unwrap();
+    assert_eq!(same_msg, "同步口令已确认");
+    assert_eq!(s.last, "2026-12-31 12:00 · 网盘目录");
+    assert_eq!(s.attempted, Some(200));
+
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn confirm_pass_mouse_paste_without_enter_takes_effect_immediately() {
+    let dir = temp();
+    let path = dir.join(SECRET);
+    let cfg = Config::default();
+    let mut s = Settings { mode: Mode::Drive, folder: dir.clone(), ..Default::default() };
+    let look = util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+    let mut st = State::new(Config::default(), look);
+    // Simulate pasting via mouse/clipboard without ever pressing Enter.
+    st.drafts.entry(Field::SyncPass).or_default().insert("  Pasted-Key-2026  ");
+    st.sync.pass_dirty = true;
+    let pass = prepare_confirm(&mut st).unwrap();
+    run(&mut s, Command::ConfirmPass, &pass, "", &cfg, &path).unwrap();
+
+    // Subsequent backup with empty draft must immediately use the persisted passphrase.
+    run(&mut s, Command::Backup, "", "", &cfg, &path).unwrap();
+    let expected = dir.join(Passphrase::new("pasted-key-2026").unwrap().name().unwrap());
+    assert!(expected.is_file());
+    let (_, restored) = run(&mut s, Command::Restore, "", "", &cfg, &path).unwrap();
+    assert_eq!(restored.unwrap(), snapshot::export(&cfg).unwrap());
+
+    fs::remove_file(expected).unwrap();
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn confirm_pass_rejects_empty_and_invalid_with_explicit_feedback() {
+    let dir = temp();
+    let path = dir.join(SECRET);
+    let cfg = Config::default();
+    let mut s = Settings { mode: Mode::Drive, folder: dir.clone(), ..Default::default() };
+    run(&mut s, Command::ConfirmPass, "valid-pass", "", &cfg, &path).unwrap();
+    let before = fs::read(&path).unwrap();
+
+    for (bad, expected_err, expected_sub) in [
+        ("", "请输入同步口令", "请输入同步口令"),
+        ("   \t\r\n", "请输入同步口令", "请输入同步口令"),
+        ("line1\nline2", "同步口令不能包含换行或控制字符", "口令格式无效"),
+        ("bad\0null", "同步口令不能包含换行或控制字符", "口令格式无效"),
+    ] {
+        let look = util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+    let mut st = State::new(Config::default(), look);
+        st.drafts.insert(Field::SyncPass, TextBox::new(bad));
+        let err = prepare_confirm(&mut st).unwrap_err();
+        assert_eq!(err, expected_err, "{bad:?}");
+        assert_eq!(st.sync.pass_feedback, expected_sub, "{bad:?}");
+        assert_eq!(st.sync.saved.status, expected_err, "{bad:?}");
+        // Invalid draft is preserved so the user can edit it instead of being silently cleared.
+        assert_eq!(st.draft(Field::SyncPass), bad);
+        assert_eq!(run(&mut s, Command::ConfirmPass, bad, "", &cfg, &path), Err(expected_err));
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
+}

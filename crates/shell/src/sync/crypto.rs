@@ -23,6 +23,9 @@ impl Passphrase {
         if normalized.is_empty() {
             return Err("请输入同步口令");
         }
+        if normalized.chars().any(|c| c.is_control()) {
+            return Err("同步口令不能包含换行或控制字符");
+        }
         Ok(Self(normalized))
     }
 

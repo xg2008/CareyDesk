@@ -1737,11 +1737,23 @@ mod tests {
                             What::Settings(Page::Widgets) => assert!(buttons.iter().any(|s| matches!(s.act, Act::Submit(Field::CountdownDate)))),
                             What::Settings(Page::Sync) => {
                                 use crate::sync::Command;
-                                for command in [Command::Backup, Command::Restore, Command::Toggle, Command::Reveal, Command::Save] {
+                                for command in [Command::ConfirmPass, Command::Backup, Command::Restore, Command::Toggle, Command::Reveal, Command::Save] {
                                     assert!(buttons.iter().any(|s| matches!(s.act, Act::Sync(c) if c==command)));
                                 }
                                 assert_eq!(buttons.iter().filter(|s| matches!(s.act, Act::Sync(Command::Select(_)))).count(), 3);
                                 assert_eq!(buttons.iter().filter(|s| matches!(s.act, Act::Field(f) if f.secret())).count(), 2);
+                                let pass_field = buttons.iter().find(|s| matches!(s.act, Act::Field(Field::SyncPass))).unwrap();
+                                let reveal_btn = buttons.iter().find(|s| matches!(s.act, Act::Sync(Command::Reveal))).unwrap();
+                                let confirm_btn = buttons.iter().find(|s| matches!(s.act, Act::Sync(Command::ConfirmPass))).unwrap();
+                                assert_eq!(pass_field.role, Role::Field);
+                                assert_eq!(pass_field.detail, "同步口令");
+                                assert_eq!(reveal_btn.role, Role::Button);
+                                assert_eq!(confirm_btn.role, Role::Button);
+                                assert_eq!(confirm_btn.label, "确认");
+                                assert_eq!(confirm_btn.detail, "确认同步口令");
+                                assert!(pass_field.r.x >= 0.0 && pass_field.r.right() + 4.0 <= reveal_btn.r.x);
+                                assert!(reveal_btn.r.right() + 4.0 <= confirm_btn.r.x && confirm_btn.r.right() <= area.w + 0.01);
+                                assert!((pass_field.r.cy() - reveal_btn.r.cy()).abs() < 0.5 && (reveal_btn.r.cy() - confirm_btn.r.cy()).abs() < 0.5);
                             }
                             What::Settings(Page::Tools) => {
                                 assert_eq!(buttons.iter().filter(|s| matches!(s.act, Act::Set(_))).count(), 7);

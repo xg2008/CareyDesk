@@ -928,11 +928,24 @@ fn rows(l: &mut List, p: Page) {
             let s = &st.sync.draft;
             let saved = &st.sync.saved;
             l.section("端到端加密");
-            if let Some(q) = l.row("同步口令", "留空沿用本机口令", 424.) {
-                let hint = "输入个人专属同步口令（记住这一句即可跨机还原）";
-                l.ui.field(rect(q.right() - 424., q.cy() - 17., 354., 34.), Field::SyncPass, hint, None, 13.);
+            let pass_sub = if !st.sync.pass_feedback.is_empty() {
+                st.sync.pass_feedback.as_str()
+            } else if st.sync.pass_dirty {
+                "已修改，请点确认"
+            } else {
+                "留空沿用本机口令"
+            };
+            if let Some(q) = l.row("同步口令", pass_sub, 434.) {
+                let hint = "输入同步口令（记住即可跨机还原）";
+                l.ui.field(rect(q.right() - 434., q.cy() - 17., 296., 34.), Field::SyncPass, hint, None, 13.);
+                if let Some(s) = l.ui.out.spots.last_mut() {
+                    s.detail = "同步口令".into();
+                }
                 let label = if st.sync.reveal { "隐藏" } else { "显示" };
-                l.ui.button(rect(q.right() - 62., q.cy() - 16., 62., 32.), None, label, Kind::Normal, Act::Sync(Cmd::Reveal)).detail = "同步口令".into();
+                l.ui.button(rect(q.right() - 130., q.cy() - 16., 60., 32.), None, label, Kind::Normal, Act::Sync(Cmd::Reveal)).detail = "同步口令".into();
+                let confirm = l.ui.button(rect(q.right() - 62., q.cy() - 16., 62., 32.), None, "确认", Kind::Primary, Act::Sync(Cmd::ConfirmPass));
+                confirm.detail = "确认同步口令".into();
+                confirm.tip = Some("确认并保存同步口令".into());
             }
             if let Some(q) = l.row("备份位置", "自动模式优先使用网盘", 348.) {
                 let items = [("自动", Mode::Auto), ("仅网盘目录", Mode::Drive), ("仅私有 GitHub", Mode::Github)].map(|(name, m)| (name.to_string(), s.mode == m, Act::Sync(Cmd::Select(m))));

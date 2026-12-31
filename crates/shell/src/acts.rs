@@ -1111,7 +1111,8 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::SyncPass | Field::SyncRepo | Field::SyncBranch | Field::SyncPat | Field::SyncTime | Field::TopmostKey | Field::DesktopKey | Field::Name | Field::Font | Field::Github => {
+            Field::SyncPass => self.sync_action(crate::sync::Command::ConfirmPass),
+            Field::SyncRepo | Field::SyncBranch | Field::SyncPat | Field::SyncTime | Field::TopmostKey | Field::DesktopKey | Field::Name | Field::Font | Field::Github => {
                 self.set_field(None)
             }
             Field::CategoryNew => {

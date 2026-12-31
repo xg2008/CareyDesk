@@ -40,6 +40,7 @@ pub enum Mode {
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Command {
+    ConfirmPass,
     Save,
     Backup,
     Restore,
@@ -102,6 +103,8 @@ pub struct Panel {
     pub busy: bool,
     pub reveal: bool,
     pub choosing_folder: bool,
+    pub pass_dirty: bool,
+    pub pass_feedback: String,
 }
 impl State {
     pub fn sync_fields(&mut self) {
@@ -110,13 +113,26 @@ impl State {
         for (field, value) in [(Field::SyncRepo, &s.repo), (Field::SyncBranch, &s.branch), (Field::SyncTime, &s.time)] {
             self.drafts.insert(field, TextBox::new(value));
         }
+        self.sync.pass_feedback.clear();
         self.forget_sync_input();
     }
     pub fn forget_sync_input(&mut self) {
         self.sync.reveal = false;
+        self.sync.pass_dirty = false;
         self.drafts.remove(&Field::SyncPass);
         self.drafts.remove(&Field::SyncPat);
     }
+}
+
+pub(crate) fn prepare_confirm(st: &mut State) -> Result<String, Failure> {
+    let pass = st.draft(Field::SyncPass).to_owned();
+    if let Err(e) = Passphrase::new(&pass) {
+        st.sync.pass_feedback = if e == "请输入同步口令" { e.into() } else { "口令格式无效".into() };
+        st.sync.saved.status = e.into();
+        return Err(e);
+    }
+    st.forget_sync_input();
+    Ok(pass)
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -146,6 +162,19 @@ pub struct Outcome {
     result: Result<(&'static str, Option<Vec<u8>>), Failure>,
 }
 fn run(s: &mut Settings, action: Command, pass: &str, pat: &str, cfg: &Config, path: &Path) -> Result<(&'static str, Option<Vec<u8>>), Failure> {
+    if action == Command::ConfirmPass {
+        let checked = Passphrase::new(pass)?;
+        checked.name()?;
+        let mut creds = Credentials::read(path).unwrap_or_default();
+        let changed = !creds.passphrase.trim().eq_ignore_ascii_case(pass.trim());
+        if changed {
+            s.last = Settings::default().last;
+            s.attempted = None;
+        }
+        creds.passphrase = pass.to_owned();
+        creds.save(path)?;
+        return Ok((if changed { "同步口令已确认并保存" } else { "同步口令已确认" }, None));
+    }
     // Saving a disabled schedule must still work after a Windows profile change.
     if action == Command::Save && !s.daily && pass.is_empty() && pat.is_empty() {
         return Ok(("设置已保存", None));
@@ -227,6 +256,27 @@ impl App {
                 st.sync.draft.folder.clear();
                 return;
             }
+            Command::ConfirmPass => {
+                let pass = match prepare_confirm(st) {
+                    Ok(pass) => pass,
+                    Err(e) => {
+                        self.say("同步口令", e);
+                        return;
+                    }
+                };
+                if self.st.field == Some(Field::SyncPass) {
+                    self.set_field(None);
+                }
+                let mut s = self.st.sync.saved.clone();
+                let cfg = self.st.cfg.clone();
+                let link = self.link.clone();
+                self.st.sync.busy = true;
+                util::thread("profile-sync", move || {
+                    let result = run(&mut s, Command::ConfirmPass, &pass, "", &cfg, &file(SECRET));
+                    link.send(Msg::Synced(Box::new(Outcome { action: Command::ConfirmPass, settings: s, result })));
+                });
+                return;
+            }
             _ => (),
         }
         let mut s = st.sync.saved.clone();
@@ -277,7 +327,7 @@ impl App {
                 let cfg = snapshot::merge(&self.st.cfg, &bytes)?;
                 let backup = self.replace_profile(cfg).map_err(|_| "本地备份或写入失败，未应用还原")?;
                 Ok(format!("已从{label}还原，原配置备份在 {}", backup.display()))
-            } else if action == Command::Save {
+            } else if matches!(action, Command::Save | Command::ConfirmPass) {
                 Ok(label.into())
             } else {
                 settings.last = format!("{stamp} · {label}");
@@ -287,6 +337,16 @@ impl App {
                 Ok(format!("已备份到{label}"))
             }
         });
+        if action == Command::ConfirmPass {
+            self.st.sync.pass_dirty = false;
+            self.st.sync.pass_feedback = match &result {
+                Ok(_) => "同步口令已确认".into(),
+                Err(e) => (*e).into(),
+            };
+        } else if action == Command::Save && result.is_ok() {
+            self.st.sync.pass_dirty = false;
+            self.st.sync.pass_feedback.clear();
+        }
         if result.is_err() {
             settings = self.st.sync.saved.clone()
         }
@@ -297,7 +357,7 @@ impl App {
         if store::save(&file(PREFS), &settings).is_err() {
             settings.status.push_str("。本机同步设置写入失败")
         }
-        self.say("配置同步", &settings.status);
+        self.say(if action == Command::ConfirmPass { "同步口令" } else { "配置同步" }, &settings.status);
         self.st.sync.saved = settings;
         self.dirty |= topic::VIEW;
     }

@@ -296,7 +296,7 @@ fn rows(l: &mut List, p: Page) {
                             (g::EDIT, "重命名", Act::Open(What::RenameFence(i))),
                             (g::SETTINGS, "分区设置", Act::Open(What::Project(crate::project::Panel::Settings(i)))),
                             (if z.locked { g::LOCK } else { g::PIN }, "锁定或解锁位置", crate::fences::change(i, |z| z.locked ^= true)),
-                            (if z.collapsed { g::DOWN } else { g::UP }, "卷起或展开", crate::fences::change(i, |z| z.collapsed ^= true)),
+                            (if z.collapsed { g::DOWN } else { g::UP }, if z.collapsed { "展开收纳区" } else { "收纳为横条" }, Act::FenceStow(i)),
                         ] {
                             l.ui.icon_button(r.cut_right(38.0).center(32.0, 32.0), glyph, label, act).tip = Some(label.into());
                         }

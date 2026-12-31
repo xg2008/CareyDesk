@@ -104,6 +104,10 @@ pub fn run(args: &[String]) -> Result<()> {
         if name == "fences" {
             return fences(&gfx, &mut st, scale, args.get(1).map_or("out.png", String::as_str));
         }
+        if name == "fence-stow-review" {
+            smooth_core::i18n::set_lang(smooth_core::config::Lang::Zh, false);
+            return fence_stow_review(&gfx, &mut st, args.get(1).map_or("fence_stow_review.jpg", String::as_str));
+        }
         if name == "desktop-widgets" {
             pick(&mut st, "player-vinyl");
             st.cfg.widgets.clock_analog = has("analog");
@@ -759,6 +763,177 @@ fn fences(gfx: &Rc<Gfx>, st: &mut State, scale: f32, path: &str) -> Result<()> {
         view(p, st, ctx, &What::Project(crate::project::Panel::Settings(0)), r);
     })?;
     os::image::save_png(std::path::Path::new(path), &Pixels { w, h, bgra })
+}
+
+/// 4-panel native glass review collage (1600×1000) for fence stow button, macOS Genie mid-flight,
+/// compact minimized bars with marquee comparison, and full 3-group native glass context menu.
+fn fence_stow_review(gfx: &Rc<Gfx>, st: &mut State, path: &str) -> Result<()> {
+    use smooth_compose::painter::Align;
+    use smooth_core::config::{MaterialMode, MaterialTheme};
+
+    st.cfg.bar.material_mode = MaterialMode::Manual(MaterialTheme::TranslucentFrost);
+    st.pal = crate::tactile3d::palette(st.material());
+    st.cfg.converter.ring_enabled = true;
+    st.fence_undo_available = true;
+
+    let mut carey = crate::fences::new_zone("自研产品 · Carey 生态");
+    carey.id = "carey".into();
+    carey.width = 480.0;
+    carey.height = 340.0;
+    let demo_paths = [
+        r"D:\Demo\26-12-方舟-CareyDesk宣传素材",
+        r"D:\Demo\26-12-方舟-CareyDock主仓",
+        r"D:\Demo\26-12-方舟-CareyClash开源库",
+        r"D:\Demo\26-12-方舟-CareyMD",
+        r"D:\Demo\26-12-方舟-CareyDock验收",
+        r"D:\Demo\26-12-方舟-CareyDock整合包",
+    ];
+    for p in demo_paths {
+        carey.folder_paths.push(p.into());
+        st.fence_dirs.insert(p.into(), true);
+        st.fence_meta.insert(p.into(), crate::fences::FenceEntryMeta { is_dir: true, modified: 1700000000 });
+    }
+
+    let mut film_bar = crate::fences::new_zone("IP 与 AI 影视项目");
+    film_bar.id = "film".into();
+    film_bar.collapsed = true;
+    film_bar.width = 480.0;
+    film_bar.height = 360.0;
+
+    let mut normal_bar = crate::fences::new_zone("自研产品 · Carey 生态");
+    normal_bar.id = "normal-bar".into();
+    normal_bar.collapsed = true;
+    normal_bar.width = 480.0;
+
+    let mut long_bar = crate::fences::new_zone("26-12-方舟-玺罡文旅前端与PUR活动采购站核心界面设计、组件规范及4K宽屏全量联检归档工作区");
+    long_bar.id = "long-bar".into();
+    long_bar.collapsed = true;
+    long_bar.width = 480.0;
+
+    st.cfg.fences.zones = vec![carey, film_bar, normal_bar, long_bar];
+
+    let (w, h) = (1600u32, 1000u32);
+    let ctx = Ctx { apps: 0, monitor: 1, w: 1600.0, h: 1000.0 };
+    let pal = st.pal;
+    let sh = &gfx.shared;
+
+    let bgra = gfx.offscreen(w, h, 1.0, |p| {
+        // Rich liquid-glass desktop backdrop so translucent frosted panels stand out cleanly.
+        p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x0d1b32)), (0.48, rgb(0x1e3256)), (1.0, rgb(0x3a2a54))], true);
+        p.fill_gradient(rect(0.0, 0.0, 1600.0, 1000.0), 0.0, &[(0.0, rgb(0x285680).alpha(0.32)), (0.5, rgb(0x6d3f75).alpha(0.20)), (1.0, rgb(0x11192d).alpha(0.45))], false);
+        // Subtle 2×2 review grid dividers.
+        p.line((800.0, 16.0), (800.0, 984.0), 1.0, Color::WHITE.alpha(0.18));
+        p.line((16.0, 500.0), (1584.0, 500.0), 1.0, Color::WHITE.alpha(0.18));
+
+        let badge = |p: &Painter, x: f32, y: f32, num: &str, title: &str| {
+            let pill = rect(x, y, 28.0, 22.0);
+            p.fill(pill, 11.0, pal.accent.alpha(0.88));
+            p.text(num, pill, Ui::style(12.0, 700, pal.on_accent, Align::Center));
+            p.text(title, rect(x + 36.0, y, 720.0, 22.0), Ui::style(14.0, 650, Color::WHITE.alpha(0.95), Align::Left));
+        };
+
+        // ── Panel 1: Expanded fence showing top-right Stow button ────────────────────────
+        badge(p, 28.0, 20.0, "01", "展开态收纳区 · 右上角新增收纳按钮（悬停提示“收纳为横条”）");
+        let p1_rect = rect(148.0, 78.0, 504.0, 344.0);
+        draw_glass(p, pal, p1_rect, 22.0);
+        p.inner(p1_rect, |p| crate::fences::draw_with_state(&mut Ui::new(p, st, ctx), 0, None, 0.0, false));
+        // Subtle accent focus ring around the new Stow button + native tooltip preview.
+        let stow_ring = rect(p1_rect.right() - 40.0, p1_rect.y + 8.0, 30.0, 30.0);
+        p.stroke(stow_ring.inset(-3.0, -3.0), 10.0, 2.0, pal.accent);
+        let tip_what = What::Tip("收纳为横条".into());
+        let tip_sz = views::size(st, sh, ctx, &tip_what);
+        let tip_r = rect(stow_ring.right() - tip_sz.0, stow_ring.bottom() + 8.0, tip_sz.0, tip_sz.1);
+        draw_glass(p, pal, tip_r, 8.0);
+        view(p, st, ctx, &tip_what, tip_r);
+
+        // ── Panel 2: macOS Genie stow animation frozen at t = 0.45 ───────────────────────
+        badge(p, 828.0, 20.0, "02", "macOS 神奇收纳动画中段定格（t = 0.45 · 向上吸入 + 底边收窄 + 渐隐）");
+        let p2_origin = rect(948.0, 78.0, 504.0, 344.0);
+        // Ghost outline of original expanded footprint for clear before/mid comparison.
+        p.stroke(p2_origin, 22.0, 1.2, Color::WHITE.alpha(0.24));
+        p.text("原展开态轮廓（504 × 344 DIP）", rect(p2_origin.x, p2_origin.bottom() - 26.0, p2_origin.w, 20.0), Ui::style(11.5, 400, Color::WHITE.alpha(0.55), Align::Center));
+        let genie_mid = crate::fences::sample_genie(crate::fences::StowDirection::Stow, 0.45, p2_origin.h, crate::fences::STOW_HEIGHT, false);
+        p.inner(p2_origin, |p| crate::fences::draw_with_state(&mut Ui::new(p, st, ctx), 0, Some(genie_mid), 0.0, true));
+        // Downward/upward pinch callout metrics.
+        let metrics = format!(
+            "t = 0.45   ·   当前高度 {:.0} DIP   ·   底边收窄 {:.1}%   ·   内容透明度 {:.0}%   ·   纵向压缩 {:.0}%",
+            genie_mid.height,
+            genie_mid.bottom_inset_ratio * 100.0,
+            genie_mid.content_opacity * 100.0,
+            genie_mid.content_scale_y * 100.0
+        );
+        let metric_bar = rect(864.0, 444.0, 672.0, 30.0);
+        p.fill(metric_bar, 15.0, Color::BLACK.alpha(0.32));
+        p.stroke(metric_bar, 15.0, 1.0, Color::WHITE.alpha(0.18));
+        p.text(&metrics, metric_bar, Ui::style(12.0, 500, pal.accent, Align::Center));
+
+        // ── Panel 3: Compact minimized bars + long-title Marquee (t=0.0s vs t=2.5s) ─────
+        badge(p, 28.0, 520.0, "03", "最小化仅主题细横条 · 普通标题与超长标题滚动播放对比（Marquee）");
+        let bar_x = 148.0;
+        let bar_w = 504.0;
+        let bar_h = crate::fences::STOW_HEIGHT;
+        let long_title = &st.cfg.fences.zones[3].title;
+        let viewport_w = crate::fences::stowed_title_rect(bar_w, bar_h).w;
+        let long_w = sh.measure(long_title, 13.5, 600, None).0;
+        let m0 = crate::fences::sample_marquee(long_w, viewport_w, 0.0, false, true);
+        let m25 = crate::fences::sample_marquee(long_w, viewport_w, 2.5, false, true);
+
+        let bars = [
+            (586.0, 2usize, 0.0f32, "普通标题细横条（未溢出 · 0 额外重绘，仅保留主题与轻量展开按钮）"),
+            (704.0, 3usize, m0.offset, "超长标题细横条 · t = 0.0s（起始停顿 1.2s，offset = 0.0 DIP，严格裁剪）"),
+            (822.0, 3usize, m25.offset, "超长标题细横条 · t = 2.5s（36 DIP/s 平滑滚动，绝不压到右侧展开按钮）"),
+        ];
+        for (y, zone_idx, offset, caption) in bars {
+            p.text(caption, rect(bar_x, y - 24.0, 620.0, 20.0), Ui::style(12.5, 500, Color::WHITE.alpha(0.84), Align::Left));
+            let br = rect(bar_x, y, bar_w, bar_h);
+            draw_glass(p, pal, br, bar_h * 0.5);
+            p.inner(br, |p| crate::fences::draw_with_state(&mut Ui::new(p, st, ctx), zone_idx, None, offset, false));
+        }
+        let m_info = format!("文本宽度 {:.0} DIP  >  安全视口 {:.0} DIP  ·  t=2.5s 偏移 {:.1} DIP  ·  悬停即暂停", long_w, viewport_w, m25.offset);
+        let info_bar = rect(112.0, 916.0, 576.0, 30.0);
+        p.fill(info_bar, 15.0, Color::BLACK.alpha(0.32));
+        p.stroke(info_bar, 15.0, 1.0, Color::WHITE.alpha(0.18));
+        p.text(&m_info, info_bar, Ui::style(12.0, 500, pal.accent, Align::Center));
+
+        // ── Panel 4: Right-click on minimized bar -> full 3-group native glass menu ──────
+        badge(p, 828.0, 520.0, "04", "最小化横条右键 · 完整三组原生玻璃菜单（视图收纳 / 智能整理 / 快捷管理）");
+        let p4_bar = rect(912.0, 554.0, 504.0, bar_h);
+        draw_glass(p, pal, p4_bar, bar_h * 0.5);
+        p.inner(p4_bar, |p| crate::fences::draw_with_state(&mut Ui::new(p, st, ctx), 1, None, 0.0, false));
+        // Subtle right-click indicator on the bar.
+        let click_pt = (p4_bar.x + 178.0, p4_bar.cy() + 4.0);
+        p.circle(click_pt.0, click_pt.1, 6.0, pal.accent.alpha(0.35));
+        p.circle(click_pt.0, click_pt.1, 2.8, pal.accent);
+
+        let menu_what = What::Menu(Menu::Fence(1));
+        let menu_sz = views::size(st, sh, ctx, &menu_what);
+        let menu_r = rect(click_pt.0 + 4.0, p4_bar.bottom() + 8.0, menu_sz.0, menu_sz.1);
+        draw_glass(p, pal, menu_r, views::radius(&menu_what, menu_r.h));
+        view(p, st, ctx, &menu_what, menu_r);
+
+        // Right-side clean group annotations beside the menu for quick visual review.
+        let anno_x = menu_r.right() + 20.0;
+        let groups = [
+            (menu_r.y + 42.0, "第一组 · 视图与收纳", "单区展开/收纳 + 整体波浪收纳/展开"),
+            (menu_r.y + 148.0, "第二组 · 智能整理与兜底", "YY-MM-前缀规范 + 快照无损撤销"),
+            (menu_r.y + 276.0, "第三组 · 快捷管理", "重命名 / 排序 / 锁定 / 文件管理器 / 新建"),
+        ];
+        for (gy, head, sub) in groups {
+            p.line((menu_r.right() + 6.0, gy + 10.0), (anno_x - 4.0, gy + 10.0), 1.0, pal.accent.alpha(0.6));
+            p.text(head, rect(anno_x, gy - 4.0, 260.0, 18.0), Ui::style(12.5, 650, pal.accent, Align::Left));
+            p.text(sub, rect(anno_x, gy + 16.0, 260.0, 18.0), Ui::style(11.0, 400, Color::WHITE.alpha(0.75), Align::Left));
+        }
+    })?;
+
+    let out_path = std::path::Path::new(path);
+    if let Some(parent) = out_path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if out_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg")) {
+        os::image::save_jpg(out_path, &Pixels { w, h, bgra }, 0.88)
+    } else {
+        os::image::save_png(out_path, &Pixels { w, h, bgra })
+    }
 }
 
 fn gallery(gfx: &Rc<Gfx>, st: &State, scale: f32, path: &str) -> Result<()> {

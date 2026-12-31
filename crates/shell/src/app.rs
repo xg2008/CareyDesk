@@ -58,6 +58,8 @@ pub enum Tick {
     Cover,
     Tip,
     FenceTip,
+    FenceAnim,
+    FenceMarquee,
     /// The pointer left a preview.
     Unhover,
     /// Nothing has come of what was started.
@@ -184,7 +186,7 @@ pub struct App {
     lyric_index: Option<usize>,
     pub unsaved: Unsaved,
     lister: wins::Lister,
-    walls: HashMap<isize, Rc<Bitmap>>,
+    pub(crate) walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
     /// When T3 Code last wrote something.
@@ -218,7 +220,7 @@ pub struct App {
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
     pub game: bool,
-    visible: bool,
+    pub(crate) visible: bool,
     listening: bool,
     used: (String, i64),
     /// The last notification shown, and when.
@@ -340,6 +342,7 @@ impl App {
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
+        st.fence_undo_available = crate::fence_organize::snapshot_exists(&file(crate::fence_organize::SNAPSHOT_FILE));
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start_with_feedback(link.post(Msg::Track), link.post(Msg::Players), link.post(Msg::Rate)),
@@ -654,6 +657,17 @@ impl App {
             self.at(Tick::Pill, t);
         }
         let dance = self.visible && !self.game && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
+        let need_marquee = self.visible
+            && self.covered.is_empty()
+            && self.st.cfg.fences.enabled
+            && self.st.cfg.look.marquee
+            && !self.motion.reduced
+            && self.widgets.has_overflowing_stowed_bar(&self.gfx.shared, &self.st);
+        if need_marquee && !self.waiting(Tick::FenceMarquee) {
+            self.after(Tick::FenceMarquee, 60);
+        } else if !need_marquee {
+            self.cancel(Tick::FenceMarquee);
+        }
         if dance != self.listening {
             self.listening = dance;
             if dance {
@@ -814,6 +828,8 @@ impl App {
             Tick::Cover => taskbar::cover(),
             Tick::Tip => self.show_tip(),
             Tick::FenceTip => self.show_fence_tip(),
+            Tick::FenceAnim => self.step_fence_animations(),
+            Tick::FenceMarquee => self.step_fence_marquee(),
             Tick::Unhover => {
                 if self.soft && !matches!(self.panel(), Some(What::PowerDialog(crate::energy::Dialog::Warning))) {
                     self.close(false);
@@ -1219,10 +1235,11 @@ impl App {
                     }
                 }
             }
-            Msg::Folders(folders, dirs) => {
+            Msg::Folders(folders, dirs, meta) => {
                 self.folder_scan = false;
-                if st.folders != folders || st.fence_dirs != dirs {
+                if st.folders != folders || st.fence_dirs != dirs || st.fence_meta != meta {
                     st.fence_dirs = dirs;
+                    st.fence_meta = meta;
                     st.folders = folders;
                     self.dirty |= topic::LISTS;
                 }

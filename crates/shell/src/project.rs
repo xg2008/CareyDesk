@@ -380,6 +380,7 @@ impl App {
         });
         self.st.folders.clear();
         self.st.fence_dirs.clear();
+        self.st.fence_meta.clear();
         self.after(Tick::Folders, 0);
         match result {
             Ok(()) => self.say("项目分区已更新", ""),

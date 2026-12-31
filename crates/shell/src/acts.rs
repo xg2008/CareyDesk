@@ -127,6 +127,30 @@ impl App {
                 *page = if next { page.saturating_add(1) } else { page.saturating_sub(1) };
                 self.dirty |= topic::LISTS;
             }
+            Act::FenceStow(i) => self.toggle_fence_stow(i),
+            Act::FenceStowAll(stowed) => self.stow_all_fences(stowed),
+            Act::FenceOrganize => self.organize_fences_action(),
+            Act::FenceUndoOrganize => self.undo_organize_fences_action(),
+            Act::FenceSort(i, sort) => {
+                self.st.fence_pages.insert(i, 0);
+                self.set(move |c| {
+                    if let Some(z) = c.fences.zones.get_mut(i) {
+                        z.sort = sort;
+                    }
+                });
+            }
+            Act::FenceOpenFolder(i) => {
+                let desktop = crate::project::desktop().ok();
+                if let Some(target) = self.st.cfg.fences.zones.get(i).and_then(|z| crate::fences::open_target(z, desktop.as_deref())) {
+                    self.expect();
+                    self.close(false);
+                    util::thread("fence-open-folder", move || {
+                        tools::launch_files(Some(&target));
+                    });
+                } else {
+                    self.say("无法打开目录", "当前收纳区尚未关联有效目录");
+                }
+            }
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
                 if matches!(m, Menu::Clash) {
@@ -139,8 +163,10 @@ impl App {
                 if matches!(m, Menu::Players | Menu::Cloud) {
                     jobs::apps(&self.link);
                 }
-                let nested =
-                    matches!(m, Menu::Players | Menu::Cloud | Menu::InstallCatalogApp(_) | Menu::Material | Menu::DrawerTile(_) | Menu::Group(_) | Menu::AppGroup(_) | Menu::Bind(_) | Menu::Plans);
+                let nested = matches!(
+                    m,
+                    Menu::Players | Menu::Cloud | Menu::InstallCatalogApp(_) | Menu::Material | Menu::DrawerTile(_) | Menu::Group(_) | Menu::AppGroup(_) | Menu::Bind(_) | Menu::Plans | Menu::FenceSort(_)
+                );
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y);
                 if nested {
                     if let Some(p) = &mut self.shown.menu {

@@ -620,6 +620,15 @@ pub struct WeatherCfg {
     pub units: Units,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FenceSort {
+    #[default]
+    Name,
+    Modified,
+    Kind,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DesktopFenceZone {
@@ -655,6 +664,8 @@ pub struct DesktopFenceZone {
     pub collapsed: bool,
     #[serde(default)]
     pub locked: bool,
+    #[serde(default)]
+    pub sort: FenceSort,
     #[serde(default = "zone_icon_size")]
     pub icon_size: u16,
     /// Virtual shortcuts, preserved when temporarily bound to a directory.
@@ -693,6 +704,7 @@ impl Default for DesktopFenceZone {
             height: zone_height(),
             collapsed: false,
             locked: false,
+            sort: FenceSort::default(),
             icon_size: zone_icon_size(),
             entries: vec![],
             rules: vec![],

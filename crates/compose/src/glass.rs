@@ -375,6 +375,18 @@ impl Glass {
         self.fade_until.set(None);
         self.root.SetIsVisible(false)
     }
+    /// Toggle the compositor's rectangular glass chrome while keeping `content` visible,
+    /// allowing custom curved silhouettes (such as Genie stow/expand) to paint cleanly.
+    pub fn set_chrome_visible(&self, visible: bool) -> Result<()> {
+        self.backdrop.SetIsVisible(visible)?;
+        self.tint.SetIsVisible(visible)?;
+        self.shadow.SetIsVisible(visible)?;
+        self.rim.SetIsVisible(visible)?;
+        if let Some(f) = &*self.frost.borrow() {
+            f.SetIsVisible(visible)?;
+        }
+        Ok(())
+    }
     /// Give way a little under the finger.
     pub fn press(&self, down: bool, on: Option<Spring>) -> Result<()> {
         if self.pressed.replace(down) == down {

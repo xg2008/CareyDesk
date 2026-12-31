@@ -126,7 +126,7 @@ fn copy(from: &Value, to: &mut Value) -> Result<(), Failure> {
     }
     for zone in to["fences"]["zones"].as_array_mut().ok_or(INVALID)? {
         zone.as_object_mut().ok_or(INVALID)?.retain(|k, _| {
-            matches!(k.as_str(), "id" | "title" | "excluded" | "placed" | "x" | "y" | "width" | "height" | "collapsed" | "locked" | "icon_size" | "entries" | "display_names" | "rules")
+            matches!(k.as_str(), "id" | "title" | "excluded" | "placed" | "x" | "y" | "width" | "height" | "collapsed" | "locked" | "sort" | "icon_size" | "entries" | "display_names" | "rules")
         });
     }
     Ok(())

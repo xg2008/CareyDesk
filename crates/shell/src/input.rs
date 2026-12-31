@@ -1211,6 +1211,12 @@ impl App {
     }
     /// Asked for by a screen reader.
     pub fn asked(&mut self, h: isize, id: usize, what: Ask) {
+        if let Some(spot_idx) = crate::uia::decode_tile(id) {
+            if let Some((act, at)) = self.widgets.uia_action(h, spot_idx) {
+                self.act(act, at);
+            }
+            return;
+        }
         let Some((slot, place)) = crate::uia::decode(id) else { return };
         let Some(n) = self.index(h) else { return };
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };

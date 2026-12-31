@@ -23,6 +23,7 @@ pub enum Purpose {
     MoveRoot(String, bool),
     Profile(bool),
     SyncFolder,
+    #[allow(dead_code)]
     Fence(String),
 }
 

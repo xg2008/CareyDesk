@@ -48,6 +48,8 @@ struct Tile {
     scale: f32,
     ctx: Ctx,
     bounds: Rect,
+    radius_dip: f32,
+    chrome_hidden: bool,
     spots: Vec<Spot>,
     layer: Layer,
     glass: Glass,
@@ -60,6 +62,7 @@ impl Drop for Tile {
         if matches!(self.content, Content::Fence(_)) {
             crate::drop::refuse(self.window.0);
         }
+        crate::uia::forget(self.window.0);
         // Disconnect composition on the UI thread while the target HWND still exists.
         let _ = self.target.Close();
     }
@@ -67,9 +70,9 @@ impl Drop for Tile {
 
 impl Tile {
     fn new(gfx: &Rc<Gfx>, ctx: Ctx, k: f32, item: &DesktopWidgetPlacement, bounds: Rect) -> Result<Self> {
-        Self::create(gfx, ctx, k, Content::Widget(item.kind, item.size), bounds)
+        Self::create(gfx, ctx, k, Content::Widget(item.kind, item.size), bounds, 22.0)
     }
-    fn create(gfx: &Rc<Gfx>, ctx: Ctx, k: f32, content: Content, bounds: Rect) -> Result<Self> {
+    fn create(gfx: &Rc<Gfx>, ctx: Ctx, k: f32, content: Content, bounds: Rect, radius_dip: f32) -> Result<Self> {
         let h = unsafe {
             CreateWindowExW(DESKTOP_EX_STYLE, win::CLASS, None, WS_POPUP, bounds.x as i32, bounds.y as i32, bounds.w as i32, bounds.h as i32, None, None, Some(GetModuleHandleW(None)?.into()), None)?
         };
@@ -79,7 +82,7 @@ impl Tile {
             let on = 1i32;
             let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, (&on as *const i32).cast(), 4);
         }
-        let radius = 22.0 * k;
+        let radius = radius_dip * k;
         win::region(window.0, &[(0, 0, bounds.w as i32, bounds.h as i32, radius as i32)]);
         let target = unsafe { gfx.compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(h, false)? };
         let glass = Glass::new(gfx, (bounds.w, bounds.h))?;
@@ -91,7 +94,7 @@ impl Tile {
         if matches!(content, Content::Fence(_)) {
             crate::drop::accept(window.0);
         }
-        Ok(Self { content, scale: k, ctx, bounds, spots: vec![], layer, glass, target, window })
+        Ok(Self { content, scale: k, ctx, bounds, radius_dip, chrome_hidden: false, spots: vec![], layer, glass, target, window })
     }
     fn style(&self, gfx: &Rc<Gfx>, st: &State, screen: &Overlay, wall: Option<&Rc<Bitmap>>) -> Result<()> {
         // Wallpaper brushes on the full overlay have monitor-sized coordinates.
@@ -108,16 +111,27 @@ impl Tile {
             self.glass.style(style, &st.pal)
         }
     }
+    fn set_chrome_hidden(&mut self, hidden: bool) -> Result<()> {
+        if self.chrome_hidden != hidden {
+            self.glass.set_chrome_visible(!hidden)?;
+            self.chrome_hidden = hidden;
+        }
+        Ok(())
+    }
     fn paint(&mut self, st: &State) -> Result<()> {
+        self.paint_with(st, None, 0.0)
+    }
+    fn paint_with(&mut self, st: &State, genie: Option<fences::GenieFrame>, marquee_offset: f32) -> Result<()> {
         let (w, h) = match self.content {
             Content::Widget(k, size) => view::size(k, size),
             Content::Fence(_) => (self.bounds.w / self.scale, self.bounds.h / self.scale),
         };
+        let draw_surface_glass = genie.is_some();
         self.layer.paint(w, h, self.scale, |p| {
             let mut ui = Ui::new(p, st, self.ctx);
             match self.content {
                 Content::Widget(k, size) => view::draw(&mut ui, k, size),
-                Content::Fence(i) => fences::draw(&mut ui, i),
+                Content::Fence(i) => fences::draw_with_state(&mut ui, i, genie, marquee_offset, draw_surface_glass),
             }
             self.spots = ui.out.spots;
         })
@@ -126,9 +140,13 @@ impl Tile {
         self.spots.iter().position(|s| s.r.contains(x as f32 / self.scale, y as f32 / self.scale))
     }
     fn place(&mut self, r: Rect) -> Result<()> {
-        let resized = (r.w, r.h) != (self.bounds.w, self.bounds.h);
+        self.place_radius(r, self.radius_dip)
+    }
+    fn place_radius(&mut self, r: Rect, radius_dip: f32) -> Result<()> {
+        let resized = (r.w, r.h) != (self.bounds.w, self.bounds.h) || (radius_dip - self.radius_dip).abs() > 0.1;
+        self.radius_dip = radius_dip;
         if resized {
-            let radius = 22.0 * self.scale;
+            let radius = radius_dip * self.scale;
             self.glass.resize_overlay(r.w, r.h)?;
             self.glass.move_to(Shape { rect: rect(0.0, 0.0, r.w, r.h), radius }, None)?;
             win::region(self.window.0, &[(0, 0, r.w as i32, r.h as i32, radius as i32)]);
@@ -138,6 +156,58 @@ impl Tile {
         }
         self.bounds = r;
         Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct FenceAnim {
+    direction: fences::StowDirection,
+    started: std::time::Instant,
+    delay_ms: u64,
+    duration_ms: u64,
+    expanded_h: f32,
+    stowed_h: f32,
+    anim_bounds: Rect,
+    final_bounds: Rect,
+}
+
+impl FenceAnim {
+    fn sample(&self, now: std::time::Instant, reduced: bool) -> fences::GenieFrame {
+        if reduced {
+            return fences::sample_genie(self.direction, 1.0, self.expanded_h, self.stowed_h, true);
+        }
+        let elapsed_ms = now.saturating_duration_since(self.started).as_millis() as u64;
+        let t = if elapsed_ms <= self.delay_ms {
+            0.0
+        } else {
+            ((elapsed_ms - self.delay_ms) as f32 / self.duration_ms.max(1) as f32).clamp(0.0, 1.0)
+        };
+        fences::sample_genie(self.direction, t, self.expanded_h, self.stowed_h, false)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct FenceMarquee {
+    elapsed_s: f32,
+    last_step: std::time::Instant,
+    offset: f32,
+    overflow: f32,
+}
+
+impl Default for FenceMarquee {
+    fn default() -> Self {
+        Self { elapsed_s: 0.0, last_step: std::time::Instant::now(), offset: 0.0, overflow: 0.0 }
+    }
+}
+
+pub fn fence_right_click_menu(zone_idx: usize, collapsed: bool, hit_act: Option<&Act>) -> Menu {
+    if collapsed {
+        return Menu::Fence(zone_idx);
+    }
+    match hit_act {
+        Some(Act::Url(path)) if std::path::Path::new(path).is_dir() => Menu::Transfer(zone_idx, path.clone()),
+        Some(Act::Url(path)) => Menu::File(path.clone()),
+        _ => Menu::Fence(zone_idx),
     }
 }
 
@@ -156,6 +226,9 @@ pub struct DesktopWidgets {
     blank_click: Option<(isize, i32, i32, std::time::Instant)>,
     tiles: Vec<Tile>,
     hover: Option<(isize, usize)>,
+    hovered_fence_bar: Option<usize>,
+    fence_anims: HashMap<usize, FenceAnim>,
+    fence_marquees: HashMap<usize, FenceMarquee>,
     press: Option<Press>,
     restyle: bool,
     click: Option<(isize, i32, i32, std::time::Instant)>,
@@ -238,11 +311,19 @@ fn free_area(mut r: Rect, area: Rect, k: f32, used: &[Rect]) -> Rect {
 
 fn zone_rect(z: &smooth_core::config::DesktopFenceZone, area: Rect, k: f32) -> Rect {
     let w = (z.width.max(fences::MIN_W) * k).ceil().min(area.w);
-    let h = (if z.collapsed { fences::HEADER } else { z.height.max(fences::MIN_H) } * k).ceil().min(area.h);
+    let h = (if z.collapsed { fences::STOW_HEIGHT } else { z.height.max(fences::MIN_H) } * k).ceil().min(area.h);
     // A saved physical position has already been snapped at drag end.
     let grid = if z.placed { 0.0 } else { 12.0 * k };
     let (x, y) = snap_widget_rect(z.x, z.y, w, h, area, grid);
     rect(x.round(), y.round(), w, h)
+}
+
+fn zone_radius(z: &smooth_core::config::DesktopFenceZone) -> f32 {
+    if z.collapsed {
+        fences::STOW_HEIGHT * 0.5
+    } else {
+        22.0
+    }
 }
 
 fn resize(initial: Rect, edges: (i8, i8), delta: (f32, f32), k: f32) -> Rect {
@@ -313,6 +394,36 @@ impl DesktopWidgets {
     pub fn has(&self, kind: Widget) -> bool {
         self.tiles.iter().any(|t| matches!(t.content,Content::Widget(k,_) if k==kind))
     }
+    pub fn has_overflowing_stowed_bar(&self, sh: &smooth_compose::painter::Shared, st: &State) -> bool {
+        self.tiles.iter().any(|tile| {
+            let Content::Fence(i) = tile.content else { return false };
+            if self.hovered_fence_bar == Some(i) || self.fence_anims.contains_key(&i) {
+                return false;
+            }
+            let Some(zone) = st.cfg.fences.zones.get(i).filter(|z| z.collapsed) else { return false };
+            let bar_w = tile.bounds.w / tile.scale;
+            let bar_h = tile.bounds.h / tile.scale;
+            let viewport = fences::stowed_title_rect(bar_w, bar_h).w;
+            let text_w = sh.measure(&zone.title, 13.5, 600, None).0;
+            text_w > viewport + 1.0
+        })
+    }
+    pub fn uia_fences(&self, st: &State) -> Vec<(isize, String, Rect, f32, Vec<Spot>)> {
+        self.tiles
+            .iter()
+            .filter_map(|t| {
+                let Content::Fence(i) = t.content else { return None };
+                let title = st.cfg.fences.zones.get(i)?.title.clone();
+                Some((t.window.0, title, t.bounds, t.scale, t.spots.clone()))
+            })
+            .collect()
+    }
+    pub fn uia_action(&self, h: isize, spot_idx: usize) -> Option<(Act, At)> {
+        let t = self.tiles.iter().find(|t| t.window.0 == h)?;
+        let spot = t.spots.get(spot_idx)?;
+        let at = At { monitor: t.ctx.monitor, slot: Slot::Sheet, from: spot.r, x: spot.r.cx(), y: spot.r.cy() };
+        Some((spot.act.clone(), at))
+    }
     pub fn restyle(&mut self) {
         self.restyle = true;
     }
@@ -373,28 +484,54 @@ impl DesktopWidgets {
         }
         for (content, screen, r) in plan {
             self.tiles.retain(|t| t.content != content || (t.scale == screen.scale && t.ctx.monitor == screen.m.id));
+            let radius_dip = match content {
+                Content::Fence(i) => zones.get(i).map_or(22.0, zone_radius),
+                Content::Widget(..) => 22.0,
+            };
             if let Some(t) = self.tiles.iter_mut().find(|t| t.content == content) {
                 let moving = self.press.as_ref().is_some_and(|p| p.window == t.window.0);
-                let changed = !moving && t.bounds != r;
+                let animating = matches!(content, Content::Fence(i) if self.fence_anims.contains_key(&i));
+                if animating {
+                    if let Content::Fence(i) = content {
+                        let anim = self.fence_anims[&i];
+                        let frame = anim.sample(std::time::Instant::now(), false);
+                        t.place_radius(anim.anim_bounds, 22.0)?;
+                        t.set_chrome_hidden(true)?;
+                        t.paint_with(st, Some(frame), 0.0)?;
+                    }
+                    continue;
+                }
+                t.set_chrome_hidden(false)?;
+                let changed = !moving && (t.bounds != r || (t.radius_dip - radius_dip).abs() > 0.1);
                 if changed {
-                    t.place(r)?;
+                    t.place_radius(r, radius_dip)?;
                 }
                 if changed || self.restyle || t.layer.stale() {
                     t.style(gfx, st, screen, walls.get(&screen.m.id))?;
                 }
-                t.paint(st)?;
+                let offset = match content {
+                    Content::Fence(i) => self.fence_marquees.get(&i).map_or(0.0, |m| m.offset),
+                    Content::Widget(..) => 0.0,
+                };
+                t.paint_with(st, None, offset)?;
             } else {
                 let mut t = match content {
                     Content::Widget(kind, _) => Tile::new(gfx, screen.ctx, screen.scale, items.iter().find(|w| w.kind == kind).unwrap(), r)?,
-                    Content::Fence(_) => Tile::create(gfx, screen.ctx, screen.scale, content, r)?,
+                    Content::Fence(_) => Tile::create(gfx, screen.ctx, screen.scale, content, r, radius_dip)?,
                 };
                 t.style(gfx, st, screen, walls.get(&screen.m.id))?;
-                t.paint(st)?;
+                let offset = match content {
+                    Content::Fence(i) => self.fence_marquees.get(&i).map_or(0.0, |m| m.offset),
+                    Content::Widget(..) => 0.0,
+                };
+                t.paint_with(st, None, offset)?;
                 win::visible(t.window.0, true);
                 survive_show_desktop(hwnd(t.window.0));
                 self.tiles.push(t);
             }
         }
+        self.fence_anims.retain(|i, _| *i < zones.len());
+        self.fence_marquees.retain(|i, _| zones.get(*i).is_some_and(|z| z.collapsed));
         self.restyle = false;
         Ok(())
     }
@@ -411,10 +548,8 @@ impl App {
         let k = t.scale;
         match e {
             Ev::Release(_, Button::Right, ..) => {
-                let menu = match t.hit(x, y).map(|j| &t.spots[j].act) {
-                    Some(Act::Url(path)) if std::path::Path::new(path).is_dir() => Menu::Transfer(i, path.clone()),
-                    _ => Menu::Fence(i),
-                };
+                let hit_act = t.hit(x, y).map(|j| &t.spots[j].act);
+                let menu = fence_right_click_menu(i, z.collapsed, hit_act);
                 self.open_menu(What::Menu(menu), at.monitor, px, py);
             }
             Ev::Press(_, Button::Left, ..) => {
@@ -491,14 +626,7 @@ impl App {
                 } else if p.spot.is_none() && p.edges == (0, 0) {
                     let delay = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() };
                     if self.widgets.click.take().is_some_and(|(win, a, b, when)| win == h && (x - a).abs().max((y - b).abs()) <= (5.0 * k) as i32 && when.elapsed().as_millis() <= delay as u128) {
-                        let r = t.bounds;
-                        self.set(|c| {
-                            let z = &mut c.fences.zones[i];
-                            z.collapsed ^= true;
-                            z.placed = true;
-                            z.x = r.x;
-                            z.y = r.y;
-                        });
+                        self.toggle_fence_stow(i);
                     } else {
                         self.widgets.click = Some((h, x, y, Instant::now()));
                     }
@@ -508,6 +636,249 @@ impl App {
         }
         true
     }
+    pub fn toggle_fence_stow(&mut self, i: usize) {
+        let Some(z) = self.st.cfg.fences.zones.get(i).cloned() else { return };
+        let target_collapsed = !z.collapsed;
+        self.start_fence_transitions(vec![(i, 0)], target_collapsed);
+    }
+
+    pub fn stow_all_fences(&mut self, stowed: bool) {
+        let mut targets = Vec::new();
+        for (i, z) in self.st.cfg.fences.zones.iter().enumerate() {
+            if z.collapsed == stowed {
+                continue;
+            }
+            let r = self
+                .widgets
+                .tiles
+                .iter()
+                .find(|t| t.content == Content::Fence(i))
+                .map(|t| t.bounds)
+                .unwrap_or_else(|| rect(z.x, z.y, z.width, z.height));
+            targets.push((i, r));
+        }
+        if targets.is_empty() {
+            return;
+        }
+        let ordered = fences::wave_stagger_order(&targets);
+        self.start_fence_transitions(ordered, stowed);
+    }
+
+    fn start_fence_transitions(&mut self, plan: Vec<(usize, u64)>, target_collapsed: bool) {
+        let now = std::time::Instant::now();
+        let reduced = self.motion.reduced;
+        let direction = if target_collapsed { fences::StowDirection::Stow } else { fences::StowDirection::Expand };
+        let mut captured: Vec<(usize, f32, f32)> = Vec::new();
+
+        for &(i, delay_ms) in &plan {
+            let Some(z) = self.st.cfg.fences.zones.get(i) else { continue };
+            let tile_info = self.widgets.tiles.iter().find(|t| t.content == Content::Fence(i)).map(|t| (t.bounds, t.scale, t.ctx.monitor));
+            if let Some((bounds, k, mon)) = tile_info {
+                if !z.placed {
+                    captured.push((i, bounds.x, bounds.y));
+                }
+                if !reduced {
+                    let area = self.screens.iter().find(|s| s.m.id == mon).map(work).unwrap_or(rect(0.0, 0.0, 3840.0, 2160.0));
+                    let mut exp_z = z.clone();
+                    exp_z.collapsed = false;
+                    if !exp_z.placed {
+                        (exp_z.x, exp_z.y, exp_z.placed) = (bounds.x, bounds.y, true);
+                    }
+                    let mut stowed_z = exp_z.clone();
+                    stowed_z.collapsed = true;
+                    let expanded_r = zone_rect(&exp_z, area, k);
+                    let stowed_r = zone_rect(&stowed_z, area, k);
+                    let anim_bounds = rect(expanded_r.x, expanded_r.y, expanded_r.w, expanded_r.h.max(stowed_r.h));
+                    let final_bounds = if target_collapsed { stowed_r } else { expanded_r };
+                    self.widgets.fence_anims.insert(
+                        i,
+                        FenceAnim {
+                            direction,
+                            started: now,
+                            delay_ms,
+                            duration_ms: fences::STOW_DURATION_MS,
+                            expanded_h: expanded_r.h / k,
+                            stowed_h: fences::STOW_HEIGHT,
+                            anim_bounds,
+                            final_bounds,
+                        },
+                    );
+                }
+            }
+        }
+
+        let indices: Vec<usize> = plan.iter().map(|(i, _)| *i).collect();
+        self.set(move |c| {
+            for (i, x, y) in &captured {
+                if let Some(z) = c.fences.zones.get_mut(*i) {
+                    z.x = *x;
+                    z.y = *y;
+                    z.placed = true;
+                }
+            }
+            for &i in &indices {
+                if let Some(z) = c.fences.zones.get_mut(i) {
+                    z.collapsed = target_collapsed;
+                }
+            }
+        });
+        if !self.widgets.fence_anims.is_empty() {
+            self.after(Tick::FenceAnim, 0);
+        }
+        if target_collapsed {
+            self.after(Tick::FenceMarquee, 60);
+        }
+    }
+
+    pub fn step_fence_animations(&mut self) {
+        if self.widgets.fence_anims.is_empty() {
+            self.cancel(Tick::FenceAnim);
+            return;
+        }
+        let now = std::time::Instant::now();
+        let reduced = self.motion.reduced;
+        let mut finished = Vec::new();
+        let active_keys: Vec<usize> = self.widgets.fence_anims.keys().copied().collect();
+
+        for i in active_keys {
+            let Some(&anim) = self.widgets.fence_anims.get(&i) else { continue };
+            let frame = anim.sample(now, reduced);
+            let Some(tile) = self.widgets.tiles.iter_mut().find(|t| t.content == Content::Fence(i)) else {
+                finished.push(i);
+                continue;
+            };
+            if frame.settled {
+                let radius = self.st.cfg.fences.zones.get(i).map_or(22.0, zone_radius);
+                let _ = tile.set_chrome_hidden(false);
+                let _ = tile.place_radius(anim.final_bounds, radius);
+                if let Some(screen) = self.screens.iter().find(|s| s.m.id == tile.ctx.monitor) {
+                    let _ = tile.style(&self.gfx, &self.st, screen, self.walls.get(&screen.m.id));
+                }
+                let offset = self.widgets.fence_marquees.get(&i).map_or(0.0, |m| m.offset);
+                let _ = tile.paint_with(&self.st, None, offset);
+                finished.push(i);
+            } else {
+                let _ = tile.place_radius(anim.anim_bounds, 22.0);
+                let _ = tile.set_chrome_hidden(true);
+                let _ = tile.paint_with(&self.st, Some(frame), 0.0);
+            }
+        }
+        for i in finished {
+            self.widgets.fence_anims.remove(&i);
+        }
+        if self.widgets.fence_anims.is_empty() {
+            self.cancel(Tick::FenceAnim);
+            crate::uia::publish(self);
+            self.after(Tick::FenceMarquee, 60);
+        } else {
+            self.after(Tick::FenceAnim, 16);
+        }
+    }
+
+    pub fn step_fence_marquee(&mut self) {
+        if !self.visible || !self.covered.is_empty() || !self.st.cfg.look.marquee || self.motion.reduced || !self.st.cfg.fences.enabled {
+            self.cancel(Tick::FenceMarquee);
+            return;
+        }
+        let now = std::time::Instant::now();
+        let mut any_active = false;
+        for tile in &mut self.widgets.tiles {
+            let Content::Fence(i) = tile.content else { continue };
+            if self.widgets.fence_anims.contains_key(&i) {
+                continue;
+            }
+            let Some(zone) = self.st.cfg.fences.zones.get(i) else { continue };
+            if !zone.collapsed {
+                self.widgets.fence_marquees.remove(&i);
+                continue;
+            }
+            let bar_w = tile.bounds.w / tile.scale;
+            let bar_h = tile.bounds.h / tile.scale;
+            let viewport = fences::stowed_title_rect(bar_w, bar_h).w;
+            let text_w = self.gfx.shared.measure(&zone.title, 13.5, 600, None).0;
+            let hovered = self.widgets.hovered_fence_bar == Some(i);
+            let entry = self.widgets.fence_marquees.entry(i).or_insert_with(|| FenceMarquee { last_step: now, ..Default::default() });
+            let dt = now.saturating_duration_since(entry.last_step).as_secs_f32().min(0.2);
+            entry.last_step = now;
+            if !hovered {
+                entry.elapsed_s += dt;
+            }
+            let frame = fences::sample_marquee(text_w, viewport, entry.elapsed_s, hovered, true);
+            entry.overflow = frame.overflow;
+            if (entry.offset - frame.offset).abs() > 0.15 {
+                entry.offset = frame.offset;
+                let _ = tile.paint_with(&self.st, None, entry.offset);
+            }
+            if frame.active {
+                any_active = true;
+            }
+        }
+        if any_active {
+            self.after(Tick::FenceMarquee, 33);
+        } else {
+            self.cancel(Tick::FenceMarquee);
+        }
+    }
+
+    pub fn organize_fences_action(&mut self) {
+        let Ok(desktop_dir) = crate::project::desktop() else {
+            self.say("整理失败", "无法定位系统桌面目录");
+            return;
+        };
+        let snap_path = crate::app::file(crate::fence_organize::SNAPSHOT_FILE);
+        let ym = crate::fence_organize::current_ym(self.st.now);
+        let prefix = self.st.cfg.general.name.clone();
+        let mut fences_cfg = self.st.cfg.fences.clone();
+        match crate::fence_organize::organize_desktop(&mut fences_cfg, &desktop_dir, &snap_path, &ym, &prefix, self.st.now) {
+            Ok(report) => {
+                self.st.fence_undo_available = crate::fence_organize::snapshot_exists(&snap_path);
+                if report.classified == 0 && report.renamed == 0 && report.moved == 0 {
+                    if report.skipped.is_empty() {
+                        self.say("收纳区已整齐", "桌面暂无需要整理的散落项目");
+                    } else {
+                        self.say("整理完成", &format!("跳过 {} 项被占用或受保护文件", report.skipped.len()));
+                    }
+                    return;
+                }
+                self.set(move |c| c.fences = fences_cfg);
+                self.save();
+                self.st.folders.clear();
+                self.st.fence_dirs.clear();
+                self.st.fence_meta.clear();
+                self.after(Tick::Folders, 0);
+                let mut detail = format!("归类 {} 项（重命名 {}，移入 {}）", report.classified, report.renamed, report.moved);
+                if !report.skipped.is_empty() {
+                    detail.push_str(&format!("，安全跳过 {} 项", report.skipped.len()));
+                }
+                self.say("一键整理收纳区完成", &detail);
+            }
+            Err(e) => self.say("一键整理失败", &e),
+        }
+    }
+
+    pub fn undo_organize_fences_action(&mut self) {
+        let snap_path = crate::app::file(crate::fence_organize::SNAPSHOT_FILE);
+        let mut fences_cfg = self.st.cfg.fences.clone();
+        match crate::fence_organize::undo_organize(&mut fences_cfg, &snap_path) {
+            Ok(report) => {
+                self.st.fence_undo_available = crate::fence_organize::snapshot_exists(&snap_path);
+                self.set(move |c| c.fences = fences_cfg);
+                self.save();
+                self.st.folders.clear();
+                self.st.fence_dirs.clear();
+                self.st.fence_meta.clear();
+                self.after(Tick::Folders, 0);
+                let detail = if report.skipped.is_empty() {
+                    format!("已无损还原 {} 项文件与收纳布局", report.restored)
+                } else {
+                    format!("已还原 {} 项，跳过 {} 项", report.restored, report.skipped.len())
+                };
+                self.say("已撤销上次整理", &detail);
+            }
+            Err(e) => self.say("撤销整理失败", &e),
+        }
+    }
+
     pub fn show_fence_tip(&mut self) {
         let Some((win, index)) = self.widgets.hover else { return };
         let Some(tile) = self.widgets.tiles.iter().find(|t| t.window.0 == win) else { return };
@@ -524,6 +895,22 @@ impl App {
     }
 
     fn track_fence_tip(&mut self, e: &Ev) {
+        let bar_hover = match *e {
+            Ev::Move(h, ..) => self.widgets.tiles.iter().find_map(|t| match t.content {
+                Content::Fence(i) if t.window.0 == h && self.st.cfg.fences.zones.get(i).is_some_and(|z| z.collapsed) => Some(i),
+                _ => None,
+            }),
+            Ev::Leave(h) if self.widgets.tiles.iter().any(|t| t.window.0 == h && matches!(t.content, Content::Fence(_))) => None,
+            Ev::Lost => None,
+            _ => self.widgets.hovered_fence_bar,
+        };
+        if self.widgets.hovered_fence_bar != bar_hover {
+            let resumed = self.widgets.hovered_fence_bar.is_some() && bar_hover.is_none();
+            self.widgets.hovered_fence_bar = bar_hover;
+            if resumed {
+                self.after(Tick::FenceMarquee, 33);
+            }
+        }
         let hover = match *e {
             Ev::Move(h, x, y) if self.widgets.press.is_none() => {
                 self.widgets.tiles.iter().find(|t| t.window.0 == h && matches!(t.content, Content::Fence(_))).and_then(|t| t.hit(x, y).filter(|&j| t.spots[j].tip.is_some()).map(|j| (h, j)))
@@ -674,7 +1061,7 @@ mod tests {
             }
         }
         st.cfg.fences.zones.push(fences::new_zone("测试分区"));
-        let mut zone = Tile::create(&gfx, ctx, 1.25, Content::Fence(0), rect(0.0, 0.0, 400.0, 300.0))?;
+        let mut zone = Tile::create(&gfx, ctx, 1.25, Content::Fence(0), rect(0.0, 0.0, 400.0, 300.0), 22.0)?;
         for &preset in GlassPreset::ALL {
             st.pal = Palette::with_preset(true, st.accent, st.cfg.look.tint, preset);
             zone.glass.style(&style, &st.pal)?;
@@ -725,7 +1112,7 @@ mod tests {
         assert_eq!(resize(normal, (-1, 1), (25.0, 20.0), 1.25).right(), normal.right());
         z.collapsed = true;
         z.locked = true;
-        assert_eq!(zone_rect(z, area, 1.25).h, 55.0);
+        assert_eq!(zone_rect(z, area, 1.25).h, (fences::STOW_HEIGHT * 1.25).ceil());
         let path = std::env::temp_dir().join(format!("careydesk-fence-{}.toml", std::process::id()));
         cfg.save(&path).unwrap();
         let mut loaded = smooth_core::config::Config::load(&path);
@@ -767,5 +1154,51 @@ mod tests {
             assert!(used.iter().all(|q| r.right() <= q.x || q.right() <= r.x || r.bottom() <= q.y || q.bottom() <= r.y));
             used.push(r);
         }
+    }
+
+    #[test]
+    fn right_click_routes_stowed_bar_and_preserves_item_menus() {
+        let dir = std::env::temp_dir().join(fences::new_zone("rc-dir").id);
+        std::fs::create_dir(&dir).unwrap();
+        let dir_str = dir.to_string_lossy().into_owned();
+        let file_str = dir.join("note.txt").to_string_lossy().into_owned();
+        std::fs::write(&file_str, "hi").unwrap();
+
+        // Minimized bar always opens Menu::Fence regardless of spot hit.
+        assert_eq!(fence_right_click_menu(2, true, None), Menu::Fence(2));
+        assert_eq!(fence_right_click_menu(2, true, Some(&Act::FenceStow(2))), Menu::Fence(2));
+
+        // Expanded zone preserves folder transfer menu and file context menu, and opens Menu::Fence on header/blank.
+        assert_eq!(fence_right_click_menu(1, false, Some(&Act::Url(dir_str.clone()))), Menu::Transfer(1, dir_str));
+        assert_eq!(fence_right_click_menu(1, false, Some(&Act::Url(file_str.clone()))), Menu::File(file_str));
+        assert_eq!(fence_right_click_menu(1, false, None), Menu::Fence(1));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fence_anim_settles_with_zero_idle_and_respects_reduced_motion() {
+        let now = std::time::Instant::now();
+        let anim = FenceAnim {
+            direction: fences::StowDirection::Stow,
+            started: now - std::time::Duration::from_millis(500),
+            delay_ms: 35,
+            duration_ms: fences::STOW_DURATION_MS,
+            expanded_h: 360.0,
+            stowed_h: fences::STOW_HEIGHT,
+            anim_bounds: rect(0.0, 0.0, 480.0, 360.0),
+            final_bounds: rect(0.0, 0.0, 480.0, fences::STOW_HEIGHT),
+        };
+        let done = anim.sample(now, false);
+        assert!(done.settled);
+        assert_eq!(done.height, fences::STOW_HEIGHT);
+
+        let delayed = FenceAnim { started: now, delay_ms: 70, ..anim };
+        let before_start = delayed.sample(now, false);
+        assert!(!before_start.settled);
+        assert_eq!(before_start.height, 360.0);
+        let instant = delayed.sample(now, true);
+        assert!(instant.settled);
+        assert_eq!(instant.height, fences::STOW_HEIGHT);
     }
 }

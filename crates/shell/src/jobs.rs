@@ -29,7 +29,11 @@ pub enum Msg {
     WallImported(std::io::Result<()>),
     Selected(crate::pick::Purpose, Vec<String>),
     Converted(String, String, Option<String>),
-    Folders(std::collections::HashMap<String, Vec<String>>, std::collections::HashMap<String, bool>),
+    Folders(
+        std::collections::HashMap<String, Vec<String>>,
+        std::collections::HashMap<String, bool>,
+        std::collections::HashMap<String, crate::fences::FenceEntryMeta>,
+    ),
     CopiedIntoFence(usize, usize),
     Synced(Box<crate::sync::Outcome>),
     VideoProgress(u8),

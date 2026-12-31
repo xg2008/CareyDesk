@@ -465,6 +465,147 @@ impl<'a> Painter<'a> {
         let to = r(a.center(b.w as f32 * k, b.h as f32 * k));
         unsafe { self.dc.DrawBitmap(&img, Some(&to), opacity, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None) }
     }
+    /// Draw a macOS Genie-style curved glass silhouette whose bottom edge pinches inward smoothly.
+    #[allow(clippy::too_many_arguments)]
+    pub fn genie_glass(&self, a: Rect, header_h: f32, radius: f32, bottom_inset_ratio: f32, top_col: Color, bottom_col: Color, rim: Color, dark: bool) {
+        if a.w <= 2.0 || a.h <= 2.0 {
+            return;
+        }
+        let q = radius.min(a.w * 0.5).min(a.h * 0.5);
+        let pinch = (a.w * bottom_inset_ratio.clamp(0.0, 0.35) * 0.5).min((a.w - 2.0 * q).max(0.0) * 0.45);
+        let build = |r: Rect, r_rad: f32, p_in: f32| -> Option<ID2D1PathGeometry1> {
+            let rad = r_rad.min(r.w * 0.5).min(r.h * 0.5).max(1.0);
+            let neck_y = (r.y + header_h.min(r.h * 0.65)).max(r.y + rad);
+            let bot_y = r.bottom();
+            let bot_rad = rad.min(((r.w - 2.0 * p_in) * 0.5).max(1.0)).min(((bot_y - neck_y) * 0.5).max(rad.min(r.h * 0.5)));
+            let bl_x = r.x + p_in;
+            let br_x = r.right() - p_in;
+            let mid_y = neck_y + (bot_y - bot_rad - neck_y) * 0.52;
+            self.path(|s| unsafe {
+                // Start at top-left after corner arc
+                s.BeginFigure(v2(r.x + rad, r.y), D2D1_FIGURE_BEGIN_FILLED);
+                // Top edge
+                s.AddLine(v2(r.right() - rad, r.y));
+                // Top-right corner
+                s.AddArc(&D2D1_ARC_SEGMENT {
+                    point: v2(r.right(), r.y + rad),
+                    size: D2D_SIZE_F { width: rad, height: rad },
+                    rotationAngle: 0.0,
+                    sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                    arcSize: D2D1_ARC_SIZE_SMALL,
+                });
+                // Right header straight segment
+                if neck_y > r.y + rad + 0.5 {
+                    s.AddLine(v2(r.right(), neck_y));
+                }
+                // Right Genie S-curve inward to bottom-right
+                if bot_y - bot_rad > neck_y + 0.5 {
+                    s.AddBezier(&D2D1_BEZIER_SEGMENT {
+                        point1: v2(r.right(), mid_y),
+                        point2: v2(br_x, mid_y),
+                        point3: v2(br_x, bot_y - bot_rad),
+                    });
+                } else {
+                    s.AddLine(v2(br_x, bot_y - bot_rad));
+                }
+                // Bottom-right corner
+                s.AddArc(&D2D1_ARC_SEGMENT {
+                    point: v2(br_x - bot_rad, bot_y),
+                    size: D2D_SIZE_F { width: bot_rad, height: bot_rad },
+                    rotationAngle: 0.0,
+                    sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                    arcSize: D2D1_ARC_SIZE_SMALL,
+                });
+                // Bottom pinched edge
+                s.AddLine(v2(bl_x + bot_rad, bot_y));
+                // Bottom-left corner
+                s.AddArc(&D2D1_ARC_SEGMENT {
+                    point: v2(bl_x, bot_y - bot_rad),
+                    size: D2D_SIZE_F { width: bot_rad, height: bot_rad },
+                    rotationAngle: 0.0,
+                    sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                    arcSize: D2D1_ARC_SIZE_SMALL,
+                });
+                // Left Genie S-curve outward back to header
+                if bot_y - bot_rad > neck_y + 0.5 {
+                    s.AddBezier(&D2D1_BEZIER_SEGMENT {
+                        point1: v2(bl_x, mid_y),
+                        point2: v2(r.x, mid_y),
+                        point3: v2(r.x, neck_y),
+                    });
+                } else {
+                    s.AddLine(v2(r.x, neck_y));
+                }
+                if neck_y > r.y + rad + 0.5 {
+                    s.AddLine(v2(r.x, r.y + rad));
+                }
+                // Top-left corner
+                s.AddArc(&D2D1_ARC_SEGMENT {
+                    point: v2(r.x + rad, r.y),
+                    size: D2D_SIZE_F { width: rad, height: rad },
+                    rotationAngle: 0.0,
+                    sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                    arcSize: D2D1_ARC_SIZE_SMALL,
+                });
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            })
+        };
+        // Soft drop shadow following the pinched contour
+        for i in (1..=8).rev() {
+            let g = i as f32 * 1.9;
+            let sr = rect(a.x - g, a.y - g + 4.0, a.w + 2.0 * g, a.h + 2.0 * g);
+            if let (Some(geo), Some(b)) = (build(sr, q + g * 0.6, pinch * 0.92), self.brush(Color::BLACK.alpha(if dark { 0.026 } else { 0.011 }))) {
+                unsafe { self.dc.FillGeometry(&geo, &b, None) }
+            }
+        }
+        if let (Some(geo), Some(b)) = (build(a, q, pinch), self.gradient(&[(0.0, top_col), (1.0, bottom_col)], (a.x, a.y), (a.x, a.bottom()))) {
+            unsafe { self.dc.FillGeometry(&geo, &b, None) }
+        }
+        if let (Some(geo), Some(b)) = (build(a.inset(0.5, 0.5), (q - 0.5).max(1.0), pinch), self.brush(rim)) {
+            unsafe { self.dc.DrawGeometry(&geo, &b, 1.0, None) }
+        }
+    }
+    /// Draw inside `r` with a non-uniform scale around its top-center, plus optional layer opacity.
+    pub fn inner_transformed(&mut self, r: Rect, scale_x: f32, scale_y: f32, opacity: f32, draw: impl FnOnce(&mut Painter)) {
+        if opacity <= 0.01 || scale_x <= 0.01 || scale_y <= 0.01 || r.w <= 0.0 || r.h <= 0.0 {
+            return;
+        }
+        let cx = r.x + r.w * 0.5;
+        let top = r.y;
+        let base = Matrix3x2 {
+            M11: self.base.M11 * scale_x,
+            M12: self.base.M12,
+            M21: self.base.M21,
+            M22: self.base.M22 * scale_y,
+            M31: self.base.M31 + (cx - r.w * 0.5 * scale_x) * self.scale,
+            M32: self.base.M32 + top * self.scale,
+        };
+        let layer_pushed = if opacity < 0.995 {
+            let params = D2D1_LAYER_PARAMETERS1 {
+                contentBounds: D2D_RECT_F { left: f32::NEG_INFINITY, top: f32::NEG_INFINITY, right: f32::INFINITY, bottom: f32::INFINITY },
+                geometricMask: std::mem::ManuallyDrop::new(None),
+                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                maskTransform: Matrix3x2::identity(),
+                opacity: opacity.clamp(0.0, 1.0),
+                opacityBrush: std::mem::ManuallyDrop::new(None),
+                layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+            };
+            unsafe {
+                self.dc.PushLayer(&params, None);
+            }
+            true
+        } else {
+            false
+        };
+        let mut p = Painter::new(self.dc, self.gfx, base, self.scale, (r.w, r.h));
+        p.seen = rect(0.0, 0.0, r.w, r.h);
+        draw(&mut p);
+        drop(p);
+        if layer_pushed {
+            unsafe { self.dc.PopLayer() }
+        }
+        unsafe { self.dc.SetTransform(&self.base) }
+    }
     /// Draw inside `r` as if it were a painter of its own.
     pub fn inner(&mut self, r: Rect, draw: impl FnOnce(&mut Painter)) {
         let base = Matrix3x2 { M31: self.base.M31 + r.x * self.scale, M32: self.base.M32 + r.y * self.scale, ..self.base };

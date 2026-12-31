@@ -13,6 +13,7 @@ struct Item {
     label: String,
     act: Act,
     bad: bool,
+    disabled: bool,
 }
 const ROW: f32 = 34.0;
 const GAP: f32 = 9.0;
@@ -28,8 +29,9 @@ pub fn question(st: &State, id: &str) -> String {
     tr("Uninstall {}?").replace("{}", &name)
 }
 fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
-    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
-    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
+    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false, disabled: false });
+    let dis = |glyph, label: &str| Some(Item { glyph, label: label.into(), act: Act::None, bad: false, disabled: true });
+    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true, disabled: false });
     match m {
         Menu::Group(id) | Menu::AppGroup(id) => {
             let mut v = vec![i(g::ADD, "新建分类并移入", Act::Open(What::DrawerEdit(id.clone(), true)))];
@@ -43,26 +45,37 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::Layout | Menu::Bind(_) | Menu::Plans => crate::arrange::menu(st, m).into_iter().map(|(glyph, label, act)| i(glyph, &label, act)).collect(),
         Menu::Transfer(n, path) => vec![i(g::FOLDER, "转移到其他分区", Act::Open(What::Project(crate::project::Panel::Targets(*n, path.clone()))))],
         Menu::Fence(index) => {
-            use crate::fences::{change, remove};
+            use crate::fences::change;
             let n = *index;
             let Some(z) = st.cfg.fences.zones.get(n) else { return vec![] };
-            let mut items = vec![
-                i(g::ADD, "新增分区", Act::AddFence),
-                i(g::EDIT, "重命名", Act::Open(What::RenameFence(n))),
-                i(g::LOCK, if z.locked { "解锁位置" } else { "锁定位置" }, change(n, |z| z.locked ^= true)),
-                i(g::SETTINGS, "分区设置", Act::Open(What::Project(crate::project::Panel::Settings(n)))),
-                i(g::ADD, "新建子文件夹", Act::Open(What::Project(crate::project::Panel::Child(n)))),
-            ];
-            if z.storage_root.is_none() {
-                items.push(i(g::FOLDER, "绑定目录…", Act::Browse(crate::pick::Purpose::Fence(z.id.clone()))));
-            }
-            if let Some(path) = &z.folder_path {
-                items.push(i(g::RIGHT, "打开目录", Act::Url(path.clone())));
-                items.push(i(g::UNPIN, "改为虚拟分区", change(n, |z| z.folder_path = None)));
-            }
-            items.push(None);
-            items.push(bad(g::DELETE, "删除分区，保留文件", remove(n)));
-            items
+            let any_expanded = st.cfg.fences.zones.iter().any(|zone| !zone.collapsed);
+            let any_collapsed = st.cfg.fences.zones.iter().any(|zone| zone.collapsed);
+            vec![
+                // 第一组：视图与收纳
+                i(if z.collapsed { g::DOWN } else { g::UP }, if z.collapsed { "展开此收纳区" } else { "收纳此区域" }, Act::FenceStow(n)),
+                if any_expanded { i(g::UP, "整体收纳", Act::FenceStowAll(true)) } else { dis(g::UP, "整体收纳") },
+                if any_collapsed { i(g::DOWN, "全部展开", Act::FenceStowAll(false)) } else { dis(g::DOWN, "全部展开") },
+                None,
+                // 第二组：智能整理与兜底
+                i(g::BRUSH, "一键整理收纳区", Act::FenceOrganize),
+                if st.fence_undo_available { i(g::BACK, "撤销上次整理", Act::FenceUndoOrganize) } else { dis(g::BACK, "撤销上次整理") },
+                None,
+                // 第三组：快捷管理
+                i(g::EDIT, "重命名主题", Act::Open(What::RenameFence(n))),
+                i(g::APPS, "排序方式 ▸", Act::Open(What::Menu(Menu::FenceSort(n)))),
+                i(if z.locked { g::LOCK } else { g::PIN }, if z.locked { "解锁位置" } else { "锁定位置" }, change(n, |z| z.locked ^= true)),
+                i(g::FOLDER, "在文件管理器中打开", Act::FenceOpenFolder(n)),
+                i(g::ADD, "新建收纳区", Act::AddFence),
+            ]
+        }
+        Menu::FenceSort(index) => {
+            use smooth_core::config::FenceSort::*;
+            let n = *index;
+            let Some(z) = st.cfg.fences.zones.get(n) else { return vec![] };
+            [(Name, "按名称"), (Modified, "按修改时间"), (Kind, "按类型")]
+                .into_iter()
+                .map(|(mode, label)| i(if z.sort == mode { g::CHECK } else { g::APPS }, label, Act::FenceSort(n, mode)))
+                .collect()
         }
         Menu::DesktopWidget(kind) => {
             use super::desktop_widgets::change;
@@ -148,7 +161,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
-            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
+            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false, disabled: false };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::File(path) => {
@@ -269,8 +282,15 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
         }
-        ui.spot(r, &i.label, 11.0, i.act);
         let mut q = r.inset(11.0, 0.0);
+        if i.disabled {
+            let faint = c.dim.alpha(c.dim.a * 0.48);
+            ui.p.icon(i.glyph, q.cut_left(16.0), 14.0, faint);
+            q.cut_left(12.0);
+            ui.text(&i.label, q, 13.0, 400, faint);
+            continue;
+        }
+        ui.spot(r, &i.label, 11.0, i.act);
         let col = if i.bad { c.bad } else { c.text };
         ui.p.icon(i.glyph, q.cut_left(16.0), 14.0, if i.bad { c.bad } else { c.dim });
         q.cut_left(12.0);
@@ -352,5 +372,54 @@ fn material_menu_applies_and_marks_one_choice() {
         assert_eq!(st.material(), expected);
         let checked = items(&st, 1, &Menu::Material).into_iter().flatten().filter(|i| i.glyph == g::CHECK).map(|i| i.label).collect::<Vec<_>>();
         assert_eq!(checked, [item.label]);
+    }
+}
+
+#[test]
+fn fence_context_menu_has_three_groups_states_and_clamps_in_work_area() {
+    use smooth_core::config::FenceSort;
+    let mut st = crate::render::demo(true, None, None);
+    let mut z0 = crate::fences::new_zone("自研产品");
+    z0.collapsed = false;
+    z0.locked = false;
+    let mut z1 = crate::fences::new_zone("IP 影视");
+    z1.collapsed = true;
+    z1.locked = true;
+    z1.sort = FenceSort::Modified;
+    st.cfg.fences.zones = vec![z0, z1];
+    st.fence_undo_available = false;
+
+    // On expanded zone with one stowed sibling and no undo snapshot:
+    let rows = items(&st, 1, &Menu::Fence(0));
+    let separators = rows.iter().filter(|r| r.is_none()).count();
+    assert_eq!(separators, 2);
+    let labels: Vec<_> = rows.iter().flatten().map(|r| r.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        ["收纳此区域", "整体收纳", "全部展开", "一键整理收纳区", "撤销上次整理", "重命名主题", "排序方式 ▸", "锁定位置", "在文件管理器中打开", "新建收纳区"]
+    );
+    let undo_item = rows.iter().flatten().find(|r| r.label == "撤销上次整理").unwrap();
+    assert!(undo_item.disabled);
+
+    // On minimized bar with undo snapshot available:
+    st.fence_undo_available = true;
+    let bar_rows = items(&st, 1, &Menu::Fence(1));
+    assert_eq!(bar_rows[0].as_ref().unwrap().label, "展开此收纳区");
+    assert!(!bar_rows.iter().flatten().find(|r| r.label == "撤销上次整理").unwrap().disabled);
+    assert!(bar_rows.iter().flatten().any(|r| r.label == "解锁位置"));
+
+    // Sort submenu highlights current sort mode.
+    let sort_rows = items(&st, 1, &Menu::FenceSort(1));
+    let checked: Vec<_> = sort_rows.iter().flatten().filter(|r| r.glyph == g::CHECK).map(|r| r.label.as_str()).collect();
+    assert_eq!(checked, ["按修改时间"]);
+
+    // Work area clamping keeps full 3-group menu strictly inside display bounds from all corners.
+    let sh = smooth_compose::Gfx::fonts().unwrap();
+    let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+    let menu_size = size(&st, &sh, ctx, &Menu::Fence(1));
+    let work = rect(0.0, 0.0, 1920.0, 1040.0);
+    for (x, y) in [(0.0, 0.0), (1915.0, 10.0), (10.0, 1035.0), (1915.0, 1035.0), (960.0, 520.0)] {
+        let r = crate::layout::within(crate::layout::at(&st, ctx, x, y, menu_size), work);
+        assert!(r.x >= work.x && r.y >= work.y && r.right() <= work.right() + 0.01 && r.bottom() <= work.bottom() + 0.01, "menu clipped at ({x},{y}): {r:?}");
     }
 }

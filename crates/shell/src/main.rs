@@ -18,6 +18,7 @@ mod drawer;
 mod drop;
 mod energy;
 mod exit_app;
+mod fence_organize;
 mod fences;
 mod gaze;
 mod guard;

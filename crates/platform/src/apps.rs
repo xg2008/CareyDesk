@@ -17,6 +17,62 @@ use windows::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects, IN
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LinkInfo {
+    pub target: String,
+    pub args: String,
+    pub workdir: String,
+}
+
+struct ComGuard(bool);
+impl ComGuard {
+    fn init() -> Self {
+        let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        Self(hr.is_ok())
+    }
+}
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+/// Script hosts and script files whose launch depends on command-line arguments or script interpreters.
+pub fn is_script_host_or_script(path: &str) -> bool {
+    let leaf = path.trim().rsplit(['\\', '/']).next().unwrap_or_default().to_ascii_lowercase();
+    if matches!(
+        leaf.as_str(),
+        "wscript.exe"
+            | "cscript.exe"
+            | "cmd.exe"
+            | "powershell.exe"
+            | "pwsh.exe"
+            | "mshta.exe"
+            | "python.exe"
+            | "pythonw.exe"
+            | "node.exe"
+            | "java.exe"
+            | "javaw.exe"
+            | "rundll32.exe"
+    ) {
+        return true;
+    }
+    matches!(
+        Path::new(&leaf).extension().and_then(|e| e.to_str()).unwrap_or(""),
+        "vbs" | "vbe" | "bat" | "cmd" | "ps1" | "js" | "jse" | "wsf" | "hta" | "msc"
+    )
+}
+
+pub fn desktop_dirs() -> Vec<PathBuf> {
+    [FOLDERID_Desktop, FOLDERID_PublicDesktop].iter().filter_map(known_dir).collect()
+}
+
+pub fn start_menu_dirs() -> Vec<PathBuf> {
+    [FOLDERID_StartMenu, FOLDERID_CommonStartMenu].iter().filter_map(known_dir).collect()
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct App {
     /// The name Windows knows it by, valid under `shell:AppsFolder`; a `steam:` link for games.
@@ -91,16 +147,30 @@ pub fn installed() -> Vec<App> {
         let t = a.target.to_lowercase();
         !(t.starts_with("http") || a.id.starts_with("http") || [".url", ".chm", ".txt", ".pdf", ".html", ".htm", ".rtf"].iter().any(|e| t.ends_with(e)))
     });
-    // Preserve shortcut arguments by launching the .lnk itself. Never recurse through desktop junctions.
+    // Normalize arg-less desktop .lnk shortcuts to their real .exe so pins don't break if desktop icons are removed.
+    // Preserve shortcut arguments / script hosts by keeping the .lnk path (whose LaunchTarget is persisted on pin).
     for folder in [FOLDERID_Desktop, FOLDERID_PublicDesktop] {
         let Some(dir) = known_dir(&folder) else { continue };
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let path = entry.path();
-            let id = path.to_string_lossy().into_owned();
-            let name = crate::util::file_stem(&id);
-            let target = match path.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase().as_str() {
-                "lnk" => link_target(&id).unwrap_or_default(),
-                "exe" => id.clone(),
+            let raw_id = path.to_string_lossy().into_owned();
+            let name = crate::util::file_stem(&raw_id);
+            let (id, target) = match path.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase().as_str() {
+                "lnk" => match resolve_link(&raw_id) {
+                    Some(info) if info.target.to_ascii_lowercase().ends_with(".exe") && Path::new(&info.target).is_file() => {
+                        let stable_id = if info.args.trim().is_empty() && !is_script_host_or_script(&info.target) {
+                            info.target.clone()
+                        } else {
+                            raw_id
+                        };
+                        (stable_id, info.target)
+                    }
+                    _ => match link_target(&raw_id) {
+                        Some(t) => (raw_id, t),
+                        None => continue,
+                    },
+                },
+                "exe" => (raw_id.clone(), raw_id),
                 _ => continue,
             };
             if target.to_lowercase().ends_with(".exe") && !v.iter().any(|a| a.id.eq_ignore_ascii_case(&id) || a.target.eq_ignore_ascii_case(&target) || a.name.eq_ignore_ascii_case(&name)) {
@@ -308,19 +378,40 @@ fn steam_icon(app: &str, px: i32) -> Option<Pixels> {
 }
 
 pub fn launch(id: &str, admin: bool) -> bool {
-    if id.starts_with("steam:") {
-        return crate::util::open(id);
+    launch_detailed(id, admin).is_ok()
+}
+
+pub fn launch_target(exe: &str, args: &str, workdir: &str, admin: bool) -> std::result::Result<(), String> {
+    crate::util::run_in(exe, args, workdir, admin)
+}
+
+pub fn launch_detailed(id: &str, admin: bool) -> std::result::Result<(), String> {
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return Err("启动目标为空".into());
     }
-    let direct = id.contains(":\\");
-    if admin && !direct {
-        // Only a real program can be started as administrator.
-        let target = item(id).ok().and_then(|i| i.cast::<IShellItem2>().ok()).map(|i| prop(&i, &PKEY_Link_TargetParsingPath)).unwrap_or_default();
-        if !target.is_empty() {
-            return crate::util::run(&target, "", true);
+    if trimmed.starts_with("steam:") {
+        return crate::util::run_in(trimmed, "", "", false);
+    }
+    let direct = trimmed.contains(":\\") || trimmed.starts_with("\\\\");
+    if direct {
+        if !Path::new(trimmed).exists() {
+            return Err("原快捷方式或目标程序已不存在".into());
         }
-        return crate::util::run(&format!("shell:AppsFolder\\{id}"), "", true);
+        return crate::util::run_in(trimmed, "", "", admin);
     }
-    crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin)
+    if !trimmed.contains("://") && !trimmed.starts_with("ms-") && item(trimmed).is_err() {
+        return Err("原快捷方式或目标程序已不存在".into());
+    }
+    if admin {
+        // Only a real program can be started as administrator.
+        let target = item(trimmed).ok().and_then(|i| i.cast::<IShellItem2>().ok()).map(|i| prop(&i, &PKEY_Link_TargetParsingPath)).unwrap_or_default();
+        if !target.is_empty() {
+            return crate::util::run_in(&target, "", "", true);
+        }
+        return crate::util::run_in(&format!("shell:AppsFolder\\{trimmed}"), "", "", true);
+    }
+    crate::util::run_in(&format!("shell:AppsFolder\\{trimmed}"), "", "", false)
 }
 
 /// What is pinned to the Windows taskbar, in its order.
@@ -399,21 +490,168 @@ pub fn recent(max: usize) -> Vec<(String, String)> {
     out
 }
 pub fn link_target(lnk: &str) -> Option<String> {
+    let _com = ComGuard::init();
     unsafe {
         let i: IShellItem2 = SHCreateItemFromParsingName(&HSTRING::from(lnk), None).ok()?;
         Some(prop(&i, &PKEY_Link_TargetParsingPath)).filter(|t| !t.is_empty())
     }
 }
 
-/// Put a shortcut to a program in a folder.
-pub fn write_link(at: &Path, exe: &str, args: &str, about: &str) -> Result<()> {
+/// Read target path, arguments, and working directory from a Windows `.lnk` shortcut via `IShellLinkW`.
+pub fn resolve_link(lnk: &str) -> Option<LinkInfo> {
+    if !Path::new(lnk).is_file() {
+        return None;
+    }
+    let _com = ComGuard::init();
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        let pf: IPersistFile = link.cast().ok()?;
+        pf.Load(&HSTRING::from(lnk), STGM_READ).ok()?;
+        let mut target_buf = [0u16; 1024];
+        let mut fd = Default::default();
+        let _ = link.GetPath(&mut target_buf, &mut fd, 0);
+        let mut target = crate::util::text(&target_buf).trim().to_string();
+        if target.is_empty() {
+            let _ = link.GetPath(&mut target_buf, &mut fd, SLGP_RAWPATH.0 as u32);
+            target = crate::util::text(&target_buf).trim().to_string();
+        }
+        if target.is_empty() {
+            target = link_target(lnk).unwrap_or_default();
+        }
+        let mut args_buf = [0u16; 2048];
+        let _ = link.GetArguments(&mut args_buf);
+        let args = crate::util::text(&args_buf).trim().to_string();
+        let mut dir_buf = [0u16; 1024];
+        let _ = link.GetWorkingDirectory(&mut dir_buf);
+        let workdir = crate::util::text(&dir_buf).trim().to_string();
+        if target.is_empty() {
+            return None;
+        }
+        Some(LinkInfo { target, args, workdir })
+    }
+}
+
+/// Find a real existing `.exe` matching `stem` in Start Menu shortcuts or Uninstall registry entries.
+pub fn find_installed_exe_by_name(stem: &str) -> Option<String> {
+    let dirs = start_menu_dirs();
+    let entries = entries();
+    find_exe_in_dirs_and_entries(stem, &dirs, &entries)
+}
+
+fn is_non_app_exe(path: &str) -> bool {
+    let leaf = path.rsplit(['\\', '/']).next().unwrap_or_default().to_ascii_lowercase();
+    leaf == "electron.exe" || leaf.starts_with("unins") || leaf.contains("uninstall") || leaf.contains("setup")
+}
+
+fn scan_lnk_dir_for_stem(dir: &Path, stem: &str, depth: usize) -> Option<String> {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = entry.path();
+        if p.is_dir() && depth > 0 {
+            if let Some(hit) = scan_lnk_dir_for_stem(&p, stem, depth - 1) {
+                return Some(hit);
+            }
+            continue;
+        }
+        if !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) {
+            continue;
+        }
+        let link_stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        if !link_stem.eq_ignore_ascii_case(stem) {
+            continue;
+        }
+        if let Some(info) = resolve_link(&p.to_string_lossy()) {
+            if info.target.to_ascii_lowercase().ends_with(".exe") && !is_non_app_exe(&info.target) && !is_script_host_or_script(&info.target) && Path::new(&info.target).is_file() {
+                return Some(info.target);
+            }
+        }
+    }
+    None
+}
+
+fn clean_icon_exe(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let without_idx = trimmed.rsplit_once(',').map_or(trimmed, |(head, tail)| {
+        if tail.trim().chars().all(|c| c == '-' || c.is_ascii_digit()) {
+            head
+        } else {
+            trimmed
+        }
+    });
+    let cleaned = without_idx.trim().trim_matches('"').trim();
+    (cleaned.to_ascii_lowercase().ends_with(".exe") && !is_non_app_exe(cleaned) && Path::new(cleaned).is_file()).then(|| cleaned.to_string())
+}
+
+pub fn find_exe_in_dirs_and_entries(stem: &str, dirs: &[PathBuf], entries: &[Entry]) -> Option<String> {
+    let stem = stem.trim();
+    if stem.is_empty() {
+        return None;
+    }
+    // 1. Start Menu shortcuts resolved to real existing .exe targets
+    for dir in dirs {
+        if let Some(exe) = scan_lnk_dir_for_stem(dir, stem, 2) {
+            return Some(exe);
+        }
+    }
+    // 2. Registry Uninstall entries (DisplayIcon / InstallLocation)
+    let stem_low = stem.to_ascii_lowercase();
+    let matching = entries.iter().filter(|e| {
+        let n = e.name.trim().to_ascii_lowercase();
+        n == stem_low || n.starts_with(&format!("{stem_low} ")) || stem_low.starts_with(&format!("{n} "))
+    });
+    for entry in matching {
+        if let Some(exe) = clean_icon_exe(&entry.icon) {
+            return Some(exe);
+        }
+        let place = entry.place.trim().trim_matches('"');
+        if place.is_empty() {
+            continue;
+        }
+        let dir = Path::new(place);
+        if !dir.is_dir() {
+            continue;
+        }
+        let exact = dir.join(format!("{stem}.exe"));
+        if exact.is_file() && !is_non_app_exe(&exact.to_string_lossy()) {
+            return Some(exact.to_string_lossy().into_owned());
+        }
+        let mut exes: Vec<PathBuf> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) && !is_non_app_exe(&p.to_string_lossy()))
+            .collect();
+        if let Some(hit) = exes.iter().find(|p| p.file_stem().is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case(stem))) {
+            return Some(hit.to_string_lossy().into_owned());
+        }
+        if exes.len() == 1 {
+            return Some(exes.remove(0).to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
+/// Put a shortcut to a program in a folder, with optional explicit working directory.
+pub fn write_link_full(at: &Path, exe: &str, args: &str, workdir: &str, about: &str) -> Result<()> {
+    let _com = ComGuard::init();
     unsafe {
         let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         l.SetPath(&HSTRING::from(exe))?;
         l.SetArguments(&HSTRING::from(args))?;
+        if !workdir.is_empty() {
+            l.SetWorkingDirectory(&HSTRING::from(workdir))?;
+        }
         l.SetDescription(&HSTRING::from(about))?;
         l.cast::<IPersistFile>()?.Save(&HSTRING::from(at.as_os_str()), true)
     }
+}
+
+/// Put a shortcut to a program in a folder.
+pub fn write_link(at: &Path, exe: &str, args: &str, about: &str) -> Result<()> {
+    write_link_full(at, exe, args, "", about)
 }
 
 enum Source {
@@ -521,6 +759,43 @@ pub fn watch(post: Post<()>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn resolve_link_reads_target_arguments_and_workdir() {
+        let root = std::env::temp_dir().join(format!("smooth-lnk-resolve-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let exe = root.join("demo.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        let lnk = root.join("Demo App.lnk");
+        write_link_full(&lnk, &exe.to_string_lossy(), "--js-flags=--max-old-space-size=4096", &work.to_string_lossy(), "Demo").unwrap();
+        let info = resolve_link(&lnk.to_string_lossy()).expect("resolve_link should parse .lnk");
+        assert!(info.target.eq_ignore_ascii_case(&exe.to_string_lossy()), "got {}", info.target);
+        assert_eq!(info.args, "--js-flags=--max-old-space-size=4096");
+        assert!(info.workdir.eq_ignore_ascii_case(&work.to_string_lossy()), "got {}", info.workdir);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn find_exe_resolves_start_menu_or_install_location_and_skips_electron() {
+        let root = std::env::temp_dir().join(format!("smooth-find-exe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let menu = root.join("StartMenu");
+        let app_dir = root.join("AppDir");
+        std::fs::create_dir_all(&menu).unwrap();
+        std::fs::create_dir_all(&app_dir).unwrap();
+        let real_exe = app_dir.join("T3 Code (Beta).exe");
+        let electron_exe = app_dir.join("electron.exe");
+        std::fs::write(&real_exe, b"MZ").unwrap();
+        std::fs::write(&electron_exe, b"MZ").unwrap();
+        let bad_lnk = menu.join("T3 Code (Beta).lnk");
+        write_link(&bad_lnk, &electron_exe.to_string_lossy(), "", "bad").unwrap();
+        let entry = Entry { key: "0t3".into(), name: "T3 Code (Beta)".into(), place: app_dir.to_string_lossy().into_owned(), icon: String::new(), command: "unins".into() };
+        let found = find_exe_in_dirs_and_entries("T3 Code (Beta)", &[menu.clone()], &[entry]).expect("should skip electron.exe and resolve real exe");
+        assert!(found.eq_ignore_ascii_case(&real_exe.to_string_lossy()), "got {found}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn a_shortcut_with_arguments_does_not_own_the_program() {
         let a = |n: &str, t: &str| App { id: n.into(), name: n.into(), target: t.into(), ..Default::default() };

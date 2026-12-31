@@ -621,15 +621,27 @@ impl App {
             }
         }
     }
-    fn drop_app(&mut self, n: usize, _id: &str) {
+    fn drop_app(&mut self, n: usize, id: &str) {
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.held = None);
         self.dirty |= topic::APPS;
+        let installed = self.st.apps.clone();
+        let dropped_id = id.to_string();
         if self.st.cfg.bar.group_apps {
+            if crate::pin_heal::is_lnk_path(&dropped_id) {
+                self.set(move |c| {
+                    crate::pin_heal::normalize_pin(&mut c.bar, &dropped_id, &installed);
+                });
+            }
             return;
         }
         let pins: Vec<String> = self.st.order.iter().filter(|o| self.st.pins().contains(o)).cloned().collect();
-        if pins != self.st.pins() {
-            self.set(|c| c.bar.pins = Some(pins));
+        if pins != self.st.pins() || pins.iter().any(|p| crate::pin_heal::is_lnk_path(p)) {
+            self.set(move |c| {
+                c.bar.pins = Some(pins);
+                if crate::pin_heal::is_lnk_path(&dropped_id) {
+                    crate::pin_heal::normalize_pin(&mut c.bar, &dropped_id, &installed);
+                }
+            });
         }
     }
     fn island_search(&mut self, n: usize) {

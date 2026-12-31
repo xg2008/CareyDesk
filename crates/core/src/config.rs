@@ -495,6 +495,18 @@ impl Default for CustomCategory {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LaunchTarget {
+    pub exe: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub args: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub workdir: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
@@ -544,6 +556,9 @@ pub struct Bar {
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
+    /// Machine-local durable launch targets for parameterized or script-host shortcuts.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pin_targets: BTreeMap<String, LaunchTarget>,
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
     #[serde(alias = "start_pins")]
@@ -593,6 +608,77 @@ impl Bar {
                 self.order.insert(at, Island::Tray);
             }
         }
+    }
+
+    /// Atomically replace an app/shortcut ID across every bar collection without losing order, grouping, or custom icon.
+    pub fn rename_app_id(&mut self, old: &str, new: &str) -> bool {
+        if old.is_empty() || new.is_empty() || old == new {
+            return false;
+        }
+        let same = |a: &str, b: &str| {
+            if b.contains(":\\") || b.starts_with("\\\\") {
+                a.eq_ignore_ascii_case(b)
+            } else {
+                a == b
+            }
+        };
+        let replace_vec = |vec: &mut Vec<String>| -> bool {
+            if !vec.iter().any(|item| same(item, old)) {
+                return false;
+            }
+            let mut has_new = vec.iter().any(|item| same(item, new));
+            let mut next = Vec::with_capacity(vec.len());
+            for item in vec.drain(..) {
+                if same(&item, old) {
+                    if !has_new {
+                        next.push(new.to_string());
+                        has_new = true;
+                    }
+                } else {
+                    next.push(item);
+                }
+            }
+            *vec = next;
+            true
+        };
+        fn replace_map<V>(map: &mut BTreeMap<String, V>, old: &str, new: &str, same: impl Fn(&str, &str) -> bool) -> bool {
+            let Some(key) = map.keys().find(|k| same(k, old)).cloned() else {
+                return false;
+            };
+            if let Some(val) = map.remove(&key) {
+                if !map.keys().any(|k| same(k, new)) {
+                    map.insert(new.to_string(), val);
+                }
+            }
+            true
+        }
+        let mut changed = false;
+        if let Some(pins) = &mut self.pins {
+            changed |= replace_vec(pins);
+        }
+        if let Some(drawer_pins) = &mut self.drawer_pins {
+            changed |= replace_vec(drawer_pins);
+        }
+        for cat in &mut self.categories {
+            changed |= replace_vec(&mut cat.apps);
+        }
+        changed |= replace_vec(&mut self.app_order);
+        changed |= replace_vec(&mut self.hidden_apps);
+        changed |= replace_vec(&mut self.drawer_hidden);
+        changed |= replace_vec(&mut self.muted_badge_apps);
+        changed |= replace_map(&mut self.drawer_groups, old, new, same);
+        changed |= replace_map(&mut self.drawer_names, old, new, same);
+        changed |= replace_map(&mut self.icons, old, new, same);
+        changed |= replace_map(&mut self.pin_targets, old, new, same);
+        for cells in self.layouts.values_mut() {
+            for cell in cells {
+                if same(&cell.id, old) {
+                    cell.id = new.to_string();
+                    changed = true;
+                }
+            }
+        }
+        changed
     }
 }
 
@@ -950,6 +1036,7 @@ impl Default for Bar {
             labels: true,
             disk: DiskShows::Free,
             pins: None,
+            pin_targets: BTreeMap::new(),
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             drawer_pins: None,
@@ -1495,6 +1582,30 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+
+    #[test]
+    fn pin_targets_roundtrip_and_legacy_toml_omits_empty_table() {
+        let legacy = Config::parse("[bar]\npins = ['Steam']\n");
+        assert!(legacy.bar.pin_targets.is_empty());
+        let saved_legacy = toml::to_string_pretty(&legacy).unwrap();
+        assert!(!saved_legacy.contains("pin_targets"), "empty pin_targets must not be serialized");
+
+        let mut c = Config::default();
+        let lnk = r"C:\Users\carey\Desktop\T3 Launch.lnk".to_string();
+        c.bar.pins = Some(vec!["Steam".into(), lnk.clone()]);
+        c.bar.pin_targets.insert(
+            lnk.clone(),
+            LaunchTarget {
+                exe: r"C:\Windows\System32\wscript.exe".into(),
+                args: r#""C:\Tools\t3.vbs""#.into(),
+                workdir: r"C:\Tools".into(),
+                name: "T3 Launch".into(),
+            },
+        );
+        let restored = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(restored.bar.pin_targets, c.bar.pin_targets);
+        assert_eq!(restored, c);
     }
 }
 

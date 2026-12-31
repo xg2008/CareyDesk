@@ -38,7 +38,7 @@ fn hit(title: &str, sub: &str, icon: IconRef, kind: &'static str, act: Act, scor
 }
 
 pub fn app_hit(st: &State, id: &str, score: i32) -> Hit {
-    let key = st.cfg.bar.icons.get(id).cloned().unwrap_or(id.into());
+    let key = st.icon_key(id).to_string();
     let game = id.starts_with("steam:");
     let mut h = hit(&st.app_name(id), "", IconRef::App(key), if game { tr("Game") } else { tr("App") }, Act::Launch(id.into()), score);
     h.more = with_app(st, id).concat();

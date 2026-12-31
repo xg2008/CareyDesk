@@ -61,6 +61,13 @@ pub enum Msg {
     /// It has been let go; `true` when somebody took it.
     Taken(bool),
     Icon(String, Option<Pixels>),
+    /// Result of launching an app from the bar or drawer.
+    LaunchDone {
+        id: String,
+        repaired: Option<String>,
+        ok: bool,
+        reason: String,
+    },
     /// The id and the name of an app that is gone, or what went wrong.
     Uninstalled(String, String, Result<(), String>),
     Apps(Vec<os::apps::App>, crate::drawer::Classes),

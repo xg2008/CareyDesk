@@ -50,8 +50,10 @@ impl App {
                     Manage => self.st.drawer.manage ^= true,
                     Refresh => jobs::apps(&self.link),
                     Move(id, name) => {
-                        self.set(|c| {
-                            c.bar.drawer_groups.insert(id, name);
+                        let installed = self.st.apps.clone();
+                        self.set(move |c| {
+                            let canonical = crate::pin_heal::normalize_pin(&mut c.bar, &id, &installed);
+                            c.bar.drawer_groups.insert(canonical, name);
                         });
                         self.save();
                     }
@@ -207,12 +209,14 @@ impl App {
                     return;
                 }
                 let mut v = self.st.pins().to_vec();
+                let installed = self.st.apps.clone();
                 if !v.contains(&id) {
                     v.push(id.clone());
                 }
-                self.set(|c| {
-                    c.bar.hidden_apps.retain(|p| p != &id);
+                self.set(move |c| {
                     c.bar.pins = Some(v);
+                    let canonical = crate::pin_heal::normalize_pin(&mut c.bar, &id, &installed);
+                    c.bar.hidden_apps.retain(|p| p != &id && p != &canonical);
                 });
             }
             Act::Unpin(id) => {
@@ -674,6 +678,7 @@ impl App {
             }
             Act::CatAppAdd(idx, app_id) => {
                 let Some(materialized) = crate::drawer::settings_groups(&self.st).into_iter().nth(idx) else { return };
+                let installed = self.st.apps.clone();
                 self.set(move |c| {
                     if let Some(cat) = c.bar.categories.get_mut(idx) {
                         if !cat.customized {
@@ -682,9 +687,10 @@ impl App {
                         }
                         c.bar.drawer_groups.insert(app_id.clone(), cat.name.clone());
                         if !cat.apps.contains(&app_id) {
-                            cat.apps.push(app_id);
+                            cat.apps.push(app_id.clone());
                         }
                     }
+                    crate::pin_heal::normalize_pin(&mut c.bar, &app_id, &installed);
                 });
             }
             Act::CatAppRemove(idx, app_id) => {
@@ -896,8 +902,12 @@ impl App {
         self.expect();
         self.close(false);
         self.starts(&id);
+        let link = self.link.clone();
+        let pin_target = self.st.cfg.bar.pin_targets.get(&id).cloned();
+        let installed = self.st.apps.clone();
         util::thread("launch", move || {
-            apps::launch(&id, admin);
+            let outcome = crate::pin_heal::launch_with_heal(&id, admin, pin_target.as_ref(), &installed);
+            link.send(jobs::Msg::LaunchDone { id, repaired: outcome.repaired, ok: outcome.ok, reason: outcome.reason });
         });
     }
     fn toggle_drawer(&mut self, at: At) {

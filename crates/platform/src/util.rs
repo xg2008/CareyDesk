@@ -228,10 +228,52 @@ pub fn open(target: &str) -> bool {
     run(target, "", false)
 }
 pub fn run(target: &str, args: &str, admin: bool) -> bool {
-    let dir = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    run_in(target, args, "", admin).is_ok()
+}
+/// Launch a program or file with explicit arguments and working directory, returning a clear error reason on failure.
+pub fn run_in(target: &str, args: &str, workdir: &str, admin: bool) -> std::result::Result<(), String> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        return Err("启动目标为空".into());
+    }
+    let is_local = trimmed.contains(":\\") || trimmed.starts_with("\\\\");
+    if is_local && !std::path::Path::new(trimmed).exists() {
+        return Err("原快捷方式或目标程序已不存在".into());
+    }
+    let dir = if !workdir.trim().is_empty() && std::path::Path::new(workdir).is_dir() {
+        workdir.to_string()
+    } else {
+        std::path::Path::new(trimmed).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
+    };
     unsafe {
-        let r = ShellExecuteW(None, if admin { w!("runas") } else { w!("open") }, &HSTRING::from(target), &HSTRING::from(args), &HSTRING::from(dir), SW_SHOWNORMAL);
-        r.0 as isize > 32
+        let target_h = HSTRING::from(trimmed);
+        let args_h = HSTRING::from(args);
+        let dir_h = HSTRING::from(&dir);
+        let args_p = if args.is_empty() { PCWSTR::null() } else { PCWSTR(args_h.as_ptr()) };
+        let dir_p = if dir.is_empty() { PCWSTR::null() } else { PCWSTR(dir_h.as_ptr()) };
+        let r = ShellExecuteW(None, if admin { w!("runas") } else { w!("open") }, &target_h, args_p, dir_p, SW_SHOWNORMAL);
+        let code = r.0 as isize;
+        if code > 32 {
+            Ok(())
+        } else {
+            Err(shell_execute_error(code, admin))
+        }
+    }
+}
+fn shell_execute_error(code: isize, admin: bool) -> String {
+    match code {
+        2 | 3 => "原快捷方式或目标程序已不存在".into(),
+        5 => {
+            if admin && unsafe { GetLastError() } == ERROR_CANCELLED {
+                "已取消管理员权限授权".into()
+            } else {
+                "访问被拒绝，请检查权限或安全软件拦截".into()
+            }
+        }
+        8 => "系统内存不足，无法启动程序".into(),
+        27 | 31 => "没有找到可打开此目标的关联程序".into(),
+        32 => "目标文件正被占用，暂时无法打开".into(),
+        _ => format!("启动失败（错误码 {code}）"),
     }
 }
 /// Open a file with the program that changes such files.

@@ -770,7 +770,28 @@ impl State {
         if let Some(a) = self.app(id) {
             return a.name.clone();
         }
+        if let Some(a) = self
+            .apps
+            .iter()
+            .find(|a| !a.target.is_empty() && a.target.eq_ignore_ascii_case(id) && !crate::careydesk::is_electron_wrapper(&a.name, &a.target))
+        {
+            return a.name.clone();
+        }
+        if let Some(t) = self.cfg.bar.pin_targets.get(id).filter(|t| !t.name.is_empty()) {
+            return t.name.clone();
+        }
         self.names.get(id).cloned().unwrap_or_else(|| os::util::file_stem(id))
+    }
+    pub fn icon_key<'a>(&'a self, id: &'a str) -> &'a str {
+        if let Some(custom) = self.cfg.bar.icons.get(id) {
+            return custom.as_str();
+        }
+        if let Some(target) = self.cfg.bar.pin_targets.get(id) {
+            if !target.exe.is_empty() && !std::path::Path::new(id).exists() {
+                return target.exe.as_str();
+            }
+        }
+        id
     }
     pub fn app(&self, id: &str) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.id == id)

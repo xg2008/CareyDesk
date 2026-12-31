@@ -31,6 +31,7 @@ mod layout;
 mod migration;
 mod overlay;
 mod pick;
+mod pin_heal;
 mod profile;
 mod project;
 mod render;

@@ -49,12 +49,41 @@ pub fn pins_first(order: &mut [String], pins: &[String]) {
     order.sort_by_key(|id| pins.iter().position(|p| p == id).unwrap_or(pins.len()));
 }
 
+fn is_electron_exe(path: &str) -> bool {
+    path.rsplit(['\\', '/']).next().is_some_and(|leaf| leaf.eq_ignore_ascii_case("electron.exe"))
+}
+
+fn is_lnk_path(id: &str) -> bool {
+    id.len() >= 4 && id[id.len() - 4..].eq_ignore_ascii_case(".lnk")
+}
+
+/// True when the same AUMID maps to more than one distinct non-empty target executable.
+pub fn aumid_conflicted(aumid: &str, apps: &[(&str, &str)]) -> bool {
+    if aumid.is_empty() || aumid.contains(":\\") || aumid.starts_with("\\\\") {
+        return false;
+    }
+    let mut first: Option<&str> = None;
+    for &(id, target) in apps {
+        if !id.eq_ignore_ascii_case(aumid) || target.is_empty() {
+            continue;
+        }
+        match first {
+            None => first = Some(target),
+            Some(prev) if !prev.eq_ignore_ascii_case(target) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Finds the installed app a window belongs to. `apps` are `(id, program behind the shortcut)`.
 pub fn match_app(aumid: &str, exe: &str, apps: &[(&str, &str)]) -> Option<usize> {
     let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
-    if !aumid.is_empty() {
+    if !aumid.is_empty() && !aumid_conflicted(aumid, apps) {
         if let Some(i) = apps.iter().position(|a| same(a.0, aumid)) {
-            return Some(i);
+            if exe.is_empty() || !is_electron_exe(apps[i].1) || is_electron_exe(exe) {
+                return Some(i);
+            }
         }
     }
     if exe.is_empty() {
@@ -122,12 +151,42 @@ pub struct Shortcut {
 pub fn mend(pins: &[String], shortcuts: &[Shortcut], apps: &[(&str, &str)]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for p in pins {
-        let known = apps.iter().any(|a| a.0 == p);
+        let conflicted = aumid_conflicted(p, apps);
+        let known = !conflicted && apps.iter().any(|a| a.0 == p);
         let shortcut = shortcuts.iter().find(|s| s.id == *p);
         let exe = if p.contains(":\\") { p } else { shortcut.map_or("", |s| &s.program) };
-        let app = if known { None } else { match_app("", exe, apps) };
+        let app = if known {
+            None
+        } else {
+            match_app("", exe, apps).filter(|&i| {
+                let cand_id = apps[i].0;
+                let cand_target = apps[i].1;
+                if aumid_conflicted(cand_id, apps) {
+                    return false;
+                }
+                if !exe.is_empty() && !is_electron_exe(exe) && is_electron_exe(cand_target) {
+                    return false;
+                }
+                // Keep direct .exe pins pointing directly to their real executable instead of fragile .lnk paths
+                // or unverified AppsFolder AUMIDs. Helper executables (like steamwebhelper.exe) still map to their app.
+                if p.contains(":\\") && (is_lnk_path(cand_id) || cand_target.eq_ignore_ascii_case(exe)) {
+                    return false;
+                }
+                true
+            })
+        };
+        let resolved_conflict = if conflicted {
+            let mut non_electron = apps.iter().filter(|a| a.0.eq_ignore_ascii_case(p) && !a.1.is_empty() && !is_electron_exe(a.1)).map(|a| a.1);
+            match (non_electron.next(), non_electron.next()) {
+                (Some(only), None) => Some(only),
+                _ => None,
+            }
+        } else {
+            None
+        };
         let id = match app {
             Some(i) => apps[i].0,
+            None if resolved_conflict.is_some() => resolved_conflict.unwrap(),
             None if known || apps.is_empty() => p,
             None if exe.is_empty() => shortcut.map_or(p, |s| &s.file),
             None => exe,

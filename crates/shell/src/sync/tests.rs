@@ -427,3 +427,36 @@ fn confirm_pass_rejects_empty_and_invalid_with_explicit_feedback() {
     fs::remove_file(path).unwrap();
     fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn pin_targets_never_leak_into_cloud_snapshot_and_survive_merge() {
+    use smooth_core::config::LaunchTarget;
+    let legacy = Config::parse("[bar]\npins = ['Steam']\n");
+    assert!(legacy.bar.pin_targets.is_empty());
+
+    let mut local = Config::default();
+    let lnk = r"C:\Users\carey\Desktop\My Script.lnk".to_string();
+    local.bar.pins = Some(vec!["Steam".into(), lnk.clone()]);
+    local.bar.pin_targets.insert(
+        lnk.clone(),
+        LaunchTarget {
+            exe: r"C:\Windows\System32\wscript.exe".into(),
+            args: r#""C:\Tools\launch.vbs""#.into(),
+            workdir: r"C:\Tools".into(),
+            name: "My Script".into(),
+        },
+    );
+
+    let exported = snapshot::export(&local).unwrap();
+    let text = std::str::from_utf8(&exported).unwrap();
+    assert!(!text.contains("pin_targets"), "pin_targets must never leak into cloud snapshot");
+    assert!(!text.contains("launch.vbs"), "local script paths must never leak into cloud snapshot");
+
+    let mut injected: serde_json::Value = serde_json::from_slice(&exported).unwrap();
+    injected["bar"]["pin_targets"] = serde_json::json!({
+        "remote.lnk": { "exe": "C:\\Remote\\app.exe", "args": "--bad", "workdir": "", "name": "Remote" }
+    });
+    let merged = snapshot::merge(&local, &serde_json::to_vec(&injected).unwrap()).unwrap();
+    assert_eq!(merged.bar.pin_targets, local.bar.pin_targets, "local pin_targets must survive cloud merge untouched");
+    assert!(!merged.bar.pin_targets.contains_key("remote.lnk"));
+}

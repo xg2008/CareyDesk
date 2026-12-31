@@ -982,7 +982,7 @@ fn icon_row(f: &mut Flow, st: &State, ctx: Ctx, kind: Island, tasks: &[(smooth_c
                     s.drag = (kind == Island::Apps).then(|| id.clone());
                     s.pic = Some(id.clone());
                     let ir = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
-                    let key = st.cfg.bar.icons.get(&id).unwrap_or(&id);
+                    let key = st.icon_key(&id);
                     let jelly = kind == Island::Apps && st.cfg.bar.icon_style == IconStyle::Jelly3D;
                     if kind == Island::Apps && st.cfg.bar.icon_style == IconStyle::Tactile3D {
                         let content = Content::App(AppIcon(st.icon(key)), name, st.badge(&id));

@@ -352,7 +352,7 @@ fn tile(ui: &mut Ui, r: Rect, id: &str) {
     let spot = ui.spot(q, &name, 12., Act::Launch(id.into()));
     spot.alt = menu.clone();
     spot.pic = Some(sprite.clone());
-    let key = st.cfg.bar.icons.get(id).map_or(id, String::as_str);
+    let key = st.icon_key(id);
     use crate::{
         tactile3d::{AppIcon, Content, Tile},
         ui::{Drawn, Sprite},

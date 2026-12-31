@@ -730,55 +730,73 @@ pub(crate) fn is_t3_like(name: &str, id: &str, target: &str) -> bool {
 }
 
 pub fn discover_t3_on_disk() -> Option<String> {
-    static FOUND: OnceLock<Option<String>> = OnceLock::new();
-    FOUND
-        .get_or_init(|| {
-            let mut candidates: Vec<PathBuf> = Vec::new();
-            if let Some(la) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
-                candidates.push(la.join(r"Programs\t3code\T3 Code (Beta).exe"));
-                candidates.push(la.join(r"Programs\t3code\T3 Code.exe"));
-                candidates.push(la.join(r"Programs\T3 Code\T3 Code.exe"));
-                candidates.push(la.join(r"Programs\T3 Code (Beta)\T3 Code (Beta).exe"));
-                candidates.push(la.join(r"t3code\T3 Code (Beta).exe"));
-                candidates.push(la.join(r"t3code\T3 Code.exe"));
+    static FOUND: Mutex<Option<String>> = Mutex::new(None);
+    if let Ok(guard) = FOUND.lock() {
+        if let Some(ref cached) = *guard {
+            if cached.to_ascii_lowercase().ends_with(".exe") && Path::new(cached).is_file() {
+                return Some(cached.clone());
             }
-            if let Some(pf) = std::env::var_os("ProgramFiles").map(PathBuf::from) {
-                candidates.push(pf.join(r"T3 Code\T3 Code.exe"));
-                candidates.push(pf.join(r"T3 Code (Beta)\T3 Code (Beta).exe"));
-            }
-            for p in candidates {
-                if p.is_file() {
-                    return Some(p.to_string_lossy().into_owned());
-                }
-            }
-            let mut lnk_dirs = Vec::new();
-            if let Some(ap) = std::env::var_os("APPDATA").map(PathBuf::from) {
-                lnk_dirs.push(ap.join(r"Microsoft\Windows\Start Menu\Programs"));
-            }
-            if let Some(up) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
-                lnk_dirs.push(up.join("Desktop"));
-            }
-            for dir in lnk_dirs {
-                if let Ok(rd) = std::fs::read_dir(&dir) {
-                    for e in rd.flatten() {
-                        let p = e.path();
-                        if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")) {
-                            let n = e.file_name().to_string_lossy().to_lowercase();
-                            if (n.contains("t3 code") || n.starts_with("t3 ")) && !n.contains("uninstall") && !n.contains("卸载") {
-                                if let Some(target) = resolve_lnk(&p) {
-                                    let lt = target.to_string_lossy().to_lowercase();
-                                    if !is_electron_wrapper("", &lt) {
-                                        return Some(p.to_string_lossy().into_owned());
-                                    }
-                                }
+        }
+    }
+    let found = scan_t3_exe_on_disk();
+    if let Ok(mut guard) = FOUND.lock() {
+        *guard = found.clone();
+    }
+    found
+}
+
+fn scan_t3_exe_on_disk() -> Option<String> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(la) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+        candidates.push(la.join(r"Programs\t3code\T3 Code (Beta).exe"));
+        candidates.push(la.join(r"Programs\t3code\T3 Code.exe"));
+        candidates.push(la.join(r"Programs\T3 Code\T3 Code.exe"));
+        candidates.push(la.join(r"Programs\T3 Code (Beta)\T3 Code (Beta).exe"));
+        candidates.push(la.join(r"t3code\T3 Code (Beta).exe"));
+        candidates.push(la.join(r"t3code\T3 Code.exe"));
+    }
+    if let Some(pf) = std::env::var_os("ProgramFiles").map(PathBuf::from) {
+        candidates.push(pf.join(r"T3 Code\T3 Code.exe"));
+        candidates.push(pf.join(r"T3 Code (Beta)\T3 Code (Beta).exe"));
+    }
+    for p in candidates {
+        if p.is_file() {
+            return Some(p.to_string_lossy().into_owned());
+        }
+    }
+    let mut lnk_dirs = Vec::new();
+    if let Some(ap) = std::env::var_os("APPDATA").map(PathBuf::from) {
+        lnk_dirs.push(ap.join(r"Microsoft\Windows\Start Menu\Programs"));
+    }
+    if let Some(pd) = std::env::var_os("ProgramData").map(PathBuf::from) {
+        lnk_dirs.push(pd.join(r"Microsoft\Windows\Start Menu\Programs"));
+    }
+    if let Some(up) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
+        lnk_dirs.push(up.join("Desktop"));
+    }
+    for dir in lnk_dirs {
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")) {
+                    let n = e.file_name().to_string_lossy().to_lowercase();
+                    if (n.contains("t3 code") || n.starts_with("t3 ")) && !n.contains("uninstall") && !n.contains("卸载") {
+                        if let Some(info) = smooth_platform::apps::resolve_link(&p.to_string_lossy()) {
+                            let target = info.target.trim();
+                            if target.to_ascii_lowercase().ends_with(".exe")
+                                && !is_electron_wrapper("", target)
+                                && !smooth_platform::apps::is_script_host_or_script(target)
+                                && Path::new(target).is_file()
+                            {
+                                return Some(target.to_string());
                             }
                         }
                     }
                 }
             }
-            None
-        })
-        .clone()
+        }
+    }
+    None
 }
 
 pub(crate) fn is_game_like(name: &str, id: &str, target: &str) -> bool {
@@ -1183,32 +1201,8 @@ pub fn island_items(st: &State, monitor: isize, kind: Island) -> Vec<DockItem> {
 }
 
 // =========================================================================
-// Shell Link Resolver & Recently Visited Folders
+// Recently Visited Folders
 // =========================================================================
-fn resolve_lnk(lnk: &Path) -> Option<PathBuf> {
-    unsafe {
-        use windows::core::{Interface, HSTRING};
-        use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ};
-        use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
-
-        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
-        let pf: IPersistFile = link.cast().ok()?;
-        pf.Load(&HSTRING::from(lnk.as_os_str()), STGM_READ).ok()?;
-        let mut buf = [0u16; 520];
-        let mut fd = Default::default();
-        link.GetPath(&mut buf, &mut fd, 0).ok()?;
-        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        if len == 0 {
-            return None;
-        }
-        let s = String::from_utf16_lossy(&buf[..len]);
-        let p = PathBuf::from(s);
-        if !p.exists() {
-            return None;
-        }
-        Some(p)
-    }
-}
 
 pub fn is_non_c_drive(p: &str) -> bool {
     let b = p.as_bytes();

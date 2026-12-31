@@ -1406,6 +1406,7 @@ impl App {
             Msg::AppsChanged => {
                 self.apps_changed(1200);
             }
+            Msg::LaunchDone { id, repaired, ok, reason } => self.handle_launch_done(id, repaired, ok, reason),
             Msg::Uninstalled(_, name, Err(e)) => self.say(&format!("{}: {name}", tr("That did not work")), &e),
             Msg::Uninstalled(id, name, Ok(())) => {
                 st.apps.retain(|a| a.id != id);
@@ -1753,14 +1754,47 @@ impl App {
         self.st.selected = self.st.selected.min(self.st.results.len().saturating_sub(1));
     }
 
-    /// Exchange pins that cannot be started for the apps they stand for.
+    fn handle_launch_done(&mut self, id: String, repaired: Option<String>, ok: bool, reason: String) {
+        let (rename, toast) = apply_launch_done(&mut self.st, &mut self.starting, &mut self.timers, &mut self.passing, id, repaired, ok, reason);
+        if let Some((old_id, new_id)) = rename {
+            self.set(move |c| {
+                c.bar.rename_app_id(&old_id, &new_id);
+            });
+            self.dirty |= topic::APPS | topic::ICONS;
+        }
+        if let Some((title, body)) = toast {
+            self.say(&title, &body);
+        }
+    }
+
+    /// Exchange pins that cannot be started for the apps they stand for, normalize `.lnk` pins,
+    /// and self-heal deleted desktop shortcuts.
     fn mend_pins(&mut self) {
-        let st = &mut self.st;
-        let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
-        let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps);
-        let (bar, start) = (st.cfg.bar.pins.as_deref().map(mend), st.cfg.bar.drawer_pins.as_deref().map(mend));
-        st.taskbar_pins = crate::drawer::default_pins(st);
-        self.set(|c| (c.bar.pins, c.bar.drawer_pins) = (bar, start));
+        let installed = self.st.apps.clone();
+        let shortcuts = self.st.shortcuts.clone();
+        let mut next_bar = self.st.cfg.bar.clone();
+        crate::pin_heal::mend_bar_links(&mut next_bar, &installed);
+        let apps: Vec<(&str, &str)> = installed.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+        let mend_vec = |v: &[String]| smooth_core::tasks::mend(v, &shortcuts, &apps);
+        if let Some(old_pins) = next_bar.pins.clone() {
+            for old in &old_pins {
+                if let Some(new_id) = smooth_core::tasks::mend(std::slice::from_ref(old), &shortcuts, &apps).into_iter().next() {
+                    if new_id != *old {
+                        next_bar.rename_app_id(old, &new_id);
+                    }
+                }
+            }
+            next_bar.pins = Some(mend_vec(&old_pins));
+        }
+        if let Some(old_start) = next_bar.drawer_pins.clone() {
+            next_bar.drawer_pins = Some(mend_vec(&old_start));
+        }
+        self.st.taskbar_pins = crate::drawer::default_pins(&self.st);
+        if next_bar != self.st.cfg.bar {
+            self.set(move |c| {
+                c.bar = next_bar;
+            });
+        }
     }
 
     /// Read the list of windows and match them with apps.
@@ -1768,6 +1802,7 @@ impl App {
         let list = self.lister.list();
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+        let pins = st.pins().to_vec();
         let mut owner = HashMap::new();
         for w in &list {
             if crate::dock::folder_window(&w.exe, &wins::class(util::hwnd(w.hwnd))) {
@@ -1775,8 +1810,18 @@ impl App {
                 continue;
             }
             let own = smooth_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps).map(str::to_string);
+            let pinned_exe = (!w.exe.is_empty())
+                .then(|| {
+                    pins.iter()
+                        .find(|p| {
+                            p.eq_ignore_ascii_case(&w.exe)
+                                || st.cfg.bar.pin_targets.get(*p).is_some_and(|lt| lt.args.trim().is_empty() && lt.exe.eq_ignore_ascii_case(&w.exe))
+                        })
+                        .cloned()
+                })
+                .flatten();
             let app = || smooth_core::tasks::match_app(&w.aumid, &w.exe, &apps).map(|i| st.apps[i].id.clone());
-            let id = own.or_else(app).unwrap_or_else(|| {
+            let id = own.or(pinned_exe).or_else(app).unwrap_or_else(|| {
                 // A pinned program that is not in the app list goes by its path.
                 if !w.exe.is_empty() {
                     w.exe.clone()
@@ -1787,7 +1832,6 @@ impl App {
             owner.insert(w.hwnd, id);
         }
         let pairs: Vec<(isize, String)> = list.iter().map(|w| (w.hwnd, owner[&w.hwnd].clone())).collect();
-        let pins = st.pins().to_vec();
         if st.cfg.bar.pins.is_none() && self.pins_were != pins {
             // The taskbar's pins arrive after the first look at the windows, and again with better ids. An arrangement
             // of one's own is in the settings.
@@ -2783,6 +2827,103 @@ impl App {
     pub fn before(&self) -> isize {
         self.before
     }
+}
+
+fn apply_launch_done(
+    st: &mut State,
+    starting: &mut Vec<(String, usize, u32)>,
+    timers: &mut Vec<(Tick, Instant)>,
+    passing: &mut Option<Passing>,
+    id: String,
+    repaired: Option<String>,
+    ok: bool,
+    reason: String,
+) -> (Option<(String, String)>, Option<(String, String)>) {
+    let mut rename = None;
+    let effective_id = if let Some(new_id) = repaired {
+        for entry in starting.iter_mut() {
+            if entry.0 == id {
+                entry.0 = new_id.clone();
+            }
+        }
+        st.icons.borrow_mut().remove(&id);
+        rename = Some((id, new_id.clone()));
+        new_id
+    } else {
+        id
+    };
+    let toast = if !ok {
+        starting.retain(|s| s.0 != effective_id);
+        if starting.is_empty() {
+            timers.retain(|t| t.0 != Tick::Hop);
+        }
+        *passing = None;
+        timers.retain(|t| t.0 != Tick::Passing);
+        let name = {
+            let n = st.app_name(&effective_id);
+            if n.is_empty() {
+                effective_id.clone()
+            } else {
+                n
+            }
+        };
+        let detail = if reason.is_empty() { "无法启动目标程序".into() } else { reason };
+        Some((format!("无法打开 {name}"), detail))
+    } else {
+        None
+    };
+    (rename, toast)
+}
+
+#[test]
+fn launch_failure_stops_bounce_cancels_hop_and_reports_reason() {
+    let look = util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+    let mut st = State::new(Config::default(), look);
+    let broken_lnk = r"C:\Users\carey\Desktop\T3 Code (Beta).lnk".to_string();
+    let now = Instant::now();
+
+    // 1. Single failing launch clears `starting`, cancels `Tick::Hop`, clears `passing` & `Tick::Passing`, and yields toast.
+    let mut starting = vec![(broken_lnk.clone(), 0usize, 8u32)];
+    let mut timers = vec![(Tick::Hop, now), (Tick::Passing, now), (Tick::Minute, now)];
+    let mut passing = Some(Passing { holder: 1, before: 2, known: vec![] });
+    let (rename, toast) = apply_launch_done(
+        &mut st,
+        &mut starting,
+        &mut timers,
+        &mut passing,
+        broken_lnk.clone(),
+        None,
+        false,
+        "原快捷方式或目标程序已不存在".into(),
+    );
+    assert!(rename.is_none());
+    assert!(starting.is_empty(), "failed app must stop hopping immediately");
+    assert!(!timers.iter().any(|t| t.0 == Tick::Hop), "Tick::Hop must be cancelled when no app is starting");
+    assert!(passing.is_none() && !timers.iter().any(|t| t.0 == Tick::Passing), "passing state and Tick::Passing must be cleared");
+    assert!(timers.iter().any(|t| t.0 == Tick::Minute), "unrelated timers stay intact");
+    assert_eq!(toast, Some(("无法打开 T3 Code (Beta)".into(), "原快捷方式或目标程序已不存在".into())));
+
+    // 2. When another app is still starting, only the failed entry is removed while Tick::Hop remains for the other.
+    let mut starting = vec![(broken_lnk.clone(), 0, 8), ("Steam".into(), 0, 8)];
+    let mut timers = vec![(Tick::Hop, now), (Tick::Passing, now)];
+    let mut passing = Some(Passing { holder: 1, before: 2, known: vec![] });
+    let (_, toast2) = apply_launch_done(&mut st, &mut starting, &mut timers, &mut passing, broken_lnk.clone(), None, false, "访问被拒绝".into());
+    assert_eq!(starting.len(), 1);
+    assert_eq!(starting[0].0, "Steam");
+    assert!(timers.iter().any(|t| t.0 == Tick::Hop));
+    assert!(passing.is_none() && !timers.iter().any(|t| t.0 == Tick::Passing));
+    assert_eq!(toast2, Some(("无法打开 T3 Code (Beta)".into(), "访问被拒绝".into())));
+
+    // 3. Repaired launch updates the starting tracking ID and returns rename pair for config persistence.
+    let real_exe = r"C:\Users\carey\AppData\Local\Programs\t3code\T3 Code (Beta).exe".to_string();
+    let mut starting = vec![(broken_lnk.clone(), 0, 8)];
+    let mut timers = vec![(Tick::Hop, now), (Tick::Passing, now)];
+    let mut passing = Some(Passing { holder: 1, before: 2, known: vec![] });
+    let (rename, toast3) = apply_launch_done(&mut st, &mut starting, &mut timers, &mut passing, broken_lnk.clone(), Some(real_exe.clone()), true, String::new());
+    assert_eq!(rename, Some((broken_lnk, real_exe.clone())));
+    assert_eq!(starting[0].0, real_exe);
+    assert!(toast3.is_none());
+    assert!(passing.is_some());
 }
 
 fn needs_all_screens(cfg: &Config) -> bool {

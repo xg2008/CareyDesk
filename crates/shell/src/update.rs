@@ -59,7 +59,11 @@ fn latest() -> windows::core::Result<Option<String>> {
     }
 }
 
-pub fn look(link: &Link) {
+pub(crate) fn should_sync_wallpapers(release_version: release::Version, own: release::Version, has_active_pack: bool, wallpaper_enabled: bool) -> bool {
+    release_version == own && (has_active_pack || wallpaper_enabled)
+}
+
+pub fn look(link: &Link, wallpaper_enabled: bool) {
     let link = link.clone();
     thread("update", move || {
         let text = latest();
@@ -67,9 +71,11 @@ pub fn look(link: &Link) {
             Ok(t) => t.as_deref().and_then(release::read).map_or(Answer::Nothing, Answer::Newest),
             Err(_) => Answer::Silence,
         };
-        // Only opt-in installations follow the running release. A failed
-        // executable update must not publish the next release's wallpapers.
-        let sync = matches!(&answer, Answer::Newest(r) if r.version == release::Version::own()) && crate::wallpack::active(&crate::app::file("wallpapers")).is_some();
+        // Only follow the running release so a failed executable update never
+        // publishes the next release's wallpapers. Existing wallpaper users
+        // upgrading from pre-pack builds automatically acquire the verified pack.
+        let has_pack = crate::wallpack::active(&crate::app::file("wallpapers")).is_some();
+        let sync = matches!(&answer, Answer::Newest(r) if should_sync_wallpapers(r.version, release::Version::own(), has_pack, wallpaper_enabled));
         link.send(Msg::Release(answer));
         if sync {
             if let Ok(Some(json)) = text {
@@ -79,6 +85,27 @@ pub fn look(link: &Link) {
                 }
                 sync_pack(&link, &json, false);
             }
+        }
+    });
+}
+
+/// Silently backfill the multi-ratio wallpaper pack right after an in-app
+/// upgrade when wallpapers are enabled and no verified pack is active yet,
+/// even if background update checks are switched off.
+pub fn sync_wallpapers_after_update(link: &Link, wallpaper_enabled: bool) {
+    if !wallpaper_enabled || crate::wallpack::active(&crate::app::file("wallpapers")).is_some() {
+        return;
+    }
+    let link = link.clone();
+    thread("wallpapers-upgrade", move || {
+        if old(&exe()).exists() {
+            std::thread::sleep(Duration::from_secs(21));
+        }
+        let Ok(Some(json)) = latest() else { return };
+        let Some(r) = release::read(&json) else { return };
+        let has_pack = crate::wallpack::active(&crate::app::file("wallpapers")).is_some();
+        if should_sync_wallpapers(r.version, release::Version::own(), has_pack, wallpaper_enabled) {
+            sync_pack(&link, &json, false);
         }
     });
 }
@@ -397,6 +424,22 @@ pub fn hand_over(pid: u32, version: &str, args: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wallpaper_sync_policy_backfills_enabled_upgrades_and_skips_opt_out() {
+        let own = release::Version(2, 4, 1);
+        let newer = release::Version(2, 4, 2);
+        // Existing wallpaper users upgrading without an active pack acquire the multi-ratio pack.
+        assert!(should_sync_wallpapers(own, own, false, true));
+        // Users who already installed a pack keep following the running release.
+        assert!(should_sync_wallpapers(own, own, true, false));
+        assert!(should_sync_wallpapers(own, own, true, true));
+        // Users with wallpapers off and no active pack never get an unasked download.
+        assert!(!should_sync_wallpapers(own, own, false, false));
+        // Never publish a newer release's wallpaper pack before upgrading the executable.
+        assert!(!should_sync_wallpapers(newer, own, true, true));
+        assert!(!should_sync_wallpapers(newer, own, false, true));
+    }
+
     #[test]
     fn validates_both_tag_styles_and_asset_bytes() {
         let target = release::Version::parse("v2.2.0").unwrap();

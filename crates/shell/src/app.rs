@@ -912,7 +912,7 @@ impl App {
             }
             Tick::Update => {
                 if self.st.cfg.general.updates && !self.st.update.busy() {
-                    crate::update::look(&self.link);
+                    crate::update::look(&self.link, self.st.cfg.bar.wallpaper != smooth_core::config::WallpaperMode::Off);
                     self.after(Tick::Update, LOOK);
                 }
             }
@@ -2473,6 +2473,9 @@ impl App {
         }
         // Whoever has just updated may ask at once what is new. Otherwise there is no hurry, and maybe no network yet.
         self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
+        if news == Some(News::Updated) {
+            crate::update::sync_wallpapers_after_update(&self.link, self.st.cfg.bar.wallpaper != smooth_core::config::WallpaperMode::Off);
+        }
         // By then the old copy has seen that this one is well.
         self.after(Tick::Clean, 40_000);
         let own = smooth_core::DISPLAY_VERSION;
@@ -2497,7 +2500,7 @@ impl App {
         if !self.st.update.busy() {
             self.st.update.stage = Stage::Looking;
             self.dirty |= topic::UPDATE;
-            crate::update::look(&self.link);
+            crate::update::look(&self.link, self.st.cfg.bar.wallpaper != smooth_core::config::WallpaperMode::Off);
         }
     }
     fn newest(&mut self, a: Answer) {

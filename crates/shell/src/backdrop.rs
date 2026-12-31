@@ -55,37 +55,79 @@ fn bucket(ratio: f64) -> &'static str {
     BUCKETS.iter().find(|(_, min, _)| ratio >= *min).unwrap().0
 }
 
-// A local import takes precedence over managed and portable packs. Within
-// each directory exhaust the video ladder before trying stills.
+// Explicit custom imports (`<stem>_custom.*`) always win; next, exact monitor
+// aspect matches (`<stem>_<bucket>.*`) across all search directories take
+// precedence over legacy unsuffixed `<stem>.*` files left in an earlier folder.
 fn candidates(m: Theme, dirs: &[PathBuf], w: i32, h: i32, video: bool) -> Vec<PathBuf> {
     let ratio = f64::from(w.max(1)) / f64::from(h.max(1));
     let exact = bucket(ratio);
     let mut rest = BUCKETS;
     rest.sort_by(|a, b| (ratio / a.2).ln().abs().total_cmp(&(ratio / b.2).ln().abs()));
     let name = stem(m);
-    let mut keys = vec![format!("{name}_{exact}"), name.to_owned()];
+    let custom_key = format!("{name}_custom");
+    let exact_key = format!("{name}_{exact}");
+    let mut fallback_keys = vec![name.to_owned()];
     for (key, _, aspect) in rest {
         if key != exact && aspect >= 1. {
-            keys.push(format!("{name}_{key}"));
+            fallback_keys.push(format!("{name}_{key}"));
         }
     }
+    let scanned: Vec<(&PathBuf, std::collections::HashSet<String>)> = dirs
+        .iter()
+        .filter_map(|dir| {
+            let entries = fs::read_dir(dir).ok()?;
+            let present = entries.flatten().filter_map(|e| e.file_name().into_string().ok()).map(|s| s.to_ascii_lowercase()).collect();
+            Some((dir, present))
+        })
+        .collect();
     let mut paths = Vec::new();
-    for dir in dirs {
-        // Enumerate once instead of probing dozens of absent paths per tick.
-        let Ok(entries) = fs::read_dir(dir) else { continue };
-        let present: std::collections::HashSet<_> = entries.flatten().filter_map(|e| e.file_name().into_string().ok()).map(|s| s.to_ascii_lowercase()).collect();
-        for extensions in [&TYPES[..usize::from(video)], &TYPES[1..]] {
-            for key in &keys {
-                for ext in extensions {
-                    let file = format!("{key}.{ext}");
-                    if present.contains(&file) {
-                        let p = dir.join(file);
-                        if p.metadata().is_ok_and(|f| f.is_file() && f.len() > 0) {
-                            paths.push(p);
-                        }
-                    }
+    let mut push = |dir: &Path, present: &std::collections::HashSet<String>, key: &str, exts: &[&str]| {
+        for ext in exts {
+            let file = format!("{key}.{ext}");
+            if present.contains(&file) {
+                let p = dir.join(file);
+                if p.metadata().is_ok_and(|f| f.is_file() && f.len() > 0) && !paths.contains(&p) {
+                    paths.push(p);
                 }
             }
+        }
+    };
+    let vid_exts = &TYPES[..usize::from(video)];
+    let still_exts = &TYPES[1..];
+    // Tier 0: explicit user-imported single file (`<stem>_custom.*`).
+    for (dir, present) in &scanned {
+        for exts in [vid_exts, still_exts] {
+            push(dir, present, &custom_key, exts);
+        }
+    }
+    // Tier 1: exact monitor aspect match across all search directories.
+    if video {
+        for (dir, present) in &scanned {
+            push(dir, present, &exact_key, vid_exts);
+        }
+    }
+    let has_any_video = video
+        && scanned.iter().any(|(dir, present)| {
+            std::iter::once(exact_key.as_str()).chain(fallback_keys.iter().map(String::as_str)).any(|key| {
+                let file = format!("{key}.mp4");
+                present.contains(&file) && dir.join(file).metadata().is_ok_and(|f| f.is_file() && f.len() > 0)
+            })
+        });
+    if !has_any_video {
+        for (dir, present) in &scanned {
+            push(dir, present, &exact_key, still_exts);
+        }
+    }
+    // Tier 2: remaining keys follow directory priority (video ladder before stills within each dir).
+    for (dir, present) in &scanned {
+        for key in &fallback_keys {
+            push(dir, present, key, vid_exts);
+        }
+        if has_any_video {
+            push(dir, present, &exact_key, still_exts);
+        }
+        for key in &fallback_keys {
+            push(dir, present, key, still_exts);
         }
     }
     paths
@@ -105,7 +147,7 @@ pub fn import(m: Theme, src: &Path) -> io::Result<()> {
     }
     let dir = crate::app::file("wallpapers");
     fs::create_dir_all(&dir)?;
-    let dest = dir.join(format!("{}.{ext}", stem(m)));
+    let dest = dir.join(format!("{}_custom.{ext}", stem(m)));
     if src == dest {
         return Ok(());
     }
@@ -114,7 +156,7 @@ pub fn import(m: Theme, src: &Path) -> io::Result<()> {
     let save = || {
         fs::copy(src, &tmp)?;
         if dest.exists() {
-            fs::hard_link(&dest, dir.join(format!("{}-{id}.{ext}", stem(m))))?;
+            fs::hard_link(&dest, dir.join(format!("{}_custom-{id}.{ext}", stem(m))))?;
         }
         fs::rename(&tmp, &dest)
     };
@@ -707,6 +749,50 @@ mod tests {
         }
         assert_eq!(video_surface_size(16384, 4608), (8192, 2304));
         assert_eq!(video_surface_size(0, 0), (0, 0));
+    }
+
+    #[test]
+    fn exact_ratio_pack_beats_legacy_root_while_custom_import_stays_highest() {
+        let root = std::env::temp_dir().join(format!("carey-exact-ratio-{}", std::process::id()));
+        let user = root.join("user");
+        let pack = root.join("pack");
+        fs::create_dir_all(&user).unwrap();
+        fs::create_dir_all(&pack).unwrap();
+        let dirs = [user.clone(), pack.clone()];
+
+        // Legacy unsuffixed 16:9 files left in user root must not shadow pack's exact 32x9 assets.
+        let legacy_mp4 = user.join("blackgold.mp4");
+        let legacy_png = user.join("blackgold.png");
+        let pack_mp4 = pack.join("blackgold_32x9.mp4");
+        let pack_png = pack.join("blackgold_32x9.png");
+        for p in [&legacy_mp4, &legacy_png, &pack_mp4, &pack_png] {
+            fs::write(p, [1]).unwrap();
+        }
+        assert_eq!(candidates(Theme::MatteObsidian, &dirs, 5120, 1440, true)[0], pack_mp4);
+        assert_eq!(candidates(Theme::MatteObsidian, &dirs, 5120, 1440, false)[0], pack_png);
+
+        // Even when no video exists anywhere, exact-ratio still in pack beats legacy root still.
+        fs::remove_file(&legacy_mp4).unwrap();
+        fs::remove_file(&pack_mp4).unwrap();
+        assert_eq!(candidates(Theme::MatteObsidian, &dirs, 5120, 1440, true)[0], pack_png);
+        fs::write(&legacy_mp4, [1]).unwrap();
+        fs::write(&pack_mp4, [1]).unwrap();
+
+        // A ratio-specific file in user dir still beats pack dir.
+        let user_exact = user.join("blackgold_32x9.mp4");
+        fs::write(&user_exact, [1]).unwrap();
+        assert_eq!(candidates(Theme::MatteObsidian, &dirs, 5120, 1440, true)[0], user_exact);
+
+        // An explicit single-file custom import (`<stem>_custom.*`) always takes highest priority.
+        let custom_png = user.join("blackgold_custom.png");
+        fs::write(&custom_png, [1]).unwrap();
+        assert_eq!(candidates(Theme::MatteObsidian, &dirs, 5120, 1440, true)[0], custom_png);
+        let custom_mp4 = user.join("blackgold_custom.mp4");
+        fs::write(&custom_mp4, [1]).unwrap();
+        assert_eq!(candidates(Theme::MatteObsidian, &dirs, 5120, 1440, true)[0], custom_mp4);
+        assert_eq!(candidates(Theme::MatteObsidian, &dirs, 5120, 1440, false)[0], custom_png);
+
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

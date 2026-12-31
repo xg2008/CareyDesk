@@ -85,7 +85,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
             let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
-            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + if st.mixer { (session_height(st) + 40.0).max(152.0) } else { 152.0 } + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
+            PAD * 2.0 + 34.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + if st.mixer { (session_height(st) + 40.0).max(152.0) } else { 152.0 } + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
         }
         Quick::Wifi => {
             PAD * 2.0
@@ -131,7 +131,9 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
     a.cut_top(12.0);
     ui.icon_button(h.cut_left(34.0).center(32.0, 32.0), g::BACK, tr("Back"), Act::Open(What::Quick(Quick::Main)));
     h.cut_left(8.0);
+    ui.icon_button(h.cut_right(32.0).center(28.0, 28.0), g::CLOSE, tr("Close"), Act::Close);
     if let Some((on, act)) = switch {
+        h.cut_right(4.0);
         ui.toggle(h.cut_right(46.0), 0.0, 12.0, on, title, act);
     }
     ui.text(title, h, 15.0, 600, ui.c.text);
@@ -180,6 +182,10 @@ pub fn mode_name(m: Mode) -> &'static str {
 
 fn main(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
+    let mut top = a.cut_top(28.0);
+    a.cut_top(6.0);
+    ui.icon_button(top.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Close"), Act::Close);
+    ui.text(tr("Quick settings"), top.inset(4.0, 0.0), 14.0, 600, c.text);
     let n = &st.net;
     let row = a.cut_top(62.0).columns(2, 8.0);
     let name = if n.name.is_empty() { tr("Not connected") } else { &n.name };

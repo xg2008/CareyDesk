@@ -248,6 +248,7 @@ pub enum Act {
     FencePage(usize, bool),
     FenceStow(usize),
     FenceStowAll(bool),
+    FenceStackSide(usize, smooth_core::config::FenceStackSide),
     FenceOrganize,
     FenceUndoOrganize,
     FenceSort(usize, smooth_core::config::FenceSort),

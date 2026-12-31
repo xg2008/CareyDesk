@@ -67,7 +67,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
             "apps_on",
         ],
     ),
-    ("fences", &["desktop_links", "dedup_desktop", "enabled", "zones", "double_click_desktop_hide"]),
+    ("fences", &["desktop_links", "dedup_desktop", "enabled", "zones", "double_click_desktop_hide", "stack_side", "monitor_stacks"]),
 ];
 // App identities may be package IDs or machine-specific paths. Check both keys
 // and values, including nested category, layout and project shortcut lists.
@@ -110,7 +110,8 @@ fn copy(from: &Value, to: &mut Value) -> Result<(), Failure> {
                     "screen_plans" | "wallpaper_fit" | "secondary_full" | "desktop_scope" | "material_mode" | "prefer_frost" | "cursor" | "cursor_trail" | "trail_strength" | "wallpaper"
                     | "wallpaper_video" | "gaze" | "app_order",
                     None,
-                ) => continue,
+                )
+                | ("fences", "stack_side" | "monitor_stacks", None) => continue,
                 ("bar", "icon_style", None) => from[section].get("jelly_icons").ok_or(INVALID)?.clone(),
                 _ => return Err(INVALID),
             };
@@ -126,7 +127,7 @@ fn copy(from: &Value, to: &mut Value) -> Result<(), Failure> {
     }
     for zone in to["fences"]["zones"].as_array_mut().ok_or(INVALID)? {
         zone.as_object_mut().ok_or(INVALID)?.retain(|k, _| {
-            matches!(k.as_str(), "id" | "title" | "excluded" | "placed" | "x" | "y" | "width" | "height" | "collapsed" | "locked" | "sort" | "icon_size" | "entries" | "display_names" | "rules")
+            matches!(k.as_str(), "id" | "title" | "excluded" | "placed" | "x" | "y" | "width" | "height" | "collapsed" | "locked" | "sort" | "icon_size" | "entries" | "display_names" | "rules" | "stack_home")
         });
     }
     Ok(())
@@ -165,10 +166,21 @@ fn portable_config(cfg: &Config) -> Result<Value, Failure> {
 
 // Reuse the exact same allowlist and folder alias encoding for dormant displays.
 fn geometry(source: &Value) -> Value {
-    json!({"screen_plans":source["bar"]["screen_plans"],"zones":source["fences"]["zones"],"layouts":source["bar"]["layouts"],"current_layout":source["bar"]["current_layout"]})
+    json!({
+        "screen_plans": source["bar"]["screen_plans"],
+        "zones": source["fences"]["zones"],
+        "monitor_stacks": source["fences"].get("monitor_stacks").cloned().unwrap_or_else(|| json!({})),
+        "layouts": source["bar"]["layouts"],
+        "current_layout": source["bar"]["current_layout"]
+    })
 }
 fn project(target: &mut Value, profile: &Value) {
     target["fences"]["zones"] = profile["zones"].clone();
+    if let Some(stacks) = profile.get("monitor_stacks") {
+        target["fences"]["monitor_stacks"] = stacks.clone();
+    } else if let Some(obj) = target["fences"].as_object_mut() {
+        obj.remove("monitor_stacks");
+    }
     target["bar"]["screen_plans"] = profile.get("screen_plans").cloned().unwrap_or_else(|| json!({}));
     for k in ["layouts", "current_layout"] {
         target["bar"][k] = profile[k].clone();

@@ -111,7 +111,9 @@ pub fn draw(ui: &mut Ui) {
     let mut r = ui.p.area().inset(20., 18.);
     ui.p.fill(ui.p.area(), 18., ui.c.solid);
     let pct = ui.st.video_progress.unwrap_or_default();
-    ui.text(if ui.st.downloading_argus { "正在下载 Argus 便携版" } else { "正在下载 Arroxy 便携版" }, r.cut_top(36.), 15., 600, ui.c.text);
+    let mut head = r.cut_top(36.);
+    ui.icon_button(head.cut_right(30.).center(28., 28.), crate::ui::g::CLOSE, "关闭", crate::state::Act::Close);
+    ui.text(if ui.st.downloading_argus { "正在下载 Argus 便携版" } else { "正在下载 Arroxy 便携版" }, head, 15., 600, ui.c.text);
     ui.text(&format!("GitHub 官方发布     {pct}%"), r.cut_top(28.), 12., 400, ui.c.dim);
     let mut line = r.cut_bottom(5.);
     ui.p.fill(line, 2., ui.c.track);

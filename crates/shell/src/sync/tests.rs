@@ -460,3 +460,43 @@ fn pin_targets_never_leak_into_cloud_snapshot_and_survive_merge() {
     assert_eq!(merged.bar.pin_targets, local.bar.pin_targets, "local pin_targets must survive cloud merge untouched");
     assert!(!merged.bar.pin_targets.contains_key("remote.lnk"));
 }
+
+#[test]
+fn fence_stack_snapshot_is_backward_compatible_and_roundtrips() {
+    use smooth_core::config::{FenceMonitorStack, FenceStackSide};
+    let mut modern = Config::default();
+    modern.fences.enabled = true;
+    modern.fences.stack_side = FenceStackSide::Right;
+    let mut z = crate::fences::new_zone("同步栈分区");
+    z.id = "sync-stack-1".into();
+    z.stack_home = Some([48, 84, 420, 320]);
+    modern.fences.zones.push(z);
+    modern.fences.monitor_stacks.insert(
+        "primary".into(),
+        FenceMonitorStack { active: true, side: FenceStackSide::Right, expanded_id: Some("sync-stack-1".into()), order: vec!["sync-stack-1".into()] },
+    );
+
+    let exported = snapshot::export(&modern).unwrap();
+    let merged = snapshot::merge(&Config::default(), &exported).unwrap();
+    assert_eq!(merged.fences.stack_side, FenceStackSide::Right);
+    assert_eq!(merged.fences.monitor_stacks, modern.fences.monitor_stacks);
+    assert_eq!(merged.fences.zones[0].stack_home, Some([48, 84, 420, 320]));
+
+    // Legacy snapshot missing stack_side, monitor_stacks, and stack_home merges cleanly.
+    let mut legacy_val: serde_json::Value = serde_json::from_slice(&exported).unwrap();
+    if let Some(fences) = legacy_val["fences"].as_object_mut() {
+        fences.remove("stack_side");
+        fences.remove("monitor_stacks");
+    }
+    if let Some(zones) = legacy_val["fences"]["zones"].as_array_mut() {
+        for zone in zones {
+            if let Some(obj) = zone.as_object_mut() {
+                obj.remove("stack_home");
+            }
+        }
+    }
+    let legacy_merged = snapshot::merge(&Config::default(), &serde_json::to_vec(&legacy_val).unwrap()).unwrap();
+    assert_eq!(legacy_merged.fences.stack_side, FenceStackSide::Left);
+    assert!(legacy_merged.fences.monitor_stacks.is_empty());
+    assert_eq!(legacy_merged.fences.zones[0].stack_home, None);
+}

@@ -59,10 +59,14 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
 }
 
 fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
-    let mut h = a.cut_top(24.0);
+    let mut h = a.cut_top(26.0);
     a.cut_top(6.0);
-    let w = ui.p.measure(right, 12.5, 400) + 4.0;
-    ui.right(right, h.cut_right(w), 12.5, 400, ui.c.dim);
+    ui.icon_button(h.cut_right(26.0).center(24.0, 24.0), g::CLOSE, tr("Close"), Act::Close);
+    if !right.is_empty() {
+        h.cut_right(6.0);
+        let w = ui.p.measure(right, 12.5, 400) + 4.0;
+        ui.right(right, h.cut_right(w), 12.5, 400, ui.c.dim);
+    }
     ui.text(s, h, 15.0, 600, ui.c.text);
 }
 
@@ -227,8 +231,10 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
         }
         Island::DeskWork => {
-            // Header: Greeting + live CareyDock sync badge + Refresh + Settings
+            // Header: Greeting + live CareyDock sync badge + Refresh + Settings + Close
             let mut hdr = a.cut_top(34.0);
+            ui.icon_button(hdr.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Close"), Act::Close);
+            hdr.cut_right(4.0);
             ui.icon_button(hdr.cut_right(30.0).center(28.0, 28.0), g::SETTINGS, "设置与分类管理", Act::Open(What::Settings(Page::Groups)));
             hdr.cut_right(4.0);
             ui.icon_button(hdr.cut_right(30.0).center(28.0, 28.0), g::RESTART, "立即刷新工作台数据", Act::RefreshHub);
@@ -366,6 +372,8 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     let Some(w) = &st.weather else { return };
     let town = st.cfg.weather.town.as_ref().map_or("", |t| t.name.as_str());
     let mut h = a.cut_top(64.0);
+    ui.icon_button(rect(h.right() - 26.0, h.y - 4.0, 28.0, 28.0), g::CLOSE, tr("Close"), Act::Close);
+    h.cut_right(30.0);
     ui.p.text(sky_glyph(w.sky, w.day), h.cut_left(60.0), Ui::style(42.0, 400, c.text, smooth_compose::Align::Left));
     h.cut_left(8.0);
     ui.text(&degrees(st, w.temp), h.cut_left(84.0), 38.0, 600, c.text);
@@ -448,10 +456,10 @@ fn plans_height(st: &State) -> f32 {
 
 fn limits(ui: &mut Ui, mut a: Rect) {
     let st = ui.st;
-    let gear = rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0);
+    let gear = rect(a.right() - 58.0, a.y - 2.0, 28.0, 28.0);
     let what = if st.cfg.ai.count == Count::Left { tr("what is left") } else { tr("what is used") };
     let w = ui.p.measure(tr("AI limits"), 15.0, 600) + 9.0;
-    ui.text(what, rect(a.x + w, a.y + 1.0, a.w - w - 30.0, 24.0), 12.5, 400, ui.c.faint);
+    ui.text(what, rect(a.x + w, a.y + 1.0, a.w - w - 62.0, 24.0), 12.5, 400, ui.c.faint);
     title(ui, &mut a, tr("AI limits"), "");
     ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Ai)));
     a.cut_top(4.0);
@@ -571,6 +579,7 @@ fn screen(ui: &mut Ui, mut a: Rect) {
     let day = today.add(st.screen_day);
     let mut h = a.cut_top(34.0);
     a.cut_top(6.0);
+    ui.icon_button(h.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Close"), Act::Close);
     if st.screen_day < 0 {
         ui.icon_button(h.cut_right(30.0).center(28.0, 28.0), g::RIGHT, tr("Next day"), Act::ScreenDay(st.screen_day + 1));
     } else {

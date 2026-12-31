@@ -433,6 +433,44 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.DrawLine(v2(a.0, a.1), v2(b.0, b.1), &brush, width, None) }
         }
     }
+    /// A line drawn with round end caps and round joins for crisp vector icons at every DPI.
+    pub fn round_line(&self, a: (f32, f32), b: (f32, f32), width: f32, color: Color) {
+        if let Some(brush) = self.brush(color) {
+            unsafe { self.dc.DrawLine(v2(a.0, a.1), v2(b.0, b.1), &brush, width, &self.gfx.shared.round) }
+        }
+    }
+    /// A stroked polyline or closed polygon with round caps and round joins.
+    pub fn polyline(&self, pts: &[(f32, f32)], closed: bool, width: f32, color: Color) {
+        if pts.len() < 2 || color.a <= 0.0 {
+            return;
+        }
+        let g = self.path(|s| unsafe {
+            s.BeginFigure(v2(pts[0].0, pts[0].1), D2D1_FIGURE_BEGIN_HOLLOW);
+            for &(x, y) in &pts[1..] {
+                s.AddLine(v2(x, y));
+            }
+            s.EndFigure(if closed { D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN });
+        });
+        if let (Some(g), Some(b)) = (g, self.brush(color)) {
+            unsafe { self.dc.DrawGeometry(&g, &b, width, &self.gfx.shared.round) }
+        }
+    }
+    /// A filled closed polygon.
+    pub fn fill_poly(&self, pts: &[(f32, f32)], color: Color) {
+        if pts.len() < 3 || color.a <= 0.0 {
+            return;
+        }
+        let g = self.path(|s| unsafe {
+            s.BeginFigure(v2(pts[0].0, pts[0].1), D2D1_FIGURE_BEGIN_FILLED);
+            for &(x, y) in &pts[1..] {
+                s.AddLine(v2(x, y));
+            }
+            s.EndFigure(D2D1_FIGURE_END_CLOSED);
+        });
+        if let (Some(g), Some(b)) = (g, self.brush(color)) {
+            unsafe { self.dc.FillGeometry(&g, &b, None) }
+        }
+    }
     /// The image covering `a` (cropped, never stretched), with rounded corners.
     pub fn image(&self, b: &Bitmap, a: Rect, radius: f32, opacity: f32) {
         self.image_rotated(b, a, radius, opacity, 0.0);

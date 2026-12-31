@@ -26,7 +26,10 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
 }
 pub fn draw(ui: &mut Ui) {
     let mut a = ui.p.area().inset(PAD, PAD);
-    ui.field(a.cut_top(48.0), Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
+    let mut top = a.cut_top(48.0);
+    ui.icon_button(top.cut_right(36.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    top.cut_right(6.0);
+    ui.field(top, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
     if searching(ui.st) {
         a.cut_top(12.0);
         ui.out.body = Some((a, results_height(ui.st)));

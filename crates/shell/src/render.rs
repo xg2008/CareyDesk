@@ -108,6 +108,11 @@ pub fn run(args: &[String]) -> Result<()> {
             smooth_core::i18n::set_lang(smooth_core::config::Lang::Zh, false);
             return fence_stow_review(&gfx, &mut st, args.get(1).map_or("fence_stow_review.jpg", String::as_str));
         }
+        if name == "fence-accordion-review" {
+            smooth_core::i18n::set_lang(smooth_core::config::Lang::Zh, false);
+            let quality = val("quality").and_then(|s| s.parse::<f32>().ok());
+            return fence_accordion_review(&gfx, &mut st, args.get(1).map_or("fence_accordion_review.jpg", String::as_str), quality);
+        }
         if name == "smoked-glass-review" {
             smooth_core::i18n::set_lang(smooth_core::config::Lang::Zh, false);
             let quality = val("quality").and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.84);
@@ -941,6 +946,343 @@ fn fence_stow_review(gfx: &Rc<Gfx>, st: &mut State, path: &str) -> Result<()> {
         os::image::save_jpg(out_path, &Pixels { w, h, bgra }, 0.88)
     } else {
         os::image::save_png(out_path, &Pixels { w, h, bgra })
+    }
+}
+
+/// 1440×1080 offscreen review collage:
+/// Top 2×2 grid renders real smoked-glass fence layout & accordion stack engine
+/// (1: pre-stack 4 symmetrical zones, 2: docked left stack with long marquee title,
+///  3: accordion item 2 expanded zero-overlap, 4: accordion last item 4 expanded with Dock safety clamp).
+/// Bottom strip shows high-magnification 3-theme fence titlebar & vector button comparison.
+fn fence_accordion_review(gfx: &Rc<Gfx>, st: &mut State, path: &str, quality_override: Option<f32>) -> Result<()> {
+    use crate::fences::{
+        draw_fence_button, enter_monitor_stack, toggle_accordion_item, FenceBtnKind, FenceBtnState, FenceEntryMeta, STOW_HEIGHT,
+    };
+    use smooth_compose::painter::Align;
+    use smooth_core::config::{FenceStackSide, MaterialMode, MaterialTheme};
+
+    st.cfg.bar.material_mode = MaterialMode::Manual(MaterialTheme::TranslucentFrost);
+    st.cfg.converter.ring_enabled = true;
+    st.pal = crate::tactile3d::palette(MaterialTheme::TranslucentFrost);
+
+    // Prepare 4 realistic Chinese zones inside a 960×494 logical desktop scene (matches 688×354 frame aspect 1:1 -> zero crop).
+    let desktop_w = 960.0f32;
+    let desktop_h = 494.0f32;
+    let topbar_h = 26.0f32;
+    let dock_h = 44.0f32;
+    let safe_work = rect(0.0, topbar_h, desktop_w, desktop_h - topbar_h - dock_h); // y=26..450 (h=424)
+
+    let make_zones = |st: &mut State| -> Vec<smooth_core::config::DesktopFenceZone> {
+        let defs: [(&str, &str, f32, f32, f32, f32, &[&str]); 4] = [
+            (
+                "z1",
+                "自研产品 · Carey 生态",
+                36.0,
+                36.0,
+                410.0,
+                168.0,
+                &[r"D:\Demo\26-12-方舟-CareyDesk", r"D:\Demo\26-12-方舟-CareyDock", r"D:\Demo\26-12-方舟-CareyClash"],
+            ),
+            (
+                "z2",
+                "AI 创作与影视分镜工作区",
+                36.0,
+                214.0,
+                410.0,
+                226.0,
+                &[
+                    r"D:\Demo\26-12-白羊-暗影分镜脚本",
+                    r"D:\Demo\26-12-方舟-关键帧母版",
+                    r"D:\Demo\26-12-方舟-音效与混音",
+                    r"D:\Demo\26-12-方舟-成片交付.mp4",
+                    r"D:\Demo\26-12-方舟-封面海报.png",
+                    r"D:\Demo\26-12-方舟-审片记录.md",
+                ],
+            ),
+            (
+                "z3",
+                "26-12-方舟-玺罡文旅前端与PUR活动采购站核心界面规范与4K联检归档",
+                514.0,
+                36.0,
+                410.0,
+                168.0,
+                &[r"D:\Demo\26-12-文旅-主视觉设计", r"D:\Demo\26-12-PUR-活动采购站"],
+            ),
+            (
+                "z4",
+                "客户交付与年度复盘归档",
+                514.0,
+                214.0,
+                410.0,
+                226.0,
+                &[
+                    r"D:\Demo\26-12-客户-合同与报价单",
+                    r"D:\Demo\26-12-客户-终审素材包",
+                    r"D:\Demo\26-12-方舟-年度工作复盘",
+                    r"D:\Demo\26-12-方舟-多机同步快照",
+                    r"D:\Demo\26-12-方舟-发版清单.md",
+                    r"D:\Demo\26-12-方舟-备份校验.txt",
+                ],
+            ),
+        ];
+        let mut out = Vec::new();
+        for (id, title, x, y, w, h, files) in defs {
+            let mut z = crate::fences::new_zone(title);
+            z.id = id.into();
+            z.x = x;
+            z.y = y;
+            z.width = w;
+            z.height = h;
+            z.placed = true;
+            for &f in files {
+                let is_dir = !f.contains('.');
+                z.folder_paths.push(f.into());
+                st.fence_dirs.insert(f.into(), is_dir);
+                st.fence_meta.insert(f.into(), FenceEntryMeta { is_dir, modified: 1700000000 });
+            }
+            out.push(z);
+        }
+        out
+    };
+
+    // Helper to render one 920×500 simulated smoked-glass desktop scene into a Bitmap.
+    let render_scene = |st: &State, draw_safety_guide: bool, highlight_idx: Option<usize>| -> Result<Rc<Bitmap>> {
+        let pal = crate::tactile3d::palette(MaterialTheme::TranslucentFrost);
+        let scene_ctx = Ctx { apps: 0, monitor: 1, w: desktop_w, h: desktop_h };
+        let px = gfx.offscreen(desktop_w as u32, desktop_h as u32, 1.0, |p| {
+            // Warm neutral smoked-obsidian studio wallpaper (zero cold blue cast).
+            p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x161412)), (0.52, rgb(0x27211a)), (1.0, rgb(0x141312))], true);
+            p.fill_gradient(
+                p.area(),
+                0.0,
+                &[(0.0, rgb(0x463623).alpha(0.32)), (0.55, rgb(0x221d18).alpha(0.18)), (1.0, rgb(0x0c0b0a).alpha(0.55))],
+                false,
+            );
+            // Subtle warm gold light arch so translucency is unmistakable.
+            p.circle(desktop_w * 0.68, desktop_h * 0.34, 190.0, rgb(0xdfb368).alpha(0.08));
+            p.circle(desktop_w * 0.24, desktop_h * 0.66, 150.0, rgb(0xf4eee2).alpha(0.05));
+
+            // TopBar chrome.
+            let tb = rect(0.0, 0.0, desktop_w, topbar_h);
+            p.fill(tb, 0.0, rgb(0x141312).alpha(0.78));
+            p.line((0.0, topbar_h), (desktop_w, topbar_h), 1.0, rgb(0xf4eee2).alpha(0.16));
+            p.text("CareyDesk", rect(14.0, 0.0, 120.0, topbar_h), Ui::style(11.5, 650, rgb(0xf4eee2).alpha(0.9), Align::Left));
+            p.text("12月31日  21:20", rect(desktop_w - 150.0, 0.0, 136.0, topbar_h), Ui::style(11.0, 500, rgb(0xf4eee2).alpha(0.75), Align::Right));
+            // Dynamic Island pill.
+            let isl = rect(desktop_w * 0.5 - 66.0, 4.0, 132.0, 18.0);
+            p.fill(isl, 9.0, rgb(0x0d0c0b));
+            p.stroke(isl, 9.0, 0.8, rgb(0xf4eee2).alpha(0.24));
+
+            // Bottom floating Dock strip.
+            let dock = rect(desktop_w * 0.5 - 196.0, desktop_h - dock_h + 6.0, 392.0, 32.0);
+            p.fill(dock, 16.0, rgb(0x1c1b1a).alpha(0.84));
+            p.stroke(dock, 16.0, 1.0, rgb(0xf4eee2).alpha(0.32));
+            for k in 0..8 {
+                let ic = rect(dock.x + 18.0 + k as f32 * 45.0, dock.cy() - 10.0, 20.0, 20.0);
+                p.fill(ic, 6.0, if k == 3 { rgb(0xdfb368).alpha(0.82) } else { rgb(0x3a3631).alpha(0.9) });
+                p.stroke(ic, 6.0, 0.8, rgb(0xf4eee2).alpha(0.3));
+            }
+
+            // Optional safety-boundary guide proving zero collision with TopBar & Dock.
+            if draw_safety_guide {
+                let y_bot = safe_work.bottom();
+                let mut x = 16.0;
+                while x < desktop_w - 16.0 {
+                    p.round_line((x, y_bot), ((x + 10.0).min(desktop_w - 16.0), y_bot), 1.2, rgb(0xdfb368).alpha(0.65));
+                    x += 18.0;
+                }
+                p.text(
+                    "▲ Dock 安全区底线（严禁压挡底栏）",
+                    rect(desktop_w - 266.0, y_bot - 22.0, 250.0, 18.0),
+                    Ui::style(11.0, 600, rgb(0xdfb368).alpha(0.92), Align::Right),
+                );
+            }
+
+            // Paint every fence zone via the real fences::draw_with_hover renderer!
+            for (idx, z) in st.cfg.fences.zones.iter().enumerate() {
+                let h = if z.collapsed { STOW_HEIGHT } else { z.height };
+                let r = rect(z.x, z.y, z.width, h);
+                let rad = if z.collapsed { STOW_HEIGHT * 0.5 } else { 20.0 };
+                draw_glass(p, pal, r, rad);
+                if highlight_idx == Some(idx) {
+                    p.stroke(r.inset(-2.0, -2.0), rad + 2.0, 1.8, rgb(0xdfb368).alpha(0.92));
+                }
+                let hover_spot = if highlight_idx == Some(idx) { Some(0) } else { None };
+                p.inner(r, |p| crate::fences::draw_with_hover(&mut Ui::new(p, st, scene_ctx), idx, None, 0.0, false, hover_spot));
+            }
+        })?;
+        Ok(Bitmap::new(desktop_w as u32, desktop_h as u32, px))
+    };
+
+    // Scene 1: Before overall stow (4 symmetrical expanded zones).
+    st.cfg.fences.enabled = true;
+    st.cfg.fences.stack_side = FenceStackSide::Left;
+    st.cfg.fences.monitor_stacks.clear();
+    st.cfg.fences.zones = make_zones(st);
+    let scene1 = render_scene(st, false, None)?;
+
+    // Scene 2: After clicking「整体收纳」-> neatly stacked on Left edge.
+    let _ = enter_monitor_stack(&mut st.cfg.fences, "primary", &[0, 1, 2, 3], safe_work, 1.0);
+    let scene2 = render_scene(st, false, None)?;
+
+    // Scene 3: Accordion click item 2 (index 1) -> pushes item 3 & 4 down cleanly with zero overlap.
+    let _ = toggle_accordion_item(&mut st.cfg.fences, "primary", 1, safe_work, 1.0);
+    let scene3 = render_scene(st, true, Some(1))?;
+
+    // Scene 4: Accordion click last item 4 (index 3) -> pushes stack upward & clamps cleanly above bottom Dock.
+    if let Some(Some(home)) = st.cfg.fences.zones.get_mut(3).map(|z| &mut z.stack_home) {
+        home[3] = 276;
+    }
+    let _ = toggle_accordion_item(&mut st.cfg.fences, "primary", 3, safe_work, 1.0);
+    let scene4 = render_scene(st, true, Some(3))?;
+
+    // Compose the final review canvas natively at 1280×960 (exact 8/9 vector scale of 1440×1080 -> crisp & 80-95 KB).
+    let (w, h) = (1280u32, 960u32);
+    let scale = w as f32 / 1440.0;
+    let bgra = gfx.offscreen(w, h, scale, |p| {
+        // Warm smoked dark backdrop (zero blue cast).
+        p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x11100f)), (0.5, rgb(0x181512)), (1.0, rgb(0x0f0e0d))], false);
+
+        // Top master title bar.
+        p.fill(rect(0.0, 0.0, 1440.0, 38.0), 0.0, rgb(0x0b0a09).alpha(0.92));
+        p.line((0.0, 38.0), (1440.0, 38.0), 1.0, rgb(0xf4eee2).alpha(0.16));
+        p.text(
+            "CareyDesk · 收纳区整体排齐栈 & 手风琴挤开展开 + 三主题标题栏矢量按钮审看图",
+            rect(18.0, 0.0, 960.0, 38.0),
+            Ui::style(15.0, 650, rgb(0xf4eee2), Align::Left),
+        );
+        p.text(
+            "真实渲染管线与布局引擎  ·  1280×960  ·  烟熏玻璃零蓝偏",
+            rect(980.0, 0.0, 442.0, 38.0),
+            Ui::style(12.0, 500, rgb(0xdfb368), Align::Right),
+        );
+
+        // 2×2 upper grid cells (each 704 × 394).
+        let cells: [(f32, f32, &str, &str, &Bitmap); 4] = [
+            (12.0, 46.0, "01", "整体收纳前 · 左右对称 4 个烟熏玻璃收纳区", &scene1),
+            (724.0, 46.0, "02", "点击「整体收纳」后 · 左侧排齐 4 条横条栈（含超长标题）", &scene2),
+            (12.0, 448.0, "03", "手风琴点第 2 条展开 · 第 1 条在上，第 3、4 条整齐挤到下方", &scene3),
+            (724.0, 448.0, "04", "手风琴点第 4 条（末项）展开 · 上推并贴合底栏安全区零遮挡", &scene4),
+        ];
+        for (cx, cy, num, title, bmp) in cells {
+            let card = rect(cx, cy, 704.0, 394.0);
+            p.fill(card, 12.0, rgb(0x1b1917));
+            p.stroke(card, 12.0, 1.0, rgb(0xf4eee2).alpha(0.20));
+            let pill = rect(cx + 10.0, cy + 7.0, 26.0, 20.0);
+            p.fill(pill, 10.0, rgb(0xdfb368));
+            p.text(num, pill, Ui::style(11.5, 700, rgb(0x141210), Align::Center));
+            p.text(title, rect(cx + 42.0, cy + 6.0, 652.0, 22.0), Ui::style(13.0, 650, rgb(0xf4eee2), Align::Left));
+            let frame = rect(cx + 8.0, cy + 32.0, 688.0, 354.0);
+            p.image(bmp, frame, 8.0, 1.0);
+            p.stroke(frame, 8.0, 1.0, rgb(0xf4eee2).alpha(0.18));
+        }
+
+        // Bottom strip: High-magnification 3-theme fence titlebar & vector button comparison (y=850..1072).
+        let strip = rect(12.0, 850.0, 1416.0, 222.0);
+        p.fill(strip, 14.0, rgb(0x171513));
+        p.stroke(strip, 14.0, 1.0, rgb(0xdfb368).alpha(0.36));
+        let b_pill = rect(24.0, 858.0, 36.0, 20.0);
+        p.fill(b_pill, 10.0, rgb(0xdfb368));
+        p.text("特写", b_pill, Ui::style(11.0, 700, rgb(0x141210), Align::Center));
+        p.text(
+            "三主题分区标题栏与横条按钮高倍特写对比（微浮雕/玻璃底托 + 像素对齐圆头定制矢量图标 · 常态 / 悬停 / 激活）",
+            rect(68.0, 857.0, 1180.0, 22.0),
+            Ui::style(13.5, 650, rgb(0xf4eee2), Align::Left),
+        );
+
+        let themes: [(MaterialTheme, &str, &str, Color, Color); 3] = [
+            (
+                MaterialTheme::TranslucentFrost,
+                "烟熏黑曜透玻璃（TranslucentFrost）",
+                "#1C1B1A · #F4EEE2 · #DFB368（严格零蓝偏）",
+                rgb(0x2b251e),
+                rgb(0x181614),
+            ),
+            (
+                MaterialTheme::MatteObsidian,
+                "哑光黑曜石（MatteObsidian · 黑金）",
+                "黑曜石微浮雕 · 香槟金高光与熔金点缀",
+                rgb(0x1e222b),
+                rgb(0x13161d),
+            ),
+            (
+                MaterialTheme::PorcelainWhite,
+                "陶瓷白（PorcelainWhite · 白金）",
+                "温润陶瓷白浮雕 · 深石墨与香槟金点缀",
+                rgb(0xf6f8fc),
+                rgb(0xe3e8f0),
+            ),
+        ];
+
+        let card_w = 456.0f32;
+        for (ti, (theme, name, desc, bg0, bg1)) in themes.into_iter().enumerate() {
+            let tx = 24.0 + ti as f32 * (card_w + 12.0);
+            let ty = 886.0;
+            let tc = rect(tx, ty, card_w, 176.0);
+            p.fill_gradient(tc, 12.0, &[(0.0, bg0), (1.0, bg1)], false);
+            let pal = crate::tactile3d::palette(theme);
+            p.stroke(tc, 12.0, 1.0, pal.rim);
+
+            // Theme label header.
+            p.text(name, rect(tx + 12.0, ty + 8.0, card_w - 24.0, 19.0), Ui::style(13.0, 650, pal.text, Align::Left));
+            p.text(desc, rect(tx + 12.0, ty + 27.0, card_w - 24.0, 16.0), Ui::style(10.8, 500, pal.dim, Align::Left));
+
+            // Real titlebar strip preview (1:1 scale).
+            let bar = rect(tx + 12.0, ty + 49.0, card_w - 24.0, 40.0);
+            p.fill_gradient(bar, 12.0, &[(0.0, pal.tint.0), (1.0, pal.tint.1)], false);
+            p.stroke(bar, 12.0, 1.0, pal.rim);
+            p.text("自研产品 · Carey 生态", rect(bar.x + 12.0, bar.y, 200.0, bar.h), Ui::style(13.0, 600, pal.text, Align::Left));
+            let hdr_btns = [
+                (FenceBtnKind::Convert, FenceBtnState::Normal),
+                (FenceBtnKind::LockPin { locked: false }, FenceBtnState::Normal),
+                (FenceBtnKind::AddFolder, FenceBtnState::Normal),
+                (FenceBtnKind::Settings, FenceBtnState::Hovered),
+                (FenceBtnKind::Stow { stowed: false }, FenceBtnState::Normal),
+            ];
+            for (bi, (kind, state)) in hdr_btns.into_iter().enumerate() {
+                let br = rect(bar.right() - 166.0 + bi as f32 * 32.0, bar.cy() - 14.0, 28.0, 28.0);
+                draw_fence_button(p, br, theme, kind, state, 1.0);
+            }
+
+            // High-magnification 1.65× close-up row of all 6 vector icons + states.
+            let zoom_specs: [(FenceBtnKind, FenceBtnState, &str); 6] = [
+                (FenceBtnKind::Stow { stowed: false }, FenceBtnState::Normal, "收纳·常态"),
+                (FenceBtnKind::Stow { stowed: true }, FenceBtnState::Hovered, "展开·悬停"),
+                (FenceBtnKind::Settings, FenceBtnState::Normal, "设置·常态"),
+                (FenceBtnKind::AddFolder, FenceBtnState::Hovered, "新建·悬停"),
+                (FenceBtnKind::LockPin { locked: true }, FenceBtnState::Active, "锁定·激活"),
+                (FenceBtnKind::Convert, FenceBtnState::Normal, "转换·常态"),
+            ];
+            let cell_w = (card_w - 24.0) / 6.0;
+            for (zi, (kind, state, lbl)) in zoom_specs.into_iter().enumerate() {
+                let zx = tx + 12.0 + zi as f32 * cell_w;
+                let btn_r = rect(zx + (cell_w - 44.0) * 0.5, ty + 100.0, 44.0, 44.0);
+                draw_fence_button(p, btn_r, theme, kind, state, 1.0);
+                p.text(lbl, rect(zx, ty + 149.0, cell_w, 16.0), Ui::style(10.0, 500, pal.dim, Align::Center));
+            }
+        }
+    })?;
+
+    let out_path = std::path::Path::new(path);
+    if let Some(parent) = out_path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let pixels = Pixels { w, h, bgra };
+    if out_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg")) {
+        if let Some(q) = quality_override {
+            return os::image::save_jpg(out_path, &pixels, q);
+        }
+        // Automatically pick highest JPEG quality landing cleanly in the ~80–95 KB target band.
+        for q in [0.84f32, 0.78, 0.72, 0.66, 0.60, 0.54, 0.48, 0.44, 0.40, 0.36, 0.32, 0.28] {
+            os::image::save_jpg(out_path, &pixels, q)?;
+            let len = std::fs::metadata(out_path).map(|m| m.len()).unwrap_or(0);
+            if len <= 95_000 {
+                break;
+            }
+        }
+        Ok(())
+    } else {
+        os::image::save_png(out_path, &pixels)
     }
 }
 

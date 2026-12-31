@@ -211,6 +211,8 @@ pub struct App {
     /// Whose keyboard it was before a panel took it.
     before: isize,
     active: bool,
+    /// True while a persistent Settings/secondary page stays open behind another active app (HWND_NOTOPMOST).
+    pub panel_backgrounded: bool,
     tray_menu: Option<TrayMenu>,
     passing: Option<Passing>,
     // The world outside.
@@ -390,6 +392,7 @@ impl App {
             before: 0,
             passing: None,
             active: false,
+            panel_backgrounded: false,
             tray_menu: None,
             covered: vec![],
             reached: vec![],
@@ -977,13 +980,40 @@ impl App {
                     self.tray_foreground(false);
                     return;
                 }
-                // Clicking anywhere else closes what is open.
-                if !on && !self.soft && self.shown.panel.is_some() && !matches!(self.panel(), Some(What::Switcher | What::Welcome(_))) {
-                    self.close(false);
-                } else if !on {
-                    self.close_menu();
-                    if self.shown.panel.is_none() {
-                        self.before = 0;
+                if on {
+                    if self.panel_backgrounded {
+                        if let Some(mon) = self.shown.panel.as_ref().map(|p| p.monitor) {
+                            if self.screen(mon).is_some_and(|s| s.input == h) {
+                                self.panel_backgrounded = false;
+                                if let Some(s) = self.screen(mon) {
+                                    s.raise();
+                                }
+                            }
+                        }
+                    }
+                    return;
+                }
+                // Focus moved elsewhere (`WA_INACTIVE`):
+                // Always dismiss lightweight transient popups (context menus & tooltips).
+                self.close_menu();
+                if self.shown.tip.take().is_some() {
+                    self.dirty |= topic::VIEW;
+                }
+                match crate::overlay::on_window_deactivate(self.panel(), self.soft, false) {
+                    crate::overlay::BlurOutcome::KeepAndDemote => {
+                        let fg = wins::foreground();
+                        let fg_ours = self.screens.iter().any(|s| s.input == fg || s.show == fg);
+                        if let Some(mon) = self.shown.panel.as_ref().map(|p| p.monitor) {
+                            self.demote_panel_behind(mon, (!fg_ours && fg != 0).then_some(fg));
+                        }
+                    }
+                    crate::overlay::BlurOutcome::DismissPanel => {
+                        self.close(false);
+                    }
+                    crate::overlay::BlurOutcome::DismissMenuOnly => {
+                        if self.shown.panel.is_none() {
+                            self.before = 0;
+                        }
                     }
                 }
             }
@@ -1091,9 +1121,19 @@ impl App {
         if ACTIVATED.contains(&code) {
             self.activated();
             self.after(Tick::Look, 0);
+            let fg = wins::foreground();
+            let fg_ours = self.screens.iter().any(|s| s.input == fg || s.show == fg);
             for s in &self.screens {
                 // A tray app's own popup must be free to appear over Quick settings.
-                if !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
+                if self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
+                    continue;
+                }
+                // Keep backgrounded persistent pages behind the newly activated app instead of re-raising topmost.
+                if self.is_panel_backgrounded_on(s.m.id) {
+                    if !fg_ours && fg != 0 {
+                        s.demote(Some(fg));
+                    }
+                } else {
                     s.raise();
                 }
             }
@@ -2039,6 +2079,47 @@ impl App {
     pub fn panel(&self) -> Option<&What> {
         self.shown.panel.as_ref().map(|p| &p.what)
     }
+    pub fn is_panel_backgrounded_on(&self, monitor: isize) -> bool {
+        self.panel_backgrounded
+            && self.shown.panel.as_ref().is_some_and(|p| p.monitor == monitor && crate::overlay::panel_persists_on_blur(&p.what, self.soft))
+    }
+    pub fn demote_panel_behind(&mut self, monitor: isize, behind: Option<isize>) {
+        self.panel_backgrounded = true;
+        self.close_menu();
+        if self.shown.tip.take().is_some() {
+            self.dirty |= topic::VIEW;
+        }
+        if let Some(s) = self.screen(monitor) {
+            s.demote(behind);
+        }
+    }
+    pub fn bring_panel_to_front(&mut self, monitor: isize) {
+        self.panel_backgrounded = false;
+        self.close_menu();
+        if let Some(s) = self.screen(monitor) {
+            s.raise();
+            let h = s.input;
+            if !self.run.hands_off {
+                let front = wins::foreground();
+                if front != h {
+                    if !self.screens.iter().any(|sc| sc.input == front) {
+                        self.before = front;
+                    }
+                    win::focus(h);
+                }
+            }
+        }
+    }
+    /// Yield to another user app being activated/launched: demote persistent pages behind it instead of closing them.
+    pub fn yield_panel_for_other_app(&mut self, behind: Option<isize>) {
+        if let Some(p) = self.shown.panel.clone() {
+            if crate::overlay::panel_persists_on_blur(&p.what, self.soft) {
+                self.demote_panel_behind(p.monitor, behind);
+                return;
+            }
+        }
+        self.close(false);
+    }
     /// The screen to open something on when nobody said which.
     pub fn here(&self) -> isize {
         let (x, y) = util::cursor();
@@ -2095,6 +2176,7 @@ impl App {
             self.st.forget_sync_input();
         }
         let was = std::mem::take(&mut self.soft);
+        self.panel_backgrounded = false;
         self.shown.panel = Some(Panel { what: what.clone(), monitor, top, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.passing = None;
         self.shown.tip = None;
@@ -2111,6 +2193,9 @@ impl App {
             self.prepare(&what);
         }
         self.dirty |= topic::VIEW;
+        if let Some(s) = self.screen(monitor) {
+            s.raise();
+        }
         if what != What::Switcher && !self.run.hands_off {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
                 let front = wins::foreground();
@@ -2254,8 +2339,14 @@ impl App {
         let _ = self.to.audio.send(audio::Cmd::Watch(false));
         self.focus = None;
         self.soft = false;
+        let was_bg = std::mem::take(&mut self.panel_backgrounded);
         self.switch_cursor = None;
         self.dirty |= topic::VIEW;
+        if was_bg {
+            if let Some(s) = self.screen(p.monitor) {
+                s.raise();
+            }
+        }
         self.later(Tick::Trim, 5000);
         let mine = wins::foreground();
         if back && self.before != 0 && self.screens.iter().any(|s| s.input == mine) && wins::exists(self.before) {

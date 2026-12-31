@@ -332,6 +332,20 @@ pub fn raise(h: isize) {
         let _ = SetWindowPos(hwnd(h), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
 }
+/// Demote an overlay window pair out of `HWND_TOPMOST` without stealing focus, optionally
+/// tucking it immediately behind `behind` (the newly activated application) so open
+/// Settings and secondary CareyDesk pages naturally fall behind other apps instead of blocking them.
+pub fn demote_notopmost(show: isize, input: isize, behind: Option<isize>) {
+    unsafe {
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        let _ = SetWindowPos(hwnd(show), Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
+        let _ = SetWindowPos(hwnd(input), Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
+        if let Some(fg) = behind.filter(|&fg| fg != 0 && fg != show && fg != input) {
+            let _ = SetWindowPos(hwnd(input), Some(hwnd(fg)), 0, 0, 0, 0, flags);
+            let _ = SetWindowPos(hwnd(show), Some(hwnd(input)), 0, 0, 0, 0, flags);
+        }
+    }
+}
 pub fn destroy(h: isize) {
     unsafe {
         let _ = DestroyWindow(hwnd(h));

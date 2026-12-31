@@ -715,6 +715,23 @@ pub enum FenceSort {
     Kind,
 }
 
+choice!(FenceStackSide { Left, Right });
+
+/// Per-monitor overall stow stack state (accordion stack docked to Left or Right edge).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FenceMonitorStack {
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default)]
+    pub side: FenceStackSide,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expanded_id: Option<String>,
+    /// Stable display order of zone IDs belonging to this monitor's stack.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DesktopFenceZone {
@@ -760,6 +777,10 @@ pub struct DesktopFenceZone {
     /// Suggestions only. Loading a zone never moves files.
     #[serde(default)]
     pub rules: Vec<String>,
+    /// Original expanded `[x, y, width, height]` before entering the dock stack
+    /// (`x, y` in physical pixels, `width, height` in DIPs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack_home: Option<[i32; 4]>,
 }
 
 fn zone_width() -> f32 {
@@ -794,6 +815,7 @@ impl Default for DesktopFenceZone {
             icon_size: zone_icon_size(),
             entries: vec![],
             rules: vec![],
+            stack_home: None,
         }
     }
 }
@@ -810,6 +832,10 @@ pub struct FencesCfg {
     pub zones: Vec<DesktopFenceZone>,
     #[serde(default)]
     pub double_click_desktop_hide: bool,
+    #[serde(default)]
+    pub stack_side: FenceStackSide,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub monitor_stacks: BTreeMap<String, FenceMonitorStack>,
 }
 
 impl DesktopFenceZone {
@@ -1683,6 +1709,8 @@ impl Bar {
 pub struct DisplayProfile {
     pub screen_plans: BTreeMap<String, String>,
     pub zones: Vec<DesktopFenceZone>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub monitor_stacks: BTreeMap<String, FenceMonitorStack>,
     pub layouts: BTreeMap<String, Vec<LayoutCell>>,
     pub current_layout: String,
 }
@@ -1690,11 +1718,18 @@ pub struct DisplayProfile {
 impl Config {
     // Keep the active geometry inline so older readers and every editor still see it.
     pub fn display_profile(&self) -> DisplayProfile {
-        DisplayProfile { screen_plans: self.bar.screen_plans.clone(), zones: self.fences.zones.clone(), layouts: self.bar.layouts.clone(), current_layout: self.bar.current_layout.clone() }
+        DisplayProfile {
+            screen_plans: self.bar.screen_plans.clone(),
+            zones: self.fences.zones.clone(),
+            monitor_stacks: self.fences.monitor_stacks.clone(),
+            layouts: self.bar.layouts.clone(),
+            current_layout: self.bar.current_layout.clone(),
+        }
     }
     pub fn apply_display(&mut self, profile: DisplayProfile) {
         self.bar.screen_plans = profile.screen_plans;
         self.fences.zones = profile.zones;
+        self.fences.monitor_stacks = profile.monitor_stacks;
         self.bar.layouts = profile.layouts;
         self.bar.current_layout = profile.current_layout;
     }

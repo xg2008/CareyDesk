@@ -131,6 +131,7 @@ impl App {
             }
             Act::FenceStow(i) => self.toggle_fence_stow(i),
             Act::FenceStowAll(stowed) => self.stow_all_fences(stowed),
+            Act::FenceStackSide(i, side) => self.switch_fence_stack_side(i, side),
             Act::FenceOrganize => self.organize_fences_action(),
             Act::FenceUndoOrganize => self.undo_organize_fences_action(),
             Act::FenceSort(i, sort) => {
@@ -180,20 +181,33 @@ impl App {
                     }
                 }
             }
-            Act::Open(w) if matches!(at.slot, Slot::TopBar | Slot::TopIsland) => self.open_top(w, at.monitor, at.from),
+            Act::Open(w) if matches!(at.slot, Slot::TopBar | Slot::TopIsland) => {
+                if self.panel_backgrounded && self.shown.panel.as_ref().is_some_and(|p| p.monitor == at.monitor && crate::overlay::same_entry(&p.what, &w)) {
+                    self.bring_panel_to_front(at.monitor);
+                } else {
+                    self.open_top(w, at.monitor, at.from);
+                }
+            }
             Act::Open(w) => {
-                let from = (matches!(at.slot, Slot::Bar(_)) || matches!(w, What::Windows(_))).then_some(at.from);
-                self.open(w, Some(at.monitor), from)
+                if self.panel_backgrounded && self.is_open(&w, at.monitor) {
+                    self.bring_panel_to_front(at.monitor);
+                } else {
+                    let from = (matches!(at.slot, Slot::Bar(_)) || matches!(w, What::Windows(_))).then_some(at.from);
+                    self.open(w, Some(at.monitor), from);
+                }
             }
             Act::Toggle(w) => {
-                if self.is_open(&w, at.monitor) && !self.soft {
-                    self.close(true)
-                } else {
-                    if matches!(at.slot, Slot::TopBar | Slot::TopIsland) {
-                        return self.open_top(w, at.monitor, at.from);
+                let same_mon = self.shown.panel.as_ref().is_some_and(|p| p.monitor == at.monitor);
+                match crate::overlay::resolve_entry_toggle(self.panel(), same_mon, self.soft, self.panel_backgrounded, &w) {
+                    crate::overlay::EntryToggleOutcome::BringToFront => self.bring_panel_to_front(at.monitor),
+                    crate::overlay::EntryToggleOutcome::Close => self.close(true),
+                    crate::overlay::EntryToggleOutcome::Open => {
+                        if matches!(at.slot, Slot::TopBar | Slot::TopIsland) {
+                            return self.open_top(w, at.monitor, at.from);
+                        }
+                        let from = matches!(at.slot, Slot::Bar(_)).then_some(at.from).or(source);
+                        self.open(w, Some(at.monitor), from)
                     }
-                    let from = matches!(at.slot, Slot::Bar(_)).then_some(at.from).or(source);
-                    self.open(w, Some(at.monitor), from)
                 }
             }
             Act::Close => self.close(true),
@@ -849,7 +863,7 @@ impl App {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
     fn clash(&mut self, at: At, front: isize, down: Instant) {
-        self.close(false);
+        self.yield_panel_for_other_app(None);
         let icon = crate::careydesk::find_careyclash_tray(&self.st);
         let app = crate::careydesk::find_careyclash_app_id(&self.st);
         let toggle = move |anchor| crate::careydesk::toggle_clash(anchor, icon, app, down, front);
@@ -863,7 +877,7 @@ impl App {
         }
         if id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
             self.expect();
-            self.close(false);
+            self.yield_panel_for_other_app(None);
             util::thread("explorer", || {
                 util::run("explorer.exe", "", false);
             });
@@ -873,13 +887,14 @@ impl App {
     }
     fn toggle_windows(&mut self, windows: &[isize], front: isize, id: Option<&str>) -> bool {
         let Some(&first) = windows.first() else { return false };
-        self.close(false);
         if windows.contains(&front) && crate::desktop::visible(front) {
+            self.yield_panel_for_other_app(None);
             if let Some(id) = id {
                 self.poke(id, Poke::Dip);
             }
             wins::minimize(front);
         } else {
+            self.yield_panel_for_other_app(Some(first));
             if let Some(id) = id {
                 self.poke(id, Poke::Hop(STEP));
             }
@@ -894,13 +909,13 @@ impl App {
         let Some(w) = smooth_core::tasks::to_show(&all, self.st.active) else {
             return self.launch(id.to_string(), false);
         };
-        self.close(false);
+        self.yield_panel_for_other_app(Some(w));
         self.poke(id, Poke::Hop(STEP));
         wins::activate(w);
     }
     fn launch(&mut self, id: String, admin: bool) {
         self.expect();
-        self.close(false);
+        self.yield_panel_for_other_app(None);
         self.starts(&id);
         let link = self.link.clone();
         let pin_target = self.st.cfg.bar.pin_targets.get(&id).cloned();

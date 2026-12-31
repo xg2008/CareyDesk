@@ -487,6 +487,8 @@ pub fn draw(ui: &mut Ui) {
     let a = &st.arrangement;
     let mut page = ui.p.area().inset(22., 18.);
     let mut header = page.cut_top(36.);
+    ui.icon_button(header.cut_right(34.).center(32., 32.), g::CLOSE, "关闭", Act::Close);
+    header.cut_right(6.);
     ui.button(header.cut_right(116.), Some(g::DOWN), "切换方案", Kind::Normal, Act::Open(What::Menu(Menu::Plans)));
     header.cut_right(10.);
     ui.field(header.cut_right((header.w * 0.65).min(280.)), Field::LayoutName, "输入新名称另存", None, 14.);

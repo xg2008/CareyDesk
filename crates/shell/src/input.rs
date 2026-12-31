@@ -377,6 +377,11 @@ impl App {
             return;
         }
         let Some((slot, place)) = hit else { return };
+        // Clicking any visible part of a backgrounded persistent panel brings it cleanly back to the foreground.
+        if self.panel_backgrounded && matches!(slot, Slot::Sheet | Slot::Pop) {
+            let mon = self.screens[n].m.id;
+            self.bring_panel_to_front(mon);
+        }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             if slot == Slot::Pop && self.panel() == Some(&What::Drawer) {
                 return self.close(true);
@@ -1037,10 +1042,11 @@ impl App {
     pub fn key(&mut self, k: keys::Key) {
         use keys::Key;
         let toggle = |a: &mut App, w: What| {
-            if a.panel() == Some(&w) && !a.soft {
-                a.close(true)
-            } else {
-                a.open(w, Some(a.here()), None)
+            let mon = a.shown.panel.as_ref().map_or_else(|| a.here(), |p| p.monitor);
+            match crate::overlay::resolve_entry_toggle(a.panel(), true, a.soft, a.panel_backgrounded, &w) {
+                crate::overlay::EntryToggleOutcome::BringToFront => a.bring_panel_to_front(mon),
+                crate::overlay::EntryToggleOutcome::Close => a.close(true),
+                crate::overlay::EntryToggleOutcome::Open => a.open(w, Some(a.here()), None),
             }
         };
         match k {

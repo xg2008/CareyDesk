@@ -322,6 +322,8 @@ pub fn draw(ui: &mut Ui) {
     let st = ui.st;
     let mut a = ui.p.area().inset(PAD, PAD);
     let mut head = a.cut_top(HEADER).cut_top(34.);
+    ui.icon_button(head.cut_right(32.).center(30., 30.), g::CLOSE, "关闭", Act::Close);
+    head.cut_right(4.);
     let count = list(st, true).iter().map(|r| r.1.len()).sum::<usize>();
     for (label, w, on, act) in
         [("刷新".to_string(), 62f32, false, Action::Refresh), ("管理固定".into(), 90., st.drawer.manage, Action::Manage), (format!("仅看已固定 ({count})"), 144., st.drawer.only, Action::Filter)]
@@ -395,7 +397,9 @@ pub fn body(ui: &mut Ui) {
 }
 pub fn edit(ui: &mut Ui, group: bool) {
     let mut a = ui.p.area().inset(20., 18.);
-    ui.text(if group { "新建分类并移入" } else { "重命名应用" }, a.cut_top(34.), 16., 600, ui.c.text);
+    let mut head = a.cut_top(34.);
+    ui.icon_button(head.cut_right(30.).center(28., 28.), g::CLOSE, "关闭", Act::Close);
+    ui.text(if group { "新建分类并移入" } else { "重命名应用" }, head, 16., 600, ui.c.text);
     ui.field(a.cut_top(38.), Field::DrawerName, "输入名称", None, 14.);
     let mut row = a.cut_bottom(34.);
     ui.button(row.cut_right(88.), None, "保存", Kind::Primary, Act::Organize(Action::Save));

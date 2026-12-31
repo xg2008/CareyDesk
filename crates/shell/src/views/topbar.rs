@@ -292,6 +292,8 @@ pub fn menu(ui: &mut Ui) {
 pub fn media(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(16.0, 14.0);
+    let close_r = rect(a.right() - 26.0, a.y - 4.0, 28.0, 28.0);
+    ui.icon_button(close_r, g::CLOSE, tr("Close"), Act::Close);
     if st.track.is_none() {
         ui.empty(a, g::HEADPHONES, "暂无播放", "在音乐应用中播放歌曲后，这里会显示歌词");
         return;

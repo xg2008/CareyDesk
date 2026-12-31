@@ -106,6 +106,8 @@ pub fn draw(ui: &mut Ui) {
     let footer = a.cut_bottom(36.);
     a.cut_bottom(14.);
     let mut head = a.cut_top(34.0);
+    let close_r = head.cut_right(30.0).center(28.0, 28.0);
+    head.cut_right(4.0);
     let title = super::bar::greeting(st);
     let s = ui.spot(head, &title, 9.0, Act::Url("ms-settings:signinoptions".into()));
     s.tip = Some("打开账户登录选项".into());
@@ -116,6 +118,7 @@ pub fn draw(ui: &mut Ui) {
     a.cut_top(8.0);
     toolbox(ui, a.cut_top(TOOLS));
     crate::energy::footer(ui, footer);
+    ui.icon_button(close_r, g::CLOSE, tr("Close"), Act::Close);
     a.cut_top(14.0);
     if st.timer_view.is_some() {
         timer(ui, a.cut_top(52.0));

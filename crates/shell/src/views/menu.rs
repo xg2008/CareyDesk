@@ -46,15 +46,27 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::Transfer(n, path) => vec![i(g::FOLDER, "转移到其他分区", Act::Open(What::Project(crate::project::Panel::Targets(*n, path.clone()))))],
         Menu::Fence(index) => {
             use crate::fences::change;
+            use smooth_core::config::FenceStackSide;
             let n = *index;
             let Some(z) = st.cfg.fences.zones.get(n) else { return vec![] };
+            let active_stack = st.cfg.fences.monitor_stacks.values().find(|s| s.active && s.order.iter().any(|id| id == &z.id));
             let any_expanded = st.cfg.fences.zones.iter().any(|zone| !zone.collapsed);
             let any_collapsed = st.cfg.fences.zones.iter().any(|zone| zone.collapsed);
-            vec![
+            let can_stow_all = any_expanded || active_stack.is_none();
+            let can_expand_all = any_collapsed || active_stack.is_some();
+            let mut rows = vec![
                 // 第一组：视图与收纳
                 i(if z.collapsed { g::DOWN } else { g::UP }, if z.collapsed { "展开此收纳区" } else { "收纳此区域" }, Act::FenceStow(n)),
-                if any_expanded { i(g::UP, "整体收纳", Act::FenceStowAll(true)) } else { dis(g::UP, "整体收纳") },
-                if any_collapsed { i(g::DOWN, "全部展开", Act::FenceStowAll(false)) } else { dis(g::DOWN, "全部展开") },
+                if can_stow_all { i(g::UP, "整体收纳", Act::FenceStowAll(true)) } else { dis(g::UP, "整体收纳") },
+                if can_expand_all { i(g::DOWN, "全部展开", Act::FenceStowAll(false)) } else { dis(g::DOWN, "全部展开") },
+            ];
+            if let Some(stack) = active_stack {
+                rows.push(match stack.side {
+                    FenceStackSide::Left => i(g::RIGHT, "停靠到右侧", Act::FenceStackSide(n, FenceStackSide::Right)),
+                    FenceStackSide::Right => i(g::LEFT, "停靠到左侧", Act::FenceStackSide(n, FenceStackSide::Left)),
+                });
+            }
+            rows.extend([
                 None,
                 // 第二组：智能整理与兜底
                 i(g::BRUSH, "一键整理收纳区", Act::FenceOrganize),
@@ -66,7 +78,8 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(if z.locked { g::LOCK } else { g::PIN }, if z.locked { "解锁位置" } else { "锁定位置" }, change(n, |z| z.locked ^= true)),
                 i(g::FOLDER, "在文件管理器中打开", Act::FenceOpenFolder(n)),
                 i(g::ADD, "新建收纳区", Act::AddFence),
-            ]
+            ]);
+            rows
         }
         Menu::FenceSort(index) => {
             use smooth_core::config::FenceSort::*;
@@ -422,4 +435,17 @@ fn fence_context_menu_has_three_groups_states_and_clamps_in_work_area() {
         let r = crate::layout::within(crate::layout::at(&st, ctx, x, y, menu_size), work);
         assert!(r.x >= work.x && r.y >= work.y && r.right() <= work.right() + 0.01 && r.bottom() <= work.bottom() + 0.01, "menu clipped at ({x},{y}): {r:?}");
     }
+
+    // In active stack mode, context menu offers Left/Right dock-side switching.
+    let id0 = st.cfg.fences.zones[0].id.clone();
+    let id1 = st.cfg.fences.zones[1].id.clone();
+    st.cfg.fences.monitor_stacks.insert(
+        "primary".into(),
+        smooth_core::config::FenceMonitorStack { active: true, side: smooth_core::config::FenceStackSide::Left, expanded_id: None, order: vec![id0, id1] },
+    );
+    let left_rows = items(&st, 1, &Menu::Fence(0));
+    assert!(left_rows.iter().flatten().any(|r| r.label == "停靠到右侧" && matches!(r.act, Act::FenceStackSide(0, smooth_core::config::FenceStackSide::Right))));
+    st.cfg.fences.monitor_stacks.get_mut("primary").unwrap().side = smooth_core::config::FenceStackSide::Right;
+    let right_rows = items(&st, 1, &Menu::Fence(0));
+    assert!(right_rows.iter().flatten().any(|r| r.label == "停靠到左侧" && matches!(r.act, Act::FenceStackSide(0, smooth_core::config::FenceStackSide::Left))));
 }

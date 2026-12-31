@@ -119,9 +119,9 @@ impl Tile {
         Ok(())
     }
     fn paint(&mut self, st: &State) -> Result<()> {
-        self.paint_with(st, None, 0.0)
+        self.paint_with(st, None, 0.0, None)
     }
-    fn paint_with(&mut self, st: &State, genie: Option<fences::GenieFrame>, marquee_offset: f32) -> Result<()> {
+    fn paint_with(&mut self, st: &State, genie: Option<fences::GenieFrame>, marquee_offset: f32, hovered_spot: Option<usize>) -> Result<()> {
         let (w, h) = match self.content {
             Content::Widget(k, size) => view::size(k, size),
             Content::Fence(_) => (self.bounds.w / self.scale, self.bounds.h / self.scale),
@@ -131,7 +131,7 @@ impl Tile {
             let mut ui = Ui::new(p, st, self.ctx);
             match self.content {
                 Content::Widget(k, size) => view::draw(&mut ui, k, size),
-                Content::Fence(i) => fences::draw_with_state(&mut ui, i, genie, marquee_offset, draw_surface_glass),
+                Content::Fence(i) => fences::draw_with_hover(&mut ui, i, genie, marquee_offset, draw_surface_glass, hovered_spot),
             }
             self.spots = ui.out.spots;
         })
@@ -159,30 +159,52 @@ impl Tile {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FenceAnimKind {
+    Genie(fences::StowDirection),
+    Flight(Option<fences::StowDirection>),
+}
+
 #[derive(Clone, Copy, Debug)]
 struct FenceAnim {
-    direction: fences::StowDirection,
+    kind: FenceAnimKind,
     started: std::time::Instant,
     delay_ms: u64,
     duration_ms: u64,
     expanded_h: f32,
     stowed_h: f32,
+    from_bounds: Rect,
+    to_bounds: Rect,
     anim_bounds: Rect,
     final_bounds: Rect,
 }
 
 impl FenceAnim {
-    fn sample(&self, now: std::time::Instant, reduced: bool) -> fences::GenieFrame {
+    fn progress(&self, now: std::time::Instant, reduced: bool) -> f32 {
         if reduced {
-            return fences::sample_genie(self.direction, 1.0, self.expanded_h, self.stowed_h, true);
+            return 1.0;
         }
         let elapsed_ms = now.saturating_duration_since(self.started).as_millis() as u64;
-        let t = if elapsed_ms <= self.delay_ms {
+        if elapsed_ms <= self.delay_ms {
             0.0
         } else {
             ((elapsed_ms - self.delay_ms) as f32 / self.duration_ms.max(1) as f32).clamp(0.0, 1.0)
+        }
+    }
+    fn sample(&self, now: std::time::Instant, reduced: bool) -> Option<fences::GenieFrame> {
+        let dir = match self.kind {
+            FenceAnimKind::Genie(d) | FenceAnimKind::Flight(Some(d)) => d,
+            FenceAnimKind::Flight(None) => return None,
         };
-        fences::sample_genie(self.direction, t, self.expanded_h, self.stowed_h, false)
+        let t = self.progress(now, reduced);
+        Some(fences::sample_genie(dir, t, self.expanded_h, self.stowed_h, reduced))
+    }
+    fn settled(&self, now: std::time::Instant, reduced: bool) -> bool {
+        self.progress(now, reduced) >= 1.0
+    }
+    fn flight_rect(&self, now: std::time::Instant, reduced: bool) -> Rect {
+        let t = self.progress(now, reduced);
+        fences::lerp_rect(self.from_bounds, self.to_bounds, t)
     }
 }
 
@@ -309,9 +331,35 @@ fn free_area(mut r: Rect, area: Rect, k: f32, used: &[Rect]) -> Rect {
     r
 }
 
+fn stack_work_area(s: &Overlay, st: &State) -> Rect {
+    let area = work(s);
+    let mut top = area.y;
+    let mut bottom = area.bottom();
+    if s.shows_top(st) {
+        let top_bar_bottom = s.m.y as f32 + (crate::views::topbar::HEIGHT * s.scale).ceil();
+        top = top.max(top_bar_bottom);
+    }
+    if s.has_dock(st) {
+        let dock_px = (crate::layout::STRIP * s.scale).ceil();
+        match st.cfg.bar.edge {
+            smooth_core::config::Edge::Bottom => {
+                let dock_top = (s.m.y + s.m.h) as f32 - dock_px;
+                bottom = bottom.min(dock_top);
+            }
+            smooth_core::config::Edge::Top => {
+                let top_offset = if s.shows_top(st) { crate::views::topbar::HEIGHT } else { 0.0 };
+                let dock_bottom = s.m.y as f32 + ((crate::layout::STRIP + top_offset) * s.scale).ceil();
+                top = top.max(dock_bottom);
+            }
+        }
+    }
+    rect(area.x, top, area.w, (bottom - top).max(fences::STOW_HEIGHT * s.scale))
+}
+
 fn zone_rect(z: &smooth_core::config::DesktopFenceZone, area: Rect, k: f32) -> Rect {
     let w = (z.width.max(fences::MIN_W) * k).ceil().min(area.w);
-    let h = (if z.collapsed { fences::STOW_HEIGHT } else { z.height.max(fences::MIN_H) } * k).ceil().min(area.h);
+    let min_h = if z.stack_home.is_some() { fences::STOW_HEIGHT } else { fences::MIN_H };
+    let h = (if z.collapsed { fences::STOW_HEIGHT } else { z.height.max(min_h) } * k).ceil().min(area.h);
     // A saved physical position has already been snapped at drag end.
     let grid = if z.placed { 0.0 } else { 12.0 * k };
     let (x, y) = snap_widget_rect(z.x, z.y, w, h, area, grid);
@@ -494,10 +542,32 @@ impl DesktopWidgets {
                 if animating {
                     if let Content::Fence(i) = content {
                         let anim = self.fence_anims[&i];
-                        let frame = anim.sample(std::time::Instant::now(), false);
-                        t.place_radius(anim.anim_bounds, 22.0)?;
-                        t.set_chrome_hidden(true)?;
-                        t.paint_with(st, Some(frame), 0.0)?;
+                        let now = std::time::Instant::now();
+                        match anim.kind {
+                            FenceAnimKind::Genie(_) => {
+                                if let Some(frame) = anim.sample(now, false) {
+                                    t.place_radius(anim.anim_bounds, 22.0)?;
+                                    t.set_chrome_hidden(true)?;
+                                    t.paint_with(st, Some(frame), 0.0, None)?;
+                                }
+                            }
+                            FenceAnimKind::Flight(None) => {
+                                let cur = anim.flight_rect(now, false);
+                                t.set_chrome_hidden(false)?;
+                                t.place_radius(cur, radius_dip)?;
+                                let offset = self.fence_marquees.get(&i).map_or(0.0, |m| m.offset);
+                                t.paint_with(st, None, offset, None)?;
+                            }
+                            FenceAnimKind::Flight(Some(_)) => {
+                                let cur = anim.flight_rect(now, false);
+                                if let Some(frame) = anim.sample(now, false) {
+                                    let win_h = (anim.expanded_h * t.scale).ceil().max(cur.h);
+                                    t.place_radius(rect(cur.x.round(), cur.y.round(), cur.w.round(), win_h), 22.0)?;
+                                    t.set_chrome_hidden(true)?;
+                                    t.paint_with(st, Some(frame), 0.0, None)?;
+                                }
+                            }
+                        }
                     }
                     continue;
                 }
@@ -513,7 +583,8 @@ impl DesktopWidgets {
                     Content::Fence(i) => self.fence_marquees.get(&i).map_or(0.0, |m| m.offset),
                     Content::Widget(..) => 0.0,
                 };
-                t.paint_with(st, None, offset)?;
+                let hovered = self.hover.filter(|(win, _)| *win == t.window.0).map(|(_, idx)| idx);
+                t.paint_with(st, None, offset, hovered)?;
             } else {
                 let mut t = match content {
                     Content::Widget(kind, _) => Tile::new(gfx, screen.ctx, screen.scale, items.iter().find(|w| w.kind == kind).unwrap(), r)?,
@@ -524,7 +595,7 @@ impl DesktopWidgets {
                     Content::Fence(i) => self.fence_marquees.get(&i).map_or(0.0, |m| m.offset),
                     Content::Widget(..) => 0.0,
                 };
-                t.paint_with(st, None, offset)?;
+                t.paint_with(st, None, offset, None)?;
                 win::visible(t.window.0, true);
                 survive_show_desktop(hwnd(t.window.0));
                 self.tiles.push(t);
@@ -599,36 +670,96 @@ impl App {
             Ev::Release(_, Button::Left, ..) => {
                 let Some(p) = self.widgets.press.take().filter(|p| p.window == h) else { return true };
                 win::capture(None);
+                let zone_id = z.id.clone();
+                let zone_collapsed = z.collapsed;
+                let zone_clone = z.clone();
+                let src_mon_key = fences::monitor_stack_key(&screen.m);
+                let src_work = stack_work_area(screen, &self.st);
+                let src_scale = screen.scale;
+                let in_active_stack = self.st.cfg.fences.monitor_stacks.get(&src_mon_key).is_some_and(|s| s.active && s.order.iter().any(|id| id == &zone_id));
+
                 if p.moved {
                     self.widgets.click = None;
                     let (cx, cy) = util::cursor();
                     let dst = self.screens.iter().find(|s| s.m.id == util::monitor_at(cx, cy)).unwrap_or(screen);
-                    let mut updated = z.clone();
+                    let dst_work = work(dst);
+                    let dst_scale = dst.scale;
+                    let mut updated = zone_clone;
                     updated.placed = false;
                     if p.edges == (0, 0) {
-                        updated.x = cx as f32 - p.grab.0 as f32 * dst.scale / k;
-                        updated.y = cy as f32 - p.grab.1 as f32 * dst.scale / k;
+                        updated.x = cx as f32 - p.grab.0 as f32 * dst_scale / k;
+                        updated.y = cy as f32 - p.grab.1 as f32 * dst_scale / k;
                     } else {
                         updated.x = t.bounds.x;
                         updated.y = t.bounds.y;
                         updated.width = t.bounds.w / k;
                         updated.height = t.bounds.h / k;
                     }
-                    let r = zone_rect(&updated, work(dst), dst.scale);
-                    (updated.x, updated.y, updated.placed) = (r.x, r.y, true);
-                    self.widgets.restyle();
-                    self.dirty = topic::ALL;
-                    self.set(|c| c.fences.zones[i] = updated);
+                    let r = zone_rect(&updated, dst_work, dst_scale);
+
+                    if in_active_stack && p.edges == (0, 0) {
+                        let dist_dip = (r.x - p.initial.x).hypot(r.y - p.initial.y) / k;
+                        if dist_dip >= fences::STACK_DETACH_THRESHOLD_DIP {
+                            let pre_bounds = self.capture_fence_bounds();
+                            let old_zones = self.st.cfg.fences.zones.clone();
+                            let mut next_cfg = self.st.cfg.fences.clone();
+                            let slots = fences::detach_zone_from_stack(&mut next_cfg, &src_mon_key, i, r.x, r.y, src_work, src_scale).unwrap_or_default();
+                            if !self.motion.reduced && !slots.is_empty() {
+                                self.schedule_stack_flight(&pre_bounds, &slots, &old_zones, &next_cfg.zones, src_scale, 0);
+                            }
+                            self.widgets.restyle();
+                            self.dirty = topic::ALL;
+                            self.set(move |c| c.fences = next_cfg);
+                            if !self.widgets.fence_anims.is_empty() {
+                                self.after(Tick::FenceAnim, 0);
+                            }
+                        } else {
+                            // Dragged below detach threshold: snap smoothly back into stack slot.
+                            let cur = t.bounds;
+                            if !self.motion.reduced && cur != p.initial {
+                                let now = Instant::now();
+                                self.widgets.fence_anims.insert(
+                                    i,
+                                    FenceAnim {
+                                        kind: FenceAnimKind::Flight(None),
+                                        started: now,
+                                        delay_ms: 0,
+                                        duration_ms: 200,
+                                        expanded_h: (p.initial.h / k).max(fences::STOW_HEIGHT),
+                                        stowed_h: fences::STOW_HEIGHT,
+                                        from_bounds: cur,
+                                        to_bounds: p.initial,
+                                        anim_bounds: p.initial,
+                                        final_bounds: p.initial,
+                                    },
+                                );
+                                self.after(Tick::FenceAnim, 0);
+                            } else {
+                                let _ = t.place(p.initial);
+                            }
+                        }
+                    } else {
+                        (updated.x, updated.y, updated.placed) = (r.x, r.y, true);
+                        self.widgets.restyle();
+                        self.dirty = topic::ALL;
+                        self.set(|c| c.fences.zones[i] = updated);
+                    }
                 } else if let Some(j) = p.spot.filter(|&j| Some(j) == t.hit(x, y)) {
                     self.widgets.click = None;
                     let action = t.spots[j].act.clone();
                     self.act(action, at);
                 } else if p.spot.is_none() && p.edges == (0, 0) {
-                    let delay = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() };
-                    if self.widgets.click.take().is_some_and(|(win, a, b, when)| win == h && (x - a).abs().max((y - b).abs()) <= (5.0 * k) as i32 && when.elapsed().as_millis() <= delay as u128) {
+                    if zone_collapsed && in_active_stack {
+                        // Single-click anywhere on a docked stack bar opens it in accordion mode.
+                        self.widgets.click = None;
                         self.toggle_fence_stow(i);
                     } else {
-                        self.widgets.click = Some((h, x, y, Instant::now()));
+                        let delay = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() };
+                        if self.widgets.click.take().is_some_and(|(win, a, b, when)| win == h && (x - a).abs().max((y - b).abs()) <= (5.0 * k) as i32 && when.elapsed().as_millis() <= delay as u128) {
+                            self.toggle_fence_stow(i);
+                        } else {
+                            self.widgets.click = Some((h, x, y, Instant::now()));
+                        }
                     }
                 }
             }
@@ -636,32 +767,211 @@ impl App {
         }
         true
     }
+    fn capture_fence_bounds(&self) -> HashMap<usize, (Rect, f32, isize)> {
+        let mut map = HashMap::new();
+        for t in &self.widgets.tiles {
+            if let Content::Fence(i) = t.content {
+                map.insert(i, (t.bounds, t.scale, t.ctx.monitor));
+            }
+        }
+        map
+    }
+
+    fn screen_index_for_zone(&self, i: usize) -> Option<usize> {
+        if self.screens.is_empty() {
+            return None;
+        }
+        if let Some(mon_id) = self.widgets.tiles.iter().find_map(|t| (t.content == Content::Fence(i)).then_some(t.ctx.monitor)) {
+            if let Some(idx) = self.screens.iter().position(|s| s.m.id == mon_id) {
+                return Some(idx);
+            }
+        }
+        let z = self.st.cfg.fences.zones.get(i)?;
+        let (x, y) = if let Some([hx, hy, _, _]) = z.stack_home { (hx as f32, hy as f32) } else { (z.x, z.y) };
+        self.screens
+            .iter()
+            .position(|s| rect(s.m.x as f32, s.m.y as f32, s.m.w as f32, s.m.h as f32).contains(x, y))
+            .or(Some(0))
+    }
+
+    fn schedule_stack_flight(
+        &mut self,
+        pre_bounds: &HashMap<usize, (Rect, f32, isize)>,
+        slots: &[fences::StackSlotLayout],
+        old_zones: &[smooth_core::config::DesktopFenceZone],
+        new_zones: &[smooth_core::config::DesktopFenceZone],
+        scale: f32,
+        stagger_ms: u64,
+    ) {
+        let now = std::time::Instant::now();
+        let scale = scale.max(0.5);
+        for (rank, slot) in slots.iter().enumerate() {
+            let Some(&(from, _, _)) = pre_bounds.get(&slot.index) else { continue };
+            let to = slot.rect;
+            let was_collapsed = old_zones.get(slot.index).is_some_and(|z| z.collapsed);
+            let now_collapsed = new_zones.get(slot.index).is_some_and(|z| z.collapsed);
+            let morph = match (was_collapsed, now_collapsed) {
+                (false, true) => Some(fences::StowDirection::Stow),
+                (true, false) => Some(fences::StowDirection::Expand),
+                _ => None,
+            };
+            if morph.is_none() && from == to {
+                continue;
+            }
+            let expanded_h = match morph {
+                Some(fences::StowDirection::Stow) => (from.h / scale).max(fences::MIN_H),
+                Some(fences::StowDirection::Expand) => (to.h / scale).max(fences::STOW_HEIGHT),
+                None => (to.h / scale).max(fences::STOW_HEIGHT),
+            };
+            self.widgets.fence_anims.insert(
+                slot.index,
+                FenceAnim {
+                    kind: FenceAnimKind::Flight(morph),
+                    started: now,
+                    delay_ms: rank as u64 * stagger_ms,
+                    duration_ms: fences::STACK_ANIM_DURATION_MS,
+                    expanded_h,
+                    stowed_h: fences::STOW_HEIGHT,
+                    from_bounds: from,
+                    to_bounds: to,
+                    anim_bounds: rect(to.x, to.y, to.w, (expanded_h * scale).ceil().max(to.h)),
+                    final_bounds: to,
+                },
+            );
+        }
+    }
+
     pub fn toggle_fence_stow(&mut self, i: usize) {
         let Some(z) = self.st.cfg.fences.zones.get(i).cloned() else { return };
+        if let Some(screen_idx) = self.screen_index_for_zone(i) {
+            let screen = &self.screens[screen_idx];
+            let mon_key = fences::monitor_stack_key(&screen.m);
+            let in_stack = self.st.cfg.fences.monitor_stacks.get(&mon_key).is_some_and(|s| s.active && s.order.iter().any(|id| id == &z.id));
+            if in_stack {
+                let work = stack_work_area(screen, &self.st);
+                let scale = screen.scale;
+                let pre_bounds = self.capture_fence_bounds();
+                let old_zones = self.st.cfg.fences.zones.clone();
+                let mut next_cfg = self.st.cfg.fences.clone();
+                if let Some(slots) = fences::toggle_accordion_item(&mut next_cfg, &mon_key, i, work, scale) {
+                    if !self.motion.reduced {
+                        self.schedule_stack_flight(&pre_bounds, &slots, &old_zones, &next_cfg.zones, scale, 0);
+                    }
+                    self.widgets.restyle();
+                    self.set(move |c| c.fences = next_cfg);
+                    if !self.widgets.fence_anims.is_empty() {
+                        self.after(Tick::FenceAnim, 0);
+                    }
+                    self.after(Tick::FenceMarquee, 60);
+                    return;
+                }
+            }
+        }
+        // Single-zone non-stack mode: keep classic in-place Genie bar stow/expand behavior.
         let target_collapsed = !z.collapsed;
         self.start_fence_transitions(vec![(i, 0)], target_collapsed);
     }
 
     pub fn stow_all_fences(&mut self, stowed: bool) {
-        let mut targets = Vec::new();
-        for (i, z) in self.st.cfg.fences.zones.iter().enumerate() {
-            if z.collapsed == stowed {
-                continue;
-            }
-            let r = self
-                .widgets
-                .tiles
-                .iter()
-                .find(|t| t.content == Content::Fence(i))
-                .map(|t| t.bounds)
-                .unwrap_or_else(|| rect(z.x, z.y, z.width, z.height));
-            targets.push((i, r));
-        }
-        if targets.is_empty() {
+        if self.st.cfg.fences.zones.is_empty() || self.screens.is_empty() {
             return;
         }
-        let ordered = fences::wave_stagger_order(&targets);
-        self.start_fence_transitions(ordered, stowed);
+        let pre_bounds = self.capture_fence_bounds();
+        let old_zones = self.st.cfg.fences.zones.clone();
+        let mut next_cfg = self.st.cfg.fences.clone();
+
+        // Capture live screen coordinates for any auto-placed zones before entering stack so stack_home is exact.
+        for (i, z) in next_cfg.zones.iter_mut().enumerate() {
+            if !z.placed {
+                if let Some(&(bounds, _, _)) = pre_bounds.get(&i) {
+                    z.x = bounds.x;
+                    z.y = bounds.y;
+                    z.placed = true;
+                }
+            }
+        }
+
+        // Strict per-monitor isolation: group zones strictly by owning monitor.
+        let mut by_screen: HashMap<usize, Vec<usize>> = HashMap::new();
+        for i in 0..next_cfg.zones.len() {
+            if let Some(si) = self.screen_index_for_zone(i) {
+                by_screen.entry(si).or_default().push(i);
+            }
+        }
+
+        let now = std::time::Instant::now();
+        let reduced = self.motion.reduced;
+        for (screen_idx, zone_indices) in by_screen {
+            let screen = &self.screens[screen_idx];
+            let mon_key = fences::monitor_stack_key(&screen.m);
+            let work = stack_work_area(screen, &self.st);
+            let scale = screen.scale;
+            if stowed {
+                let slots = fences::enter_monitor_stack(&mut next_cfg, &mon_key, &zone_indices, work, scale);
+                if !reduced {
+                    self.schedule_stack_flight(&pre_bounds, &slots, &old_zones, &next_cfg.zones, scale, 22);
+                }
+            } else {
+                let restored = fences::exit_monitor_stack(&mut next_cfg, &mon_key, &zone_indices);
+                if !reduced {
+                    let full_work = super::desktop_widgets::work(screen);
+                    for (rank, i) in restored.into_iter().enumerate() {
+                        let Some(&(from, _, _)) = pre_bounds.get(&i) else { continue };
+                        let Some(nz) = next_cfg.zones.get(i) else { continue };
+                        let to = zone_rect(nz, full_work, scale);
+                        let was_collapsed = old_zones.get(i).is_some_and(|z| z.collapsed);
+                        let morph = if was_collapsed { Some(fences::StowDirection::Expand) } else { None };
+                        if morph.is_none() && from == to {
+                            continue;
+                        }
+                        self.widgets.fence_anims.insert(
+                            i,
+                            FenceAnim {
+                                kind: FenceAnimKind::Flight(morph),
+                                started: now,
+                                delay_ms: rank as u64 * 22,
+                                duration_ms: fences::STACK_ANIM_DURATION_MS,
+                                expanded_h: (to.h / scale).max(fences::MIN_H),
+                                stowed_h: fences::STOW_HEIGHT,
+                                from_bounds: from,
+                                to_bounds: to,
+                                anim_bounds: to,
+                                final_bounds: to,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+
+        self.widgets.restyle();
+        self.set(move |c| c.fences = next_cfg);
+        if !self.widgets.fence_anims.is_empty() {
+            self.after(Tick::FenceAnim, 0);
+        }
+        if stowed {
+            self.after(Tick::FenceMarquee, 60);
+        }
+    }
+
+    pub fn switch_fence_stack_side(&mut self, i: usize, side: smooth_core::config::FenceStackSide) {
+        let Some(screen_idx) = self.screen_index_for_zone(i) else { return };
+        let screen = &self.screens[screen_idx];
+        let mon_key = fences::monitor_stack_key(&screen.m);
+        let work = stack_work_area(screen, &self.st);
+        let scale = screen.scale;
+        let pre_bounds = self.capture_fence_bounds();
+        let old_zones = self.st.cfg.fences.zones.clone();
+        let mut next_cfg = self.st.cfg.fences.clone();
+        let Some(slots) = fences::switch_monitor_stack_side(&mut next_cfg, &mon_key, side, work, scale) else { return };
+        if !self.motion.reduced {
+            self.schedule_stack_flight(&pre_bounds, &slots, &old_zones, &next_cfg.zones, scale, 18);
+        }
+        self.widgets.restyle();
+        self.set(move |c| c.fences = next_cfg);
+        if !self.widgets.fence_anims.is_empty() {
+            self.after(Tick::FenceAnim, 0);
+        }
     }
 
     fn start_fence_transitions(&mut self, plan: Vec<(usize, u64)>, target_collapsed: bool) {
@@ -693,12 +1003,14 @@ impl App {
                     self.widgets.fence_anims.insert(
                         i,
                         FenceAnim {
-                            direction,
+                            kind: FenceAnimKind::Genie(direction),
                             started: now,
                             delay_ms,
                             duration_ms: fences::STOW_DURATION_MS,
                             expanded_h: expanded_r.h / k,
                             stowed_h: fences::STOW_HEIGHT,
+                            from_bounds: bounds,
+                            to_bounds: final_bounds,
                             anim_bounds,
                             final_bounds,
                         },
@@ -742,12 +1054,12 @@ impl App {
 
         for i in active_keys {
             let Some(&anim) = self.widgets.fence_anims.get(&i) else { continue };
-            let frame = anim.sample(now, reduced);
+            let settled = anim.settled(now, reduced);
             let Some(tile) = self.widgets.tiles.iter_mut().find(|t| t.content == Content::Fence(i)) else {
                 finished.push(i);
                 continue;
             };
-            if frame.settled {
+            if settled {
                 let radius = self.st.cfg.fences.zones.get(i).map_or(22.0, zone_radius);
                 let _ = tile.set_chrome_hidden(false);
                 let _ = tile.place_radius(anim.final_bounds, radius);
@@ -755,12 +1067,39 @@ impl App {
                     let _ = tile.style(&self.gfx, &self.st, screen, self.walls.get(&screen.m.id));
                 }
                 let offset = self.widgets.fence_marquees.get(&i).map_or(0.0, |m| m.offset);
-                let _ = tile.paint_with(&self.st, None, offset);
+                let hovered = self.widgets.hover.filter(|(win, _)| *win == tile.window.0).map(|(_, idx)| idx);
+                let _ = tile.paint_with(&self.st, None, offset, hovered);
                 finished.push(i);
             } else {
-                let _ = tile.place_radius(anim.anim_bounds, 22.0);
-                let _ = tile.set_chrome_hidden(true);
-                let _ = tile.paint_with(&self.st, Some(frame), 0.0);
+                match anim.kind {
+                    FenceAnimKind::Genie(_) => {
+                        if let Some(frame) = anim.sample(now, reduced) {
+                            let _ = tile.place_radius(anim.anim_bounds, 22.0);
+                            let _ = tile.set_chrome_hidden(true);
+                            let _ = tile.paint_with(&self.st, Some(frame), 0.0, None);
+                        }
+                    }
+                    FenceAnimKind::Flight(None) => {
+                        let cur = anim.flight_rect(now, reduced);
+                        let radius = self.st.cfg.fences.zones.get(i).map_or(22.0, zone_radius);
+                        let size_changed = (cur.w - tile.bounds.w).abs() > 0.5 || (cur.h - tile.bounds.h).abs() > 0.5;
+                        let _ = tile.set_chrome_hidden(false);
+                        let _ = tile.place_radius(cur, radius);
+                        if size_changed {
+                            let offset = self.widgets.fence_marquees.get(&i).map_or(0.0, |m| m.offset);
+                            let _ = tile.paint_with(&self.st, None, offset, None);
+                        }
+                    }
+                    FenceAnimKind::Flight(Some(_)) => {
+                        let cur = anim.flight_rect(now, reduced);
+                        if let Some(frame) = anim.sample(now, reduced) {
+                            let win_h = (anim.expanded_h * tile.scale).ceil().max(cur.h);
+                            let _ = tile.place_radius(rect(cur.x.round(), cur.y.round(), cur.w.round(), win_h), 22.0);
+                            let _ = tile.set_chrome_hidden(true);
+                            let _ = tile.paint_with(&self.st, Some(frame), 0.0, None);
+                        }
+                    }
+                }
             }
         }
         for i in finished {
@@ -807,7 +1146,8 @@ impl App {
             entry.overflow = frame.overflow;
             if (entry.offset - frame.offset).abs() > 0.15 {
                 entry.offset = frame.offset;
-                let _ = tile.paint_with(&self.st, None, entry.offset);
+                let hovered_spot = self.widgets.hover.filter(|(win, _)| *win == tile.window.0).map(|(_, idx)| idx);
+                let _ = tile.paint_with(&self.st, None, entry.offset, hovered_spot);
             }
             if frame.active {
                 any_active = true;
@@ -922,7 +1262,19 @@ impl App {
         if self.widgets.hover == hover {
             return;
         }
-        self.widgets.hover = hover;
+        let prev_hover = std::mem::replace(&mut self.widgets.hover, hover);
+        // Repaint affected fence tiles immediately so 3-theme button hover glow updates cleanly.
+        for win_id in [prev_hover.map(|(w, _)| w), hover.map(|(w, _)| w)].into_iter().flatten() {
+            if let Some(tile) = self.widgets.tiles.iter_mut().find(|t| t.window.0 == win_id && matches!(t.content, Content::Fence(_))) {
+                if let Content::Fence(idx) = tile.content {
+                    if !self.widgets.fence_anims.contains_key(&idx) {
+                        let offset = self.widgets.fence_marquees.get(&idx).map_or(0.0, |m| m.offset);
+                        let active_spot = hover.filter(|(w, _)| *w == win_id).map(|(_, s)| s);
+                        let _ = tile.paint_with(&self.st, None, offset, active_spot);
+                    }
+                }
+            }
+        }
         self.cancel(Tick::FenceTip);
         if self.shown.tip.as_ref().is_some_and(|p| matches!(p.what, What::FenceTip(_))) {
             self.shown.tip = None;
@@ -1180,25 +1532,45 @@ mod tests {
     fn fence_anim_settles_with_zero_idle_and_respects_reduced_motion() {
         let now = std::time::Instant::now();
         let anim = FenceAnim {
-            direction: fences::StowDirection::Stow,
+            kind: FenceAnimKind::Genie(fences::StowDirection::Stow),
             started: now - std::time::Duration::from_millis(500),
             delay_ms: 35,
             duration_ms: fences::STOW_DURATION_MS,
             expanded_h: 360.0,
             stowed_h: fences::STOW_HEIGHT,
+            from_bounds: rect(0.0, 0.0, 480.0, 360.0),
+            to_bounds: rect(0.0, 0.0, 480.0, fences::STOW_HEIGHT),
             anim_bounds: rect(0.0, 0.0, 480.0, 360.0),
             final_bounds: rect(0.0, 0.0, 480.0, fences::STOW_HEIGHT),
         };
-        let done = anim.sample(now, false);
+        assert!(anim.settled(now, false));
+        let done = anim.sample(now, false).unwrap();
         assert!(done.settled);
         assert_eq!(done.height, fences::STOW_HEIGHT);
 
         let delayed = FenceAnim { started: now, delay_ms: 70, ..anim };
-        let before_start = delayed.sample(now, false);
+        let before_start = delayed.sample(now, false).unwrap();
         assert!(!before_start.settled);
         assert_eq!(before_start.height, 360.0);
-        let instant = delayed.sample(now, true);
+        let instant = delayed.sample(now, true).unwrap();
         assert!(instant.settled);
         assert_eq!(instant.height, fences::STOW_HEIGHT);
+
+        let flight = FenceAnim {
+            kind: FenceAnimKind::Flight(None),
+            started: now - std::time::Duration::from_millis(160),
+            delay_ms: 0,
+            duration_ms: fences::STACK_ANIM_DURATION_MS,
+            expanded_h: fences::STOW_HEIGHT,
+            stowed_h: fences::STOW_HEIGHT,
+            from_bounds: rect(40.0, 60.0, 380.0, 38.0),
+            to_bounds: rect(40.0, 460.0, 380.0, 38.0),
+            anim_bounds: rect(40.0, 460.0, 380.0, 38.0),
+            final_bounds: rect(40.0, 460.0, 380.0, 38.0),
+        };
+        assert!(!flight.settled(now, false));
+        let mid = flight.flight_rect(now, false);
+        assert!(mid.y > 60.0 && mid.y < 460.0);
+        assert_eq!(flight.flight_rect(now, true), rect(40.0, 460.0, 380.0, 38.0));
     }
 }

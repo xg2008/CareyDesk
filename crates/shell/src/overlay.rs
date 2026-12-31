@@ -63,6 +63,74 @@ pub fn in_the_middle(w: &What) -> bool {
     )
 }
 
+/// Whether an open CareyDesk page/panel must remain open when focus moves to another app (`WA_INACTIVE`).
+/// Settings and all secondary feature pages persist with full state/drafts; only lightweight transient
+/// popups (context menus, tooltips, topbar dropdown, hover previews, Alt-Tab switcher) dismiss on blur.
+pub fn panel_persists_on_blur(what: &What, soft: bool) -> bool {
+    if soft {
+        return false;
+    }
+    !matches!(
+        what,
+        What::Menu(_) | What::Tip(_) | What::FenceTip(_) | What::TopMenu | What::Switcher | What::Windows(_) | What::Carried(_)
+    )
+}
+
+/// Whether clicking an entry icon targets the same logical panel that is currently open
+/// (e.g. Control Center icon while viewing Quick::Wifi, or Settings icon while on any Settings tab).
+pub fn same_entry(open: &What, requested: &What) -> bool {
+    if open == requested {
+        return true;
+    }
+    matches!(
+        (open, requested),
+        (What::Settings(_), What::Settings(_))
+            | (What::Quick(_), What::Quick(Quick::Main))
+            | (What::Player { .. }, What::Player { .. })
+    )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlurOutcome {
+    /// Keep panel & drafts intact, dismiss transient menus/tips, and demote from HWND_TOPMOST.
+    KeepAndDemote,
+    /// Dismiss transient panel (e.g. TopMenu, hover preview).
+    DismissPanel,
+    /// Only dismiss transient context menus / tooltips.
+    DismissMenuOnly,
+}
+
+pub fn on_window_deactivate(panel: Option<&What>, soft: bool, _has_menu: bool) -> BlurOutcome {
+    match panel {
+        Some(w) if panel_persists_on_blur(w, soft) => BlurOutcome::KeepAndDemote,
+        Some(What::Switcher) => BlurOutcome::DismissMenuOnly,
+        Some(_) => BlurOutcome::DismissPanel,
+        None => BlurOutcome::DismissMenuOnly,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryToggleOutcome {
+    /// Panel is not open (or different entry / different monitor): open it.
+    Open,
+    /// Same panel is open, currently demoted behind another app: bring to foreground without closing.
+    BringToFront,
+    /// Same panel is already open in the foreground: toggle it closed.
+    Close,
+}
+
+pub fn resolve_entry_toggle(open_panel: Option<&What>, same_monitor: bool, soft: bool, backgrounded: bool, target: &What) -> EntryToggleOutcome {
+    if same_monitor && !soft && open_panel.is_some_and(|w| same_entry(w, target)) {
+        if backgrounded {
+            EntryToggleOutcome::BringToFront
+        } else {
+            EntryToggleOutcome::Close
+        }
+    } else {
+        EntryToggleOutcome::Open
+    }
+}
+
 /// How much of the bar a screen shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -926,6 +994,11 @@ impl Overlay {
             win::raise(self.input);
         }
     }
+    pub fn demote(&self, behind: Option<isize>) {
+        if self.side != Side::Gone {
+            win::demote_notopmost(self.show, self.input, behind);
+        }
+    }
 }
 
 impl Drop for Overlay {
@@ -967,5 +1040,141 @@ mod tests {
         assert_eq!(Side::of(Scene { news: true, middle: true, ..away }), Side::Pill);
         assert_eq!(Side::of(Scene { middle: true, ..away }), Side::Panel);
         assert!(Side::Pill.shows(Island::Pill) && Side::Pill.shows(Island::Apps));
+    }
+
+    #[test]
+    fn settings_and_secondary_pages_persist_on_blur_while_menus_dismiss_and_occluded_entry_raises_first() {
+        // Every Settings page and secondary feature page stays open & demotes out of topmost on WA_INACTIVE.
+        let persistent = [
+            What::Settings(Page::General),
+            What::Settings(Page::Look),
+            What::Settings(Page::Widgets),
+            What::Settings(Page::Sync),
+            What::Home,
+            What::Quick(Quick::Main),
+            What::Quick(Quick::Wifi),
+            What::Quick(Quick::Sound),
+            What::Clips,
+            What::Search,
+            What::Drawer,
+            What::DrawerEdit("edge".into(), true),
+            What::LayoutEditor,
+            What::Player { fullscreen: false },
+            What::IslandMedia,
+            What::Weather,
+            What::Widget(Island::Ai),
+            What::Widget(Island::DeskWork),
+            What::Widget(Island::DeskFolders),
+            What::Widget(Island::Wallpaper),
+            What::Widget(Island::ScreenTime),
+            What::Project(crate::project::Panel::New(None)),
+            What::RenameFence(0),
+            What::Convert,
+            What::Update,
+            What::Video,
+            What::Code,
+        ];
+        for what in &persistent {
+            assert!(panel_persists_on_blur(what, false), "{what:?} must persist on blur");
+            assert_eq!(on_window_deactivate(Some(what), false, false), BlurOutcome::KeepAndDemote, "{what:?} should keep & demote");
+            // Hover-only soft preview still dismisses on blur.
+            assert!(!panel_persists_on_blur(what, true));
+            assert_eq!(on_window_deactivate(Some(what), true, false), BlurOutcome::DismissPanel);
+        }
+
+        // Transient context menus, tooltips, topbar dropdown, and window hover previews dismiss on blur.
+        let transient = [
+            What::Menu(Menu::Fence(0)),
+            What::Menu(Menu::Bar),
+            What::Menu(Menu::Plans),
+            What::Tip("tip".into()),
+            What::FenceTip("fence tip".into()),
+            What::TopMenu,
+            What::Windows("edge".into()),
+        ];
+        for what in &transient {
+            assert!(!panel_persists_on_blur(what, false), "{what:?} must dismiss on blur");
+            assert_eq!(on_window_deactivate(Some(what), false, false), BlurOutcome::DismissPanel);
+        }
+        assert_eq!(on_window_deactivate(None, false, true), BlurOutcome::DismissMenuOnly);
+
+        // Re-clicking same dock/topbar entry while occluded behind another app brings to foreground instead of closing.
+        assert_eq!(
+            resolve_entry_toggle(Some(&What::Settings(Page::Look)), true, false, true, &What::Settings(Page::General)),
+            EntryToggleOutcome::BringToFront
+        );
+        assert_eq!(
+            resolve_entry_toggle(Some(&What::Quick(Quick::Wifi)), true, false, true, &What::Quick(Quick::Main)),
+            EntryToggleOutcome::BringToFront
+        );
+        assert_eq!(
+            resolve_entry_toggle(Some(&What::Home), true, false, true, &What::Home),
+            EntryToggleOutcome::BringToFront
+        );
+        // When already in foreground, re-clicking same entry toggles it closed.
+        assert_eq!(
+            resolve_entry_toggle(Some(&What::Home), true, false, false, &What::Home),
+            EntryToggleOutcome::Close
+        );
+        assert_eq!(
+            resolve_entry_toggle(Some(&What::Quick(Quick::Wifi)), true, false, false, &What::Quick(Quick::Main)),
+            EntryToggleOutcome::Close
+        );
+        // Different entry opens the new page.
+        assert_eq!(
+            resolve_entry_toggle(Some(&What::Home), true, false, true, &What::Clips),
+            EntryToggleOutcome::Open
+        );
+    }
+
+    #[test]
+    fn secondary_pages_render_explicit_close_button_and_preserve_drafts_across_blur() -> windows::core::Result<()> {
+        use windows::Win32::System::WinRT::*;
+        unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
+        let _queue =
+            unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
+        let gfx = Gfx::new()?;
+        let mut st = crate::render::demo(true, None, None);
+        st.tab = Tab::Todo;
+        st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("未提交草稿"));
+        st.drafts.insert(Field::Todo, smooth_core::edit::TextBox::new("继续写待办"));
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1440.0, h: 900.0 };
+
+        let pages = [
+            What::Settings(Page::General),
+            What::Home,
+            What::Quick(Quick::Main),
+            What::Quick(Quick::Wifi),
+            What::Clips,
+            What::Search,
+            What::Drawer,
+            What::LayoutEditor,
+            What::Player { fullscreen: false },
+            What::IslandMedia,
+            What::Weather,
+            What::Widget(Island::Ai),
+            What::Widget(Island::DeskWork),
+            What::Widget(Island::ScreenTime),
+            What::RenameFence(0),
+            What::Convert,
+        ];
+        st.cfg.fences.zones.push(crate::fences::new_zone("测试分区"));
+        for what in &pages {
+            // Simulating blur on any of these pages keeps the panel and leaves drafts/tab untouched.
+            assert_eq!(on_window_deactivate(Some(what), false, false), BlurOutcome::KeepAndDemote);
+            assert_eq!(st.tab, Tab::Todo);
+            assert_eq!(st.draft(Field::Search), "未提交草稿");
+            assert_eq!(st.draft(Field::Todo), "继续写待办");
+
+            let (w, h) = views::size(&st, &gfx.shared, ctx, what);
+            let mut has_close = false;
+            let _ = gfx.offscreen((w.max(64.0)) as u32, (h.max(64.0)) as u32, 1.0, |p| {
+                let mut ui = crate::ui::Ui::new(p, &st, ctx);
+                views::draw(&mut ui, what);
+                has_close = ui.out.spots.iter().any(|s| matches!(s.act, Act::Close));
+            })?;
+            assert!(has_close, "{what:?} is missing an explicit Act::Close (×) button");
+        }
+        Ok(())
     }
 }

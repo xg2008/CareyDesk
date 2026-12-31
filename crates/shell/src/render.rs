@@ -108,6 +108,11 @@ pub fn run(args: &[String]) -> Result<()> {
             smooth_core::i18n::set_lang(smooth_core::config::Lang::Zh, false);
             return fence_stow_review(&gfx, &mut st, args.get(1).map_or("fence_stow_review.jpg", String::as_str));
         }
+        if name == "smoked-glass-review" {
+            smooth_core::i18n::set_lang(smooth_core::config::Lang::Zh, false);
+            let quality = val("quality").and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.84);
+            return smoked_glass_review(&gfx, &mut st, args.get(1).map_or("smoked_glass_review.jpg", String::as_str), val("wall"), quality);
+        }
         if name == "desktop-widgets" {
             pick(&mut st, "player-vinyl");
             st.cfg.widgets.clock_analog = has("analog");
@@ -684,6 +689,9 @@ fn draw_glass(p: &Painter, pal: Palette, r: Rect, radius: f32) {
     }
     p.fill_gradient(r, radius, &[(0.0, pal.tint.0), (1.0, pal.tint.1)], false);
     p.stroke(r, radius, 1.0, pal.rim);
+    if pal.preset.liquid() {
+        p.stroke(r.inset(1.0, 1.0), (radius - 1.0).max(0.0), 0.75, pal.rim.alpha(pal.rim.a * 0.34));
+    }
 }
 
 /// One view the way the compositor would show it.
@@ -931,6 +939,327 @@ fn fence_stow_review(gfx: &Rc<Gfx>, st: &mut State, path: &str) -> Result<()> {
     }
     if out_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg")) {
         os::image::save_jpg(out_path, &Pixels { w, h, bgra }, 0.88)
+    } else {
+        os::image::save_png(out_path, &Pixels { w, h, bgra })
+    }
+}
+
+/// 1440×900 before/after offscreen review on the real shadow_16x9.png wallpaper:
+/// Left = legacy foggy blue TranslucentFrost; Right = upgraded Smoked Neutral Obsidian Glass.
+fn smoked_glass_review(gfx: &Rc<Gfx>, st: &mut State, path: &str, wall_path: Option<&str>, quality: f32) -> Result<()> {
+    use crate::tactile3d::{draw_sculpture, Sculpture::*};
+    use smooth_compose::painter::Align;
+    use smooth_core::config::{GlassPreset, IconStyle, MaterialMode, MaterialTheme};
+
+    st.cfg.bar.material_mode = MaterialMode::Manual(MaterialTheme::TranslucentFrost);
+    st.cfg.bar.icon_style = IconStyle::Tactile3D;
+    st.cfg.bar.icon_size = 24.0;
+    st.cfg.general.name = "".into();
+    st.cfg.converter.ring_enabled = true;
+    st.fence_undo_available = true;
+    st.now = st.day.at(20 * 60 + 29);
+    st.bin.count = 3;
+    st.code = None;
+    st.track = None;
+    st.weather = None;
+    st.battery = None;
+    st.pal = crate::tactile3d::palette(MaterialTheme::TranslucentFrost);
+
+    // Prepare realistic desktop fence zones matching Carey's workspace.
+    let mut carey = crate::fences::new_zone("自研产品 · Carey 生态");
+    carey.id = "carey".into();
+    carey.width = 412.0;
+    carey.height = 296.0;
+    for p in [
+        r"D:\Demo\26-12-方舟-CareyDesk",
+        r"D:\Demo\26-12-方舟-CareyDock",
+        r"D:\Demo\26-12-方舟-CareyClash",
+        r"D:\Demo\26-12-方舟-CareyMD",
+        r"D:\Demo\26-12-方舟-CareyFiles",
+        r"D:\Demo\26-12-方舟-发布说明.md",
+    ] {
+        let is_dir = !p.ends_with(".md");
+        carey.folder_paths.push(p.into());
+        st.fence_dirs.insert(p.into(), is_dir);
+        st.fence_meta.insert(p.into(), crate::fences::FenceEntryMeta { is_dir, modified: 1700000000 });
+    }
+
+    let mut film_bar = crate::fences::new_zone("IP 影视 · 白羊暗影分镜");
+    film_bar.id = "film".into();
+    film_bar.collapsed = true;
+    film_bar.width = 412.0;
+
+    st.cfg.fences.zones = vec![carey, film_bar];
+
+    // Load icons for both Dock passes; keep 2 pinned apps active so the real right-side Dock fits cleanly inside 676px.
+    let mut legacy_icons: Vec<String> = Vec::new();
+    for (i, rank) in [5, 2, 2, 3, 4, 1, 0, 6].into_iter().enumerate() {
+        if let Some(task) = st.tasks.get_mut(i) {
+            task.pinned = i < 2;
+            if i >= 2 {
+                task.windows.clear();
+            }
+            st.cfg.bar.drawer_groups.insert(task.id.clone(), smooth_core::config::Bar::DEFAULT_GROUPS[rank].1.into());
+            let key = if task.id == "Notes" { crate::careydesk::ICON_CROWN } else { &task.id };
+            let bitmap = crate::icons::load(key).map(|px| Bitmap::new(px.w, px.h, px.bgra));
+            st.icons.borrow_mut().insert(task.id.clone(), bitmap);
+            if i < 4 {
+                legacy_icons.push(task.id.clone());
+            }
+        }
+    }
+    st.tasks.truncate(2);
+    st.cfg.bar.group_apps = false;
+
+    // Load the real shadow_16x9.png wallpaper if provided or discoverable.
+    let wall_bmp = wall_path
+        .and_then(|p| os::image::load(p, 4096).ok())
+        .or_else(|| {
+            crate::backdrop::resolve(MaterialTheme::TranslucentFrost, false)
+                .and_then(|p| os::image::load(&p.to_string_lossy(), 4096).ok())
+        })
+        .map(|px| Bitmap::new(px.w, px.h, px.bgra));
+
+    // Legacy cold foggy-blue TranslucentFrost palette (pre-change reference for Left panel).
+    let mut old_pal = Palette::new(true, rgb(0xbbeaff), 0.76);
+    old_pal.preset = GlassPreset::LiquidGlassDark;
+    old_pal.tint = (rgb(0x283950).alpha(0.74), rgb(0x152438).alpha(0.81));
+    old_pal.rim = Color::WHITE.alpha(0.57);
+    old_pal.text = Color::WHITE;
+    old_pal.accent = rgb(0xbbeaff);
+    old_pal.on_accent = rgb(0x101014);
+    old_pal.dim = old_pal.text.mix(old_pal.tint.1, 0.16).alpha(1.0);
+    old_pal.faint = old_pal.text.mix(old_pal.tint.1, 0.24).alpha(1.0);
+    old_pal.solid = old_pal.tint.1.alpha(1.0);
+
+    let new_pal = crate::tactile3d::palette(MaterialTheme::TranslucentFrost);
+    let (w, h) = (1440u32, 900u32);
+    let ctx = Ctx { apps: 5, monitor: 1, w: 1440.0, h: 900.0 };
+    let sh = &gfx.shared;
+
+    let legacy_relief = |p: &Painter, r: Rect, q: f32| {
+        let (edge, hi, lo) = (rgb(0x9abedc).alpha(0.72), rgb(0x68829e).alpha(0.55), rgb(0x293951).alpha(0.55));
+        p.fill_gradient(r, q, &[(0., hi), (0.58, hi.mix(lo, 0.68)), (1., lo)], false);
+        p.stroke(r, q, 0.75, edge);
+        p.line((r.x + q.min(r.w * 0.45), r.y + 0.8), (r.right() - q.min(r.w * 0.45), r.y + 0.8), 1., Color::WHITE.alpha(0.36));
+    };
+    let legacy_well = |p: &Painter, r: Rect| {
+        let q = r.h.min(r.w) * 0.5;
+        let (shadow, mid, bottom, lip) = (rgb(0x08152a), rgb(0x324766).alpha(0.64), rgb(0x6c94b6).alpha(0.64), rgb(0xcfedff));
+        p.fill_gradient(r, q, &[(0., shadow), (0.56, mid), (1., lip)], false);
+        let inset = (q * 0.064).max(0.85);
+        p.fill_gradient(r.inset(inset, inset), q, &[(0., shadow.alpha(mid.a)), (0.28, mid), (0.72, mid.mix(bottom, 0.42)), (1., bottom)], false);
+        p.arc(r.cx(), r.cy(), q - inset * 0.6, inset * 0.68, 0.34, 0.66, Color::WHITE.alpha(0.82));
+        p.arc(r.cx(), r.cy(), q - inset * 1.7, inset * 0.45, 0.38, 0.54, rgb(0xa3ecff).alpha(0.82));
+    };
+
+    let bgra = gfx.offscreen(w, h, 1.0, |p| {
+        // Draw real shadow_16x9.png wallpaper centered across the 1440×900 frame (cover, zero distortion).
+        if let Some(wb) = &wall_bmp {
+            let aspect = wb.w as f32 / wb.h.max(1) as f32;
+            let draw_h = 900.0;
+            let draw_w = draw_h * aspect;
+            let draw_x = (1440.0 - draw_w) * 0.5;
+            p.image(wb, rect(draw_x, 0.0, draw_w, draw_h), 0.0, 1.0);
+        } else {
+            p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x0c0b0a)), (0.5, rgb(0x1f1a14)), (1.0, rgb(0x0d0c0b))], true);
+        }
+
+        // Subtle top review header bar.
+        p.fill(rect(0.0, 0.0, 1440.0, 48.0), 0.0, Color::BLACK.alpha(0.62));
+        p.line((0.0, 48.0), (1440.0, 48.0), 1.0, Color::WHITE.alpha(0.16));
+        p.line((720.0, 0.0), (720.0, 900.0), 1.5, rgb(0xf4eee2).alpha(0.32));
+
+        // Left header badge (Before)
+        let lb = rect(24.0, 12.0, 62.0, 24.0);
+        p.fill(lb, 12.0, old_pal.accent.alpha(0.88));
+        p.text("修改前", lb, Ui::style(12.0, 700, old_pal.on_accent, Align::Center));
+        p.text("原冷雾霾蓝（Old Translucent Frost）  ·  #283950 / #BBEAFF", rect(96.0, 12.0, 600.0, 24.0), Ui::style(13.5, 650, Color::WHITE.alpha(0.92), Align::Left));
+
+        // Right header badge (After)
+        let rb = rect(744.0, 12.0, 62.0, 24.0);
+        p.fill(rb, 12.0, new_pal.accent);
+        p.text("修改后", rb, Ui::style(12.0, 700, new_pal.on_accent, Align::Center));
+        p.text("烟熏黑曜透玻璃（Smoked Neutral Obsidian Glass）  ·  #1C1B1A / #DFB368", rect(816.0, 12.0, 610.0, 24.0), Ui::style(13.5, 650, Color::WHITE, Align::Left));
+
+        let menu_what = What::Menu(Menu::Fence(1));
+        let menu_sz = views::size(st, sh, ctx, &menu_what);
+
+        // ═════════════════════════════════════════════════════════════════════════════
+        // LEFT HALF: BEFORE (Legacy cold foggy-blue translucent-frost)
+        // ═════════════════════════════════════════════════════════════════════════════
+        let l_fence = rect(26.0, 70.0, 412.0, 294.0);
+        draw_glass(p, old_pal, l_fence, 22.0);
+        p.inner(l_fence, |p| {
+            let mut ui = Ui::new(p, st, ctx);
+            ui.c = old_pal;
+            // Paint expanded fence with legacy cold-blue palette.
+            let mut a = ui.p.area();
+            let mut head = a.cut_top(crate::fences::HEADER).inset(8.0, 0.0);
+            let stow_r = head.cut_right(32.0).center(28.0, 28.0);
+            ui.p.fill(stow_r, 8.0, old_pal.track.alpha(0.42));
+            crate::fences::draw_stow_icon(ui.p, stow_r, false, old_pal.text, old_pal.accent);
+            ui.p.icon(g::SETTINGS, head.cut_right(32.0).center(32.0, 32.0), 15.0, old_pal.dim);
+            ui.p.icon(g::ADD, head.cut_right(32.0).center(32.0, 32.0), 15.0, old_pal.dim);
+            ui.p.icon(g::PIN, head.cut_right(32.0).center(32.0, 32.0), 15.0, old_pal.dim);
+            ui.p.icon(g::PICTURE, head.cut_right(32.0).center(32.0, 32.0), 15.0, old_pal.dim);
+            head.cut_left(6.0);
+            ui.text(&st.cfg.fences.zones[0].title, head, 14.0, 600, old_pal.text);
+            ui.p.line((a.x + 14.0, a.y), (a.right() - 14.0, a.y), 1.0, old_pal.track);
+            let foot = a.cut_bottom(26.0).inset(14.0, 0.0);
+            ui.text("6 项  ·  快捷方式", foot, 11.0, 400, old_pal.dim);
+            let grid_a = a.inset(8.0, 2.0);
+            let (cw, ch) = (grid_a.w / 3.0, grid_a.h / 2.0);
+            let labels = ["26-12-方舟-\nCareyDesk", "26-12-方舟-\nCareyDock", "26-12-方舟-\nCareyClash", "26-12-方舟-\nCareyMD", "26-12-方舟-\nCareyFiles", "26-12-方舟-\n发布说明.md"];
+            for (j, name) in labels.iter().enumerate() {
+                let cell = rect(grid_a.x + (j % 3) as f32 * cw, grid_a.y + (j / 3) as f32 * ch, cw, ch);
+                let badge = rect(cell.cx() - 16.0, cell.cy() - 36.0, 32.0, 32.0);
+                ui.p.fill(badge, 8.0, old_pal.track);
+                if j < 5 {
+                    ui.p.icon(g::FOLDER, badge, 19.0, old_pal.accent);
+                } else {
+                    ui.center("MD", badge, 10.5, 650, old_pal.text);
+                }
+                let mut lines = name.lines();
+                if let Some(l1) = lines.next() {
+                    ui.center(l1, rect(cell.x + 4.0, badge.bottom() + 4.0, cw - 8.0, 17.0), 12.0, 500, old_pal.text);
+                }
+                if let Some(l2) = lines.next() {
+                    ui.center(l2, rect(cell.x + 4.0, badge.bottom() + 21.0, cw - 8.0, 17.0), 12.0, 500, old_pal.text);
+                }
+            }
+        });
+
+        // Legacy minimized bar
+        let l_bar = rect(26.0, 384.0, 412.0, crate::fences::STOW_HEIGHT);
+        draw_glass(p, old_pal, l_bar, crate::fences::STOW_HEIGHT * 0.5);
+        p.inner(l_bar, |p| {
+            let mut ui = Ui::new(p, st, ctx);
+            ui.c = old_pal;
+            let expand_r = rect(l_bar.w - 36.0, l_bar.h * 0.5 - 14.0, 28.0, 28.0);
+            ui.p.fill(expand_r, 8.0, old_pal.track.alpha(0.42));
+            crate::fences::draw_stow_icon(ui.p, expand_r, true, old_pal.text, old_pal.accent);
+            ui.text(&st.cfg.fences.zones[1].title, rect(14.0, 0.0, l_bar.w - 58.0, l_bar.h), 13.5, 600, old_pal.text);
+        });
+
+        // Legacy 3-group right-click menu
+        let l_menu = rect(462.0, 148.0, menu_sz.0, menu_sz.1);
+        draw_glass(p, old_pal, l_menu, views::radius(&menu_what, l_menu.h));
+        p.inner(l_menu, |p| {
+            let mut ui = Ui::new(p, st, ctx);
+            ui.c = old_pal;
+            views::menu::draw(&mut ui, &Menu::Fence(1));
+        });
+
+        // Legacy bottom floating Dock (exact pre-change cold-blue glass + relief + well + icy-blue inner arc)
+        let l_dock = rect(26.0, 814.0, 668.0, views::bar::PILL_H);
+        draw_glass(p, old_pal, l_dock, views::radius(&What::Island(Island::Apps), l_dock.h));
+        p.inner(l_dock, |p| {
+            let mut x = 10.0;
+            for kind in [OrbitRingPearl, CubeMatrix3x3, StackedGlassDiscs, FacetedOctahedronGold] {
+                let r = rect(x, 8.0, 38.0, 38.0);
+                legacy_well(p, r);
+                draw_sculpture(p, r.inset(1.0, 1.0), kind, 0.42, true);
+                x += 42.0;
+            }
+            p.fill(rect(x + 5.0, 15.5, 1.0, 23.0), 0.0, old_pal.text.alpha(0.54));
+            x += 12.0;
+            for id in &legacy_icons {
+                let r = rect(x, 8.0, 38.0, 38.0);
+                let a = r.inset(2.0, 2.0);
+                legacy_well(p, a);
+                if let Some(bmp) = st.icon(id) {
+                    let d = a.w * 0.72;
+                    p.image_fit(&bmp, a.center(d, d), 1.0);
+                } else {
+                    letter(p, &old_pal, &st.app_name(id), a.center(24.0, 24.0));
+                }
+                x += 42.0;
+            }
+            p.fill(rect(x + 5.0, 15.5, 1.0, 23.0), 0.0, old_pal.text.alpha(0.54));
+            x += 14.0;
+            // Media pill + legacy icy-blue note icon
+            let mp = rect(x, 10.0, 114.0, 34.0);
+            legacy_well(p, rect(mp.x, mp.y + 1.0, 32.0, 32.0));
+            draw_sculpture(p, rect(mp.x + 1.0, mp.y + 2.0, 30.0, 30.0), LavenderTrefoilKnot, 0.42, true);
+            p.text("晚上好", rect(mp.x + 36.0, mp.y, 62.0, 34.0), Ui::style(13.0, 600, old_pal.text, Align::Left));
+            let note = rect(mp.right() - 22.0, 14.0, 26.0, 26.0);
+            legacy_relief(p, note, 13.0);
+            p.icon('\u{E8D6}', note, 14.0, old_pal.accent);
+            x += 126.0;
+            // Status pills
+            let st_fg = old_pal.accent.mix(old_pal.text, 0.60);
+            let ime = rect(x, 14.0, 44.0, 26.0);
+            legacy_relief(p, ime, 13.0);
+            p.text("中 半", ime, Ui::style(12.0, 600, st_fg, Align::Center));
+            x += 48.0;
+            let net = rect(x, 14.0, 26.0, 26.0);
+            legacy_well(p, net);
+            p.icon(g::WIFI[4], net, 13.0, st_fg);
+            x += 30.0;
+            let snd = rect(x, 14.0, 26.0, 26.0);
+            legacy_well(p, snd);
+            p.icon(g::VOLUME[3], snd, 13.0, st_fg);
+            x += 30.0;
+            let clk = rect(x, 14.0, 82.0, 26.0);
+            legacy_relief(p, clk, 13.0);
+            p.text("周四 20:29", clk, Ui::style(12.0, 600, st_fg, Align::Center));
+        });
+
+        // ═════════════════════════════════════════════════════════════════════════════
+        // RIGHT HALF: AFTER (Real production Smoked Neutral Obsidian Glass pipeline)
+        // ═════════════════════════════════════════════════════════════════════════════
+        let r_fence = rect(746.0, 70.0, 412.0, 294.0);
+        draw_glass(p, new_pal, r_fence, 22.0);
+        p.inner(r_fence, |p| crate::fences::draw_with_state(&mut Ui::new(p, st, ctx), 0, None, 0.0, false));
+
+        // Real minimized bar
+        let r_bar = rect(746.0, 384.0, 412.0, crate::fences::STOW_HEIGHT);
+        draw_glass(p, new_pal, r_bar, crate::fences::STOW_HEIGHT * 0.5);
+        p.inner(r_bar, |p| crate::fences::draw_with_state(&mut Ui::new(p, st, ctx), 1, None, 0.0, false));
+
+        // Real 3-group right-click menu (native smoked glass + menu::draw)
+        let r_menu = rect(1182.0, 148.0, menu_sz.0, menu_sz.1);
+        draw_glass(p, new_pal, r_menu, views::radius(&menu_what, r_menu.h));
+        p.inner(r_menu, |p| {
+            let mut ui = Ui::new(p, st, ctx);
+            ui.c = new_pal;
+            views::menu::draw(&mut ui, &Menu::Fence(1));
+        });
+
+        // Compact palette swatch bar on right side (above dock, clear of white-ram focal zone)
+        let swatch_bar = rect(746.0, 750.0, 668.0, 42.0);
+        draw_glass(p, new_pal, swatch_bar, 14.0);
+        let chips = [
+            ("烟熏底 #1C1B1A", rgb(0x1c1b1a)),
+            ("深烟熏 #101010", rgb(0x101010)),
+            ("铂银边 #F4EEE2", rgb(0xf4eee2)),
+            ("玻璃槽 #222121", rgb(0x222121)),
+            ("琥珀金 #DFB368", rgb(0xdfb368)),
+        ];
+        let chip_w = (swatch_bar.w - 24.0) / chips.len() as f32;
+        for (i, (label, col)) in chips.iter().enumerate() {
+            let cx = swatch_bar.x + 12.0 + i as f32 * chip_w;
+            let dot = rect(cx + 4.0, swatch_bar.cy() - 7.0, 14.0, 14.0);
+            p.fill(dot, 4.0, *col);
+            p.stroke(dot, 4.0, 0.8, Color::WHITE.alpha(0.35));
+            p.text(label, rect(cx + 22.0, swatch_bar.y, chip_w - 24.0, swatch_bar.h), Ui::style(11.0, 550, new_pal.text.alpha(0.90), Align::Left));
+        }
+
+        // Real production bottom floating Dock (tactile3d::palette(TranslucentFrost) + views::bar::draw)
+        let dock_ctx = Ctx { apps: 2, monitor: 1, w: 676.0, h: 900.0 };
+        let dock_w = views::size(st, sh, dock_ctx, &What::Island(Island::Apps)).0.min(676.0);
+        let r_dock = rect(742.0 + (676.0 - dock_w) * 0.5, 814.0, dock_w, views::bar::PILL_H);
+        draw_glass(p, new_pal, r_dock, views::radius(&What::Island(Island::Apps), r_dock.h));
+        view(p, st, dock_ctx, &What::Island(Island::Apps), r_dock);
+    })?;
+
+    let out_path = std::path::Path::new(path);
+    if let Some(parent) = out_path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if out_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg")) {
+        os::image::save_jpg(out_path, &Pixels { w, h, bgra }, quality)
     } else {
         os::image::save_png(out_path, &Pixels { w, h, bgra })
     }
@@ -1775,7 +2104,7 @@ mod tests {
                             What::Settings(Page::Bar) => {
                                 use smooth_core::config::{MaterialMode, MaterialTheme, WallpaperMode};
                                 let mut cfg = st.cfg.clone();
-                                for (name, m) in ["哑光黑曜石", "陶瓷白", "半透明冰晶"].into_iter().zip(MaterialTheme::ALL) {
+                                for (name, m) in ["哑光黑曜石", "陶瓷白", "半透明烟熏"].into_iter().zip(MaterialTheme::ALL) {
                                     let Act::Set(set) = &buttons.iter().find(|s| s.label == name).unwrap().act else { panic!() };
                                     set(&mut cfg);
                                     assert_eq!(cfg.bar.material_mode, MaterialMode::Manual(*m));
@@ -1842,7 +2171,7 @@ fn cursor_gallery(gfx: &Gfx, path: &str) -> Result<()> {
         for (col, (m, title, sub, a, b, c, ink, accent)) in [
             (MatteObsidian, "黑金", "拉丝熔金   /   荧光冷白锋边", 0x292e38, 0x0c1016, 0x202129, 0xfaf8f4, 0xf1c780),
             (PorcelainWhite, "白金", "黑曜石钛   /   香槟金镶边", 0xfffefa, 0xe4e3de, 0xfffcf5, 0x202328, 0x845725),
-            (TranslucentFrost, "半透", "液态冷银   /   冰蓝荧光边", 0x6591ad, 0x254664, 0x496986, 0xf4fbff, 0xc7eeff),
+            (TranslucentFrost, "半透", "烟熏铂银   /   香槟金锋边", 0x3b3936, 0x171615, 0x2c2a28, 0xf6f3ee, 0xdfb368),
         ]
         .into_iter()
         .enumerate()
@@ -1911,7 +2240,7 @@ fn tactile_gallery(gfx: &Gfx, st: &mut State, name: &str, path: &str) -> Result<
     let bgra = gfx.offscreen(w, h, scale, |p| {
         let label = |p: &Painter, text: &str, r: Rect, size: f32| p.text(text, r, Ui::style(size, 600, rgb(0x273248), Align::Left));
         if materials {
-            let rows = [(MatteObsidian, "01    哑光黑曜石", 0xc6d0df, 0xe3e9f3), (PorcelainWhite, "02    陶瓷白", 0xd7ddea, 0xc1ccdc), (TranslucentFrost, "03    半透明冰晶", 0xa4cce8, 0xd9bbda)];
+            let rows = [(MatteObsidian, "01    哑光黑曜石", 0xc6d0df, 0xe3e9f3), (PorcelainWhite, "02    陶瓷白", 0xd7ddea, 0xc1ccdc), (TranslucentFrost, "03    半透明烟熏", 0x3d3a36, 0x201e1c)];
             for (i, (m, title, from, to)) in rows.into_iter().enumerate() {
                 let y = i as f32 * 132.;
                 p.fill_gradient(rect(0., y, width, 132.), 0., &[(0., rgb(from)), (1., rgb(to))], true);

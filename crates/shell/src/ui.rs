@@ -298,7 +298,12 @@ impl<'a, 'p> Ui<'a, 'p> {
             }
             self.p.circle(x, t.cy() + 1.4, 10., Color::BLACK.alpha(0.32));
             let ball = rect(x - 9.5, t.cy() - 9.5, 19., 19.);
-            self.p.fill_gradient(ball, 9.5, &[(0., Color::WHITE), (0.55, smooth_core::color::rgb(0xe7effa)), (1., smooth_core::color::rgb(0x818fa7))], false);
+            let (ball_mid, ball_lo) = if self.st.material() == smooth_core::config::MaterialTheme::TranslucentFrost {
+                (smooth_core::color::rgb(0xf2efe9), smooth_core::color::rgb(0x96918a))
+            } else {
+                (smooth_core::color::rgb(0xe7effa), smooth_core::color::rgb(0x818fa7))
+            };
+            self.p.fill_gradient(ball, 9.5, &[(0., Color::WHITE), (0.55, ball_mid), (1., ball_lo)], false);
             self.p.circle(x - 3., t.cy() - 4., 2., Color::WHITE);
         } else {
             self.p.circle(x, t.cy(), 8.5, if on { self.c.on_accent } else { self.c.dim });

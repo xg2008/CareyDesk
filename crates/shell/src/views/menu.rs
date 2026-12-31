@@ -169,7 +169,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Material => {
             use smooth_core::config::{MaterialMode::*, MaterialTheme::*};
-            [("跟随系统", FollowSystem), ("哑光黑曜石", Manual(MatteObsidian)), ("陶瓷白", Manual(PorcelainWhite)), ("半透明冰晶", Manual(TranslucentFrost))]
+            [("跟随系统", FollowSystem), ("哑光黑曜石", Manual(MatteObsidian)), ("陶瓷白", Manual(PorcelainWhite)), ("半透明烟熏", Manual(TranslucentFrost))]
                 .into_iter()
                 .map(|(label, mode)| i(if st.cfg.bar.material_mode == mode { g::CHECK } else { g::BRUSH }, label, Act::Set(std::rc::Rc::new(move |c| c.bar.material_mode = mode))))
                 .collect()

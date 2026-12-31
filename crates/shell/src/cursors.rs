@@ -88,7 +88,7 @@ pub fn raster(m: Theme, role: SYSTEM_CURSOR_ID, n: usize, phase: f32) -> Raster 
     let (dark, light, rim, halo) = match m {
         Theme::MatteObsidian => ([108., 54., 11.], [255., 223., 148.], [251., 254., 255.], [189., 223., 255.]),
         Theme::PorcelainWhite => ([8., 11., 19.], [85., 95., 111.], [233., 188., 110.], [140., 88., 22.]),
-        Theme::TranslucentFrost => ([51., 82., 115.], [243., 251., 255.], [192., 242., 255.], [43., 155., 255.]),
+        Theme::TranslucentFrost => ([46., 45., 44.], [246., 243., 237.], [232., 216., 184.], [216., 168., 92.]),
     };
     for j in 0..n {
         for i in 0..n {

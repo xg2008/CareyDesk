@@ -23,8 +23,14 @@ pub fn palette(m: MaterialTheme) -> Palette {
         PorcelainWhite => ((Color::WHITE, rgb(0xf2f4f8)), rgb(0xc9d0db), rgb(0x222936)),
         TranslucentFrost => {
             c.preset = GlassPreset::LiquidGlassDark;
-            c.accent = rgb(0xbbeaff);
-            ((rgb(0x283950).alpha(0.74), rgb(0x152438).alpha(0.81)), Color::WHITE.alpha(0.57), Color::WHITE)
+            c.accent = rgb(0xdfb368);
+            c.card = Color::WHITE.alpha(0.075);
+            c.track = Color::WHITE.alpha(0.13);
+            c.well = Color::WHITE.alpha(0.08);
+            c.raised = Color::WHITE.alpha(0.18);
+            c.glow = Color::WHITE.alpha(0.09);
+            c.line = Color::WHITE.alpha(0.11);
+            ((rgb(0x1c1b1a).alpha(0.66), rgb(0x101010).alpha(0.76)), rgb(0xf4eee2).alpha(0.46), Color::WHITE)
         }
     };
     c.on_accent = if c.accent.contrast(Color::WHITE) > c.accent.contrast(rgb(0x101014)) { Color::WHITE } else { rgb(0x101014) };
@@ -45,9 +51,9 @@ pub fn relief_colors(m: MaterialTheme) -> (Color, Color, Color) {
     let (edge, hi, lo) = match m {
         MatteObsidian => (0x515966, 0x353b47, 0x20232c),
         PorcelainWhite => (0xd4d9e2, 0xffffff, 0xe7ebf2),
-        TranslucentFrost => (0x9abedc, 0x68829e, 0x293951),
+        TranslucentFrost => (0xb8b4ac, 0x3c3b3a, 0x1c1b1b),
     };
-    let a = if m == TranslucentFrost { 0.55 } else { 1. };
+    let a = if m == TranslucentFrost { 0.56 } else { 1. };
     (rgb(edge).alpha(0.72), rgb(hi).alpha(a), rgb(lo).alpha(a))
 }
 
@@ -66,9 +72,9 @@ pub fn well_colors(m: MaterialTheme) -> (Color, Color, Color, Color) {
     let (shadow, mid, bottom, lip) = match m {
         MatteObsidian => (0x030409, 0x10131a, 0x2a3040, 0x818b9b),
         PorcelainWhite => (0xb0bbc9, 0xe4e9f1, 0xf8faff, 0xffffff),
-        TranslucentFrost => (0x08152a, 0x324766, 0x6c94b6, 0xcfedff),
+        TranslucentFrost => (0x0a0a0a, 0x222121, 0x464441, 0xd8d2c6),
     };
-    let a = if m == TranslucentFrost { 0.64 } else { 1. };
+    let a = if m == TranslucentFrost { 0.62 } else { 1. };
     (rgb(shadow), rgb(mid).alpha(a), rgb(bottom).alpha(a), rgb(lip))
 }
 
@@ -80,7 +86,7 @@ pub fn draw_recessed_well(p: &Painter, r: Rect, m: MaterialTheme) {
     p.fill_gradient(r.inset(inset, inset), q, &[(0., shadow.alpha(mid.a)), (0.28, mid), (0.72, mid.mix(bottom, 0.42)), (1., bottom)], false);
     p.arc(r.cx(), r.cy(), q - inset * 0.6, inset * 0.68, 0.34, 0.66, Color::WHITE.alpha(if m == MatteObsidian { 0.23 } else { 0.82 }));
     if m == TranslucentFrost {
-        p.arc(r.cx(), r.cy(), q - inset * 1.7, inset * 0.45, 0.38, 0.54, rgb(0xa3ecff).alpha(0.82));
+        p.arc(r.cx(), r.cy(), q - inset * 1.7, inset * 0.45, 0.38, 0.54, rgb(0xead4a8).alpha(0.55));
     }
 }
 
@@ -307,6 +313,84 @@ mod tests {
                 assert!(c.text.contrast(background) > 4.5);
             }
         }
+    }
+
+    #[test]
+    fn smoked_neutral_glass_has_zero_blue_cast_warm_gold_accent_and_preserves_other_themes() {
+        let ch = |c: Color| -> (u8, u8, u8) {
+            (
+                (c.r.clamp(0., 1.) * 255.).round() as u8,
+                (c.g.clamp(0., 1.) * 255.).round() as u8,
+                (c.b.clamp(0., 1.) * 255.).round() as u8,
+            )
+        };
+        let assert_no_blue_cast = |name: &str, col: Color| {
+            let (r, g, b) = ch(col);
+            assert!(
+                b <= r.saturating_add(4) && b <= g.saturating_add(4),
+                "{name} has cold blue cast: rgb({r}, {g}, {b})"
+            );
+        };
+
+        let frost = palette(TranslucentFrost);
+        assert_eq!(frost.preset, GlassPreset::LiquidGlassDark);
+        assert!(frost.dark);
+        assert!(frost.tint.0.a < 0.75 && frost.tint.1.a < 0.85, "must stay visibly translucent");
+
+        // All glass surfaces, borders, hover fills, secondary cards and text are neutral without blue cast.
+        for (name, col) in [
+            ("tint.0", frost.tint.0),
+            ("tint.1", frost.tint.1),
+            ("solid", frost.solid),
+            ("rim", frost.rim),
+            ("card", frost.card),
+            ("track", frost.track),
+            ("well", frost.well),
+            ("raised", frost.raised),
+            ("glow", frost.glow),
+            ("line", frost.line),
+            ("text", frost.text),
+            ("dim", frost.dim),
+            ("faint", frost.faint),
+        ] {
+            assert_no_blue_cast(name, col);
+        }
+        let (r_edge, r_hi, r_lo) = relief_colors(TranslucentFrost);
+        for (name, col) in [("relief.edge", r_edge), ("relief.hi", r_hi), ("relief.lo", r_lo)] {
+            assert_no_blue_cast(name, col);
+        }
+        let (w_shadow, w_mid, w_bottom, w_lip) = well_colors(TranslucentFrost);
+        for (name, col) in [("well.shadow", w_shadow), ("well.mid", w_mid), ("well.bottom", w_bottom), ("well.lip", w_lip)] {
+            assert_no_blue_cast(name, col);
+        }
+
+        // Accent is restrained warm champagne / amber gold (R > G > B) with clear legibility.
+        let (ar, ag, ab) = ch(frost.accent);
+        assert!(ar > ag && ag > ab && ar >= 200 && ab <= 140, "accent must be warm champagne/amber gold: rgb({ar},{ag},{ab})");
+        assert!(frost.on_accent.contrast(frost.accent) >= 4.5);
+        assert!(frost.accent.contrast(frost.solid) >= 4.5);
+
+        // Readability on smoked glass surfaces.
+        for bg in [frost.tint.0.alpha(1.), frost.tint.1.alpha(1.), frost.solid] {
+            assert!(frost.text.contrast(bg) >= 12.0);
+            assert!(frost.dim.contrast(bg) >= 8.0);
+        }
+
+        // MatteObsidian and PorcelainWhite palettes remain completely intact.
+        let obsidian = palette(MatteObsidian);
+        assert_eq!(obsidian.tint, (rgb(0x151820), rgb(0x1e222b)));
+        assert_eq!(obsidian.rim, Color::WHITE.alpha(0.29));
+        assert_eq!(obsidian.text, rgb(0xf3f5fc));
+        assert_eq!(obsidian.accent, rgb(0xf3cf97));
+        assert_eq!(relief_colors(MatteObsidian), (rgb(0x515966).alpha(0.72), rgb(0x353b47), rgb(0x20232c)));
+        assert_eq!(well_colors(MatteObsidian), (rgb(0x030409), rgb(0x10131a), rgb(0x2a3040), rgb(0x818b9b)));
+
+        let porcelain = palette(PorcelainWhite);
+        assert_eq!(porcelain.tint, (Color::WHITE, rgb(0xf2f4f8)));
+        assert_eq!(porcelain.rim, rgb(0xc9d0db));
+        assert_eq!(porcelain.text, rgb(0x222936));
+        assert_eq!(relief_colors(PorcelainWhite), (rgb(0xd4d9e2).alpha(0.72), rgb(0xffffff), rgb(0xe7ebf2)));
+        assert_eq!(well_colors(PorcelainWhite), (rgb(0xb0bbc9), rgb(0xe4e9f1), rgb(0xf8faff), rgb(0xffffff)));
     }
 }
 

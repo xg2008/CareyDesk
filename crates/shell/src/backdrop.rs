@@ -508,7 +508,7 @@ pub fn extension(theme: Theme, ratio: f32, aspect: f32) -> Rc<Bitmap> {
                     [v + 6., v + 2., v]
                 }
                 Theme::MatteObsidian => [3. * glow, 5. * glow, 8. * glow],
-                Theme::TranslucentFrost => [12. + 18. * glow, 9. + 13. * glow, 7. + 10. * glow],
+                Theme::TranslucentFrost => [8. + 11. * glow, 8. + 12. * glow, 9. + 13. * glow],
             };
             bytes.extend(bgr.map(|v| (a * v).round() as u8));
             bytes.push((255. * a).round() as u8);

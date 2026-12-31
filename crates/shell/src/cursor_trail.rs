@@ -73,7 +73,7 @@ impl Stroke {
         let (core, glow, dust) = match theme {
             Theme::MatteObsidian => ([242, 250, 255], [191, 217, 255], [255, 190, 73]),
             Theme::PorcelainWhite => ([203, 148, 64], [225, 181, 97], [152, 174, 199]),
-            Theme::TranslucentFrost => ([245, 255, 255], [125, 210, 255], [184, 246, 255]),
+            Theme::TranslucentFrost => ([252, 248, 240], [216, 174, 108], [236, 214, 168]),
         };
         let alpha = if strength == TrailStrength::Subtle { 0.48 } else { 1. };
         for s in &self.points {

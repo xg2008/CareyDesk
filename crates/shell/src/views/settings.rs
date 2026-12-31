@@ -208,7 +208,7 @@ pub fn island_name(i: Island) -> &'static str {
 fn icon_controls(l: &mut List) {
     let cfg = &l.ui.st.cfg;
     l.pick("图标风格", "", picks!(cfg.bar.icon_style, bar.icon_style; "3D 触感微雕塑" => IconStyle::Tactile3D, "3D 果冻" => IconStyle::Jelly3D, "原版" => IconStyle::Classic));
-    l.toggle("深色时使用半透明冰晶", "材质跟随系统时生效", cfg.bar.prefer_frost, |c| c.bar.prefer_frost ^= true);
+    l.toggle("深色时使用半透明烟熏", "材质跟随系统时生效", cfg.bar.prefer_frost, |c| c.bar.prefer_frost ^= true);
     l.toggle("中间应用按分类竖杠分隔", "沿用 App 抽屉的分类顺序，同类应用可拖动排序", cfg.bar.group_apps, |c| c.bar.group_apps ^= true);
 }
 
@@ -425,7 +425,7 @@ fn rows(l: &mut List, p: Page) {
             l.section("材质主题");
             let row = l.a.cut_top(54.);
             if !l.dry {
-                for (r, (label, m)) in row.inset(3., 5.).columns(3, 10.).into_iter().zip([("哑光黑曜石", MatteObsidian), ("陶瓷白", PorcelainWhite), ("半透明冰晶", TranslucentFrost)]) {
+                for (r, (label, m)) in row.inset(3., 5.).columns(3, 10.).into_iter().zip([("哑光黑曜石", MatteObsidian), ("陶瓷白", PorcelainWhite), ("半透明烟熏", TranslucentFrost)]) {
                     let c = crate::tactile3d::palette(m);
                     l.ui.p.fill(r, 22., c.solid);
                     crate::tactile3d::draw_tactile_pill(l.ui.p, r, m);

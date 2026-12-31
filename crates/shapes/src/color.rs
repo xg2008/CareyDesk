@@ -199,8 +199,8 @@ impl Palette {
             }
             LiquidGlassDark => {
                 let a = 0.61 + strength * 0.20;
-                p.tint = (rgb(0x191e29).alpha(a), rgb(0x0b0e16).alpha(a + 0.09));
-                p.rim = Color::WHITE.alpha(0.58);
+                p.tint = (rgb(0x1c1c1c).alpha(a), rgb(0x0e0e0e).alpha(a + 0.09));
+                p.rim = Color::WHITE.alpha(0.54);
                 p.dim = Color::WHITE.alpha(0.80);
             }
             LiquidGlassLight => {
@@ -305,6 +305,13 @@ mod tests {
                     let p = Palette::with_preset(dark, accent, strength, preset);
                     assert_eq!(p.dark, preset == LiquidGlassDark);
                     assert!(p.rim.a > 0.5 && p.preset.liquid());
+                    if preset == LiquidGlassDark {
+                        for tint in [p.tint.0, p.tint.1] {
+                            let r = (tint.r * 255.0).round() as u8;
+                            let b = (tint.b * 255.0).round() as u8;
+                            assert!(b <= r + 4, "LiquidGlassDark tint has cold blue cast: {:?}", tint);
+                        }
+                    }
                     let behind = if p.dark { Color::WHITE } else { Color::BLACK };
                     for tint in [p.tint.0, p.tint.1] {
                         assert!(p.text.contrast(behind.mix(tint, tint.a)) >= 4.5, "{preset:?} at {strength}");
